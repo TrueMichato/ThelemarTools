@@ -13,6 +13,9 @@ test("the indexed primer must reach the real parent and outage samples must use 
 	assert.notDeepEqual(indexedBookErrors({...retained, books}), []);
 	assert.notDeepEqual(indexedBookErrors({...retained, bookStatus: null}), []);
 	assert.notDeepEqual(indexedBookErrors({...retained, parentVerified: false}), []);
+	const failed = {...retained, books: [{key: books[0].key, ok: false}], bookStatus: {source: "active", phase: "failed", reason: "update"}};
+	assert.notDeepEqual(indexedBookErrors(failed), []);
+	assert.deepEqual(indexedBookErrors({...failed, notice: true}), []);
 });
 
 test("a duplicate's edit, a second damaged row or a lost ID cannot satisfy readback", () => {

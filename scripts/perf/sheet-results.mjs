@@ -22,6 +22,7 @@ export function indexedBookErrors (run) {
 	if (!run.parentVerified) errors.push("Missing the inherited feature text");
 	if (run.cache === "cold" && !Object.keys(BOOK_RESPONSES).every(key => run.books.some(row => row.ok && row.key === key))) errors.push("Incomplete public primer");
 	if (run.pack === "retained" && (run.books.some(row => row.ok) || !["active", "staged"].includes(run.bookStatus?.source))) errors.push("No verified local book reuse");
+	if (run.bookStatus?.phase === "failed" && !(run.pack === "retained" && run.notice && run.bookStatus.reason === "update" && run.books.length)) errors.push("Unexpected book cache failure or missing notice");
 	return errors;
 }
 

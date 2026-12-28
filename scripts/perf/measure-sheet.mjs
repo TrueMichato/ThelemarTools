@@ -205,7 +205,7 @@ async function measure (context, origin, scenario) {
 		await exercise(page, reader, run, rows);
 		if (indexed) {
 			// Finishing a snapshot write is required to prime a new document, not part of HP latency.
-			await page.waitForFunction(() => !["loading", "saving"].includes(BrewUtil2.getPublicBookCacheStatus?.()?.phase));
+			await page.waitForFunction(() => !["loading", "saving", "checking"].includes(BrewUtil2.getPublicBookCacheStatus?.()?.phase));
 			run.bookStatus = await page.evaluate(() => BrewUtil2.getPublicBookCacheStatus?.() ?? null);
 		}
 	} catch (error) {
@@ -222,9 +222,11 @@ async function measure (context, origin, scenario) {
 	const retained = scenario.pack === "retained";
 	const bookFailure = msg => retained && run.books?.some(({key}) => msg.split("?")[0] === `503 ${key}`);
 	run.errors.push(...run.requestErrors.filter(msg => !bookFailure(msg) && (!interrupted || msg !== `503 ${origin}/homebrew/b1.json`)));
-	run.errors.push(...run.consoleErrors.filter(msg => !(retained && run.requestErrors.some(bookFailure) && /^Failed to load resource: the server responded with a status of 503 /.test(msg))
+	const updateFailed = run.bookStatus?.reason === "update" && run.requestErrors.some(bookFailure);
+	run.errors.push(...run.consoleErrors.filter(msg => !(updateFailed && /^Failed to load resource: the server responded with a status of 503 /.test(msg))
 		&& (!interrupted || !/^Failed to load (?:resource: the server responded with a status of 503 |local homebrew from URL "homebrew\/b1\.json": Error: .*status=503 )/.test(msg))));
-	run.errors.push(...run.warnings.filter(msg => /failed|fallback|missing|unresolved/i.test(msg) && !msg.includes("sw-injector.js")));
+	run.errors.push(...run.warnings.filter(msg => /failed|fallback|missing|unresolved/i.test(msg) && !msg.includes("sw-injector.js")
+		&& !(updateFailed && msg.startsWith("[Public books] Error: Book request failed (503)."))));
 	if (!run.errors.length) run.errors.push(...probeErrors(run));
 	return run;
 }
