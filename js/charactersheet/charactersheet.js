@@ -24172,8 +24172,10 @@ class CharacterSheetPage {
 			</div>
 		</div>`;
 		modalInner.append(settingsContent);
-		if (BrewUtil2?.getPublicBookCacheStatus?.()) {
-			const summary = e_({tag: "p", clazz: "charsheet__settings-section-intro", attrs: {role: "status"}, txt: "The sheet saves public books after a successful load. Clearing them keeps characters, installed books and this open sheet."});
+		const publicBooks = BrewUtil2?.getPublicBookCacheStatus?.();
+		if (publicBooks) {
+			const saved = publicBooks.bytes ? `Saved public books: ${Parser.bytesToHumanReadable(publicBooks.bytes)}.` : "The sheet saves public books after a successful load.";
+			const summary = e_({tag: "p", clazz: "charsheet__settings-section-intro", attrs: {role: "status"}, txt: `${saved} Clearing them keeps characters, installed books and this open sheet.`});
 			const clear = e_({
 				tag: "button",
 				clazz: "ve-btn ve-btn-default",

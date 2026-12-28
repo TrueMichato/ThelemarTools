@@ -11,6 +11,7 @@ test("a new document with every public URL down replays the complete verified de
 	await expect.poll(() => initial.status()).toMatchObject({source: "network", phase: "ready", processing: "merged", files: 4, worker: false});
 	expect(new Set(routes.requests).size).toBe(4);
 	await initial.seed();
+	expect(await initial.dump()).not.toMatch(/thelemar\.publicBooks|Follow the red trail|explorer\.json|index-sources\.json/);
 	await page.close();
 
 	routes.mode = "offline";
@@ -34,6 +35,7 @@ test("a cold indirect failure protects the original and can be retried without r
 	await expect(sheet.unavailable).toContainText("Explorer (ROAD)");
 	expect(await sheet.downloadOriginal()).toEqual(explorer);
 	await sheet.closeUnavailable.click();
+	await sheet.expectMissingParent();
 	await sheet.selector.selectOption("sailor");
 	await expect(sheet.name).toHaveValue("Rowan");
 	await expect(sheet.selector).toHaveValue("sailor");
@@ -66,6 +68,7 @@ test("an update follows a moved parent and new ancestor, sharing unchanged bytes
 	await expect.poll(() => second.status()).toMatchObject({phase: "staged", source: "active"});
 	await second.expectCatalog(original);
 	expect(await second.records()).toMatchObject({active: 4, staged: 5, files: 7, blocklisted: false});
+	expect((await second.status()).bytes).toBe((await second.records()).size);
 	routes.mode = "offline";
 	const third = new CharacterBooksPage(await context.newPage());
 	await third.visit("?id=explorer");
@@ -86,6 +89,12 @@ test("failed refresh and a merged but unusable update preserve the last good rul
 	await sheet.visit("?id=explorer");
 	await expect.poll(() => sheet.status()).toMatchObject({phase: "failed", reason: "update", revision: 1});
 	await sheet.expectCatalog(routes.rule);
+	routes.mode = "duplicate";
+	const beforeRetry = routes.requests.length;
+	await sheet.retryBooks.click();
+	await expect.poll(() => routes.requests.length).toBeGreaterThan(beforeRetry);
+	await expect.poll(() => sheet.status()).toMatchObject({phase: "failed", reason: "update", revision: 1});
+	expect(await sheet.records()).toMatchObject({active: 4, staged: 0, files: 4});
 	routes.mode = "badCatalog";
 	await sheet.retryBooks.click();
 	await expect.poll(() => sheet.status()).toMatchObject({phase: "staged"});
@@ -121,6 +130,47 @@ test("clear from another tab wins over a delayed publisher and leaves characters
 	expect(await second.downloadOriginal()).toEqual(explorer);
 });
 
+test("two writers race from the same revision without replacing the faster tab's update", async ({page, context}) => {
+	const routes = new PublicBookRoutes();
+	await routes.install(context);
+	const sheet = new CharacterBooksPage(page);
+	await sheet.visit();
+	await expect.poll(() => sheet.status()).toMatchObject({phase: "ready", revision: 1});
+	await sheet.seed();
+	let release!: () => void;
+	routes.waitForParent = new Promise(resolve => { release = resolve; });
+	routes.rule = "Delayed old result.";
+	const slow = new CharacterBooksPage(await context.newPage());
+	await slow.visit();
+	await expect.poll(() => routes.requests.filter(url => url.endsWith("/guide.json")).length).toBe(2);
+	try {
+		routes.waitForParent = undefined;
+		routes.rule = "Fast new result.";
+		await sheet.visit();
+		await expect.poll(() => sheet.status()).toMatchObject({phase: "staged", revision: 2});
+	} finally { release(); }
+	await expect.poll(() => slow.status()).toMatchObject({phase: "failed", reason: "changed"});
+	await sheet.visit("?id=explorer");
+	await sheet.expectCatalog("Fast new result.");
+});
+
+test("a missing site index cannot authorize the old set or strand a core character", async ({page, context}) => {
+	const routes = new PublicBookRoutes();
+	await routes.install(context);
+	const sheet = new CharacterBooksPage(page);
+	await sheet.visit();
+	await expect.poll(() => sheet.status()).toMatchObject({phase: "ready"});
+	await sheet.seed();
+	routes.mode = "index";
+	await sheet.visit("?id=fighter");
+	await expect(sheet.name).toHaveValue("Bram");
+	await expect(sheet.books).toContainText("1 book unavailable");
+	expect(await sheet.status()).toMatchObject({phase: "disabled"});
+	await sheet.selector.selectOption("explorer");
+	await expect(sheet.unavailable).toBeVisible();
+	expect(await sheet.downloadOriginal()).toEqual(explorer);
+});
+
 test("installed edits and a changed local index invalidate old data; personal bytes never enter the cache", async ({page, context}) => {
 	const routes = new PublicBookRoutes();
 	await routes.install(context);
@@ -135,8 +185,10 @@ test("installed edits and a changed local index invalidate old data; personal by
 	expect(await sheet.status()).toMatchObject({source: "network", phase: "failed"});
 	routes.mode = "online";
 	await sheet.visit();
-	await expect.poll(() => sheet.status()).toMatchObject({source: "network", phase: "ready"});
+	await expect.poll(() => sheet.status()).toMatchObject({source: "network", phase: "ready", files: 2});
 	expect((await sheet.records()).bytes).not.toMatch(/private|Personal edit|charsheet-characters|__diagnostic/i);
+	await sheet.visit("?id=explorer");
+	await sheet.expectCatalog("Personal edit");
 	routes.addSailor();
 	routes.mode = "direct";
 	await sheet.visit("?id=explorer");

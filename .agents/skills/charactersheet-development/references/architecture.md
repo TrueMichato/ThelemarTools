@@ -339,6 +339,41 @@ cannot be applied until that choice is complete.
    character-dependent tab visibility is finalized. Missing or hidden saved tabs
    fall back to Overview; tab preference is never serialized into character data.
 
+### Verified public books (standalone Sheet)
+
+`charactersheet.js` opts into `BrewPublicCache` **before** navigation calls
+both shared loaders' `pInit()`. Their preparation is shared. Keep the scoped
+`brewContext` through `DataUtil.pLoadByMeta` for dependencies, includes and
+other sources, including nested parents. Resolve site first, then existing
+prerelease, prerelease index, existing brew, brew index. Preserve installed
+before index order. Direct download counts alone never prove a working merge.
+
+`js/utils-brew/utils-brew-public-cache.js` owns the base-path-scoped IndexedDB,
+separate from `StorageUtil`. Only immutable, credential-free public response
+text and manifests go there. A compatibility digest covers ordered URLs and
+the actual local/installed inputs. The active and staged manifests share
+SHA-256-addressed bodies. Revision checks, pruning and publication share one
+transaction; clear advances the revision too. Keep save headroom and never
+evict other data. No service worker is required.
+
+The refresh only downloads/checks raw inputs (four requests at a time,
+15 seconds per file, 60 seconds overall). It must not run the live merge or
+extend blocklists. Verify updates on a fresh open. A failed staged projection
+restarts before UI or character activation, skipping the rejected revision
+so no mutated renderer state survives. Only `pAcceptSheetCatalog` authorizes
+publication; a failed merge can return independent books for this tab but
+still reports `processing: "failed"`.
+
+Inspect `BrewUtil2.getPublicBookCacheStatus()` after `window.charSheet`:
+`source` is pinned (`network` / `active` / `staged`); `phase` can progress
+through `loading`, `saving`, `checking` to `ready`, `staged`, `failed`,
+`cleared` or `disabled`. `recovered` is a successful cold retry probe, **not**
+a saved set. `files` counts active responses; `bytes` counts distinct stored
+response bytes across both sets. Check `reason`, `failedSource`, `failedFile`
+and both utilities' `getLocalBrewLoadStatus()` for failures. Regression:
+`test/e2e/specs/character-public-books.spec.ts` uses a fresh Chromium context,
+intercepted public responses, no HTTP cache and blocked service workers.
+
 ### Update Cycle
 ```
 User action → Module event handler → state.setX() → module.render() → page.saveCharacter()

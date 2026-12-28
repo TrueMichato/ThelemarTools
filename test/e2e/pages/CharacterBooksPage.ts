@@ -19,7 +19,7 @@ const fighter = {id: "fighter", name: "Bram", classes: [{name: "Fighter", level:
 const sailor = {id: "sailor", name: "Rowan", classes: [{name: "Sailor", level: 1, source: "SEA"}]};
 
 export class PublicBookRoutes {
-	mode: "offline" | "parent" | "direct" | "wrong" | "broken" | "moved" | "badCatalog" | "noStore" | "online" = "online";
+	mode: "offline" | "index" | "parent" | "direct" | "wrong" | "duplicate" | "moved" | "badCatalog" | "noStore" | "online" = "online";
 	rule = "Follow the red trail.";
 	requests: string[] = [];
 	imports = [direct];
@@ -28,7 +28,7 @@ export class PublicBookRoutes {
 	addSailor () { this.imports.unshift(independent); }
 
 	async install (context: BrowserContext) {
-		await context.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: this.imports}}));
+		await context.route("**/homebrew/index.json*", route => this.mode === "index" ? route.abort() : route.fulfill({json: {toImport: this.imports}}));
 		await context.route("https://**/*", async route => {
 			const url = route.request().url();
 			if (!url.startsWith(root)) return route.abort();
@@ -41,7 +41,7 @@ export class PublicBookRoutes {
 			if (url === direct) return this.mode === "direct" ? route.abort() : route.fulfill({headers: {"Cache-Control": this.mode === "noStore" ? "no-store" : "public"}, json: {
 				_meta: {sources: sources(cls.source), dependencies: {class: [base.source], classFeature: [base.source]}},
 				class: [{...cls, _copy: base}],
-				classFeature: [{...feature, _copy: copy}],
+				classFeature: [{...feature, _copy: copy}, ...(this.mode === "duplicate" ? [{...feature, entries: ["Conflicting rule."]}] : [])],
 				...(this.mode === "badCatalog" ? {combatMethod: {length: 1}, blocklist: [{hash: "rejected", category: "class", source: "ROAD"}]} : {}),
 			}});
 			if (url === `${root}unearthed-arcana/master/${sourceIndex}`) return route.fulfill({json: {}});
@@ -53,11 +53,12 @@ export class PublicBookRoutes {
 				classFeature: [{...origin, entries: [this.rule]}],
 			}});
 			if (url === (moved ? newParent : parent)) {
+				const rule = this.rule;
 				await this.waitForParent;
 				return this.mode === "parent" ? route.abort() : route.fulfill({json: {
-				_meta: {sources: sources(this.mode === "wrong" ? "OTHER" : base.source), ...(moved ? {dependencies: {classFeature: ["ORIGIN"]}} : {})},
-				class: [{...base, hd: {number: 1, faces: 8}, classFeatures: ["Trail Signs|Explorer|ROAD|1"]}],
-				classFeature: [{...copy, name: this.mode === "broken" ? "Missing" : copy.name, ...(moved ? {_copy: origin} : {entries: [this.rule]})}],
+					_meta: {sources: sources(this.mode === "wrong" ? "OTHER" : base.source), ...(moved ? {dependencies: {classFeature: ["ORIGIN"]}} : {})},
+					class: [{...base, hd: {number: 1, faces: 8}, classFeatures: ["Trail Signs|Explorer|ROAD|1"]}],
+					classFeature: [{...copy, ...(moved ? {_copy: origin} : {entries: [rule]})}],
 				}});
 			}
 			return route.abort();
@@ -82,6 +83,7 @@ export class CharacterBooksPage extends CharacterFirstVisitPage {
 				active: current.active?.entries.length || 0,
 				staged: current.staged?.entries.length || 0,
 				files: bodies.size,
+				size: [...bodies.values()].reduce((sum: number, text: string) => sum + new TextEncoder().encode(text).length, 0),
 				bytes: JSON.stringify([current, ...bodies.values()]),
 				blocklisted: exclude.getList().some(it => it.hash === "rejected"),
 			};
@@ -95,9 +97,23 @@ export class CharacterBooksPage extends CharacterFirstVisitPage {
 	}
 
 	async installPersonalBook () {
-		await this.page.evaluate(async () => {
+		await this.page.evaluate(async ({base, copy}) => {
 			const brew = Reflect.get(globalThis, "BrewUtil2") as {pSetBrew(books: object[]): Promise<void>};
-			await brew.pSetBrew([{head: {filename: "private.json", docIdLocal: "private id"}, body: {_meta: {sources: [{json: "PRIVATE", full: "Private book", abbreviation: "PR"}]}, feat: [{name: "Personal edit", source: "PRIVATE"}]}}]);
+			await brew.pSetBrew([{
+				head: {filename: "private.json", docIdLocal: "private id"},
+				body: {
+					_meta: {sources: [{json: base.source, full: "Private book", abbreviation: "PR"}]},
+					class: [{...base, hd: {number: 1, faces: 8}, classFeatures: ["Trail Signs|Explorer|ROAD|1"]}],
+					classFeature: [{...copy, entries: ["Personal edit"]}],
+				},
+			}]);
+		}, {base, copy});
+	}
+
+	async dump () {
+		return this.page.evaluate(async () => {
+			const storage = Reflect.get(globalThis, "StorageUtil") as {pGetDump(): Promise<unknown>};
+			return JSON.stringify(await storage.pGetDump());
 		});
 	}
 
@@ -105,7 +121,7 @@ export class CharacterBooksPage extends CharacterFirstVisitPage {
 		return this.page.evaluate(() => {
 			const util = Reflect.get(globalThis, "BrewUtil2") as {
 				getLocalBrewLoadStatus(): {processing: string; failed: unknown[]};
-				getPublicBookCacheStatus(): {source: string; phase: string; files: number; revision: number; reason: string | null};
+				getPublicBookCacheStatus(): {source: string; phase: string; files: number; bytes: number; revision: number; reason: string | null};
 			};
 			const {processing, failed} = util.getLocalBrewLoadStatus();
 			return {...util.getPublicBookCacheStatus(), processing, missing: failed.length, worker: !!navigator.serviceWorker?.controller};
@@ -132,7 +148,14 @@ export class CharacterBooksPage extends CharacterFirstVisitPage {
 
 	async clearCache () {
 		await this.openSettings();
+		await expect(this.settings).toContainText(/Saved public books: [\d.]+ .*B/);
 		await this.settings.getByRole("button", {name: "Clear public book cache"}).click();
 		await expect(this.settings.getByRole("status").filter({hasText: "Public books cleared"})).toBeVisible();
+	}
+
+	async expectMissingParent () {
+		await this.books.getByRole("button", {name: "Details"}).click();
+		await expect(this.books).toContainText("Required source: MAP");
+		await expect(this.books).toContainText("guide.json");
 	}
 }

@@ -10,6 +10,7 @@ import {BrewUtil2_} from "../../js/utils-brew/utils-brew-impl-brew.js";
 import {PrereleaseUtil_} from "../../js/utils-brew/utils-brew-impl-prerelease.js";
 import {isPublicBookUrl} from "../../js/utils-brew/utils-brew-public-cache.js";
 import {FontManager} from "../../js/utils-font.js";
+import {BrewDocContentMigrator} from "../../js/utils-brew/utils-brew-content-migrator.js";
 
 describe("local homebrew index loading", () => {
 	const book = source => ({
@@ -199,6 +200,41 @@ describe("local homebrew index loading", () => {
 	});
 
 	describe("public book inputs", () => {
+		it("times out a cold file without cancelling a second indexed book", async () => {
+			await BrewDocContentMigrator.pInit();
+			const prerelease = new PrereleaseUtil_();
+			const brew = new BrewUtil2_({parent: prerelease});
+			for (const util of [prerelease, brew]) {
+				util._pGetBrewRaw = async () => [];
+				util.pGetCustomUrl = async () => null;
+			}
+			const urls = ["slow", "valid"].map(name => `${VeCt.URL_ROOT_BREW}class/${name}.json`);
+			DataUtil.loadRawJSON.mockImplementation(async url => ({toImport: url === "homebrew/index.json" ? urls : []}));
+			const originalFetch = globalThis.fetch;
+			const requests = [];
+			let started;
+			const ready = new Promise(resolve => started = resolve);
+			globalThis.fetch = jest.fn((url, {signal}) => new Promise((resolve, reject) => {
+				signal.addEventListener("abort", () => reject(signal.reason));
+				requests.push({signal, resolve});
+				if (requests.length === 2) started();
+			}));
+			try {
+				const timers = jest.spyOn(globalThis, "setTimeout");
+				brew.enablePublicBookCache();
+				const pending = brew._publicBooks.pPrepare();
+				await ready;
+				timers.mock.calls.find(([, ms]) => ms === 15000)[0]();
+				expect(requests.map(it => it.signal.aborted)).toEqual([true, false]);
+				requests[1].resolve({ok: true, headers: new Map(), text: async () => JSON.stringify(book("VALID"))});
+				await pending;
+				expect((await brew.pGetBrewProcessed()).feat).toMatchObject([{source: "VALID"}]);
+				expect(brew.getLocalBrewLoadStatus().failed).toEqual([{url: urls[0], filename: "slow.json"}]);
+			} finally {
+				globalThis.fetch = originalFetch;
+			}
+		});
+
 		it("admits only configured public repositories, not custom locations, traversal or credentials", () => {
 			const url = `${VeCt.URL_ROOT_BREW}class/rules.json`;
 			expect(isPublicBookUrl(url)).toBe(true);
