@@ -25,6 +25,7 @@ The page does not implement this transport itself. It reads the roster through t
 | Roster field | Becomes | Used for |
 |---|---|---|
 | `id`, `name` (required — characters without them are skipped) | `id`, `name`, `short`, `initials` | Tokens, labels |
+| `isPresent` | Adapter eligibility + absent IDs | Only `false` excludes future participation; old rosters default present |
 | `classes[{name, source, level}]` | `classes` | Level → proficiency bonus |
 | `abilities` | `abilities` | Skill bonuses when no explicit bonus is given |
 | `profBonus` | `profBonus` | Critical-forage rations, tool bonuses |
@@ -47,6 +48,7 @@ At **Dawn** Journey follows the shared roster unless you explicitly chose manual
 
 | What changed | What the DM sees |
 |---|---|
+| Present / absent changes in the same roster | Active heroes update immediately, including **Live party · 0** when all are absent. Full roster IDs retain source continuity through reload. Unrolled assignments are suspended, not erased, and reconnect on return. Already rolled contributions and completed history stay. |
 | At least one live member ID still matches | HP, conditions, bonuses, renames, arrivals and departures update automatically. A returning match reconnects a disconnected party. |
 | The live party disappears, becomes empty or has no IDs in common | **Last known party** keeps the previous stats in this tab. **Keep current party** dismisses the offer. Select the party button to reconsider, or choose **Use live party** (when available) or **Use manual party**. |
 | A roster arrives during manual play | The manual heroes stay on the board. **Keep manual party** keeps this journey manual across reloads and future Dawns until you select **Use live party**. |
@@ -58,9 +60,11 @@ This is **ID overlap, not campaign identity**. Two groups sharing an ID count as
 
 `engine.setPlayers()` updates in-memory players and metadata **without saving or adding Undo**. A real journey edit or an explicit party decision persists the existing v1 `party` metadata plus `ids`, `preferManual` and `manualDefault` (distinguishes the generated list from edited heroes with the same IDs). No character documents or new storage keys. Older saves use available source and recorded participant, slot, guard or Stealth IDs from today's steps; insufficient evidence requires a choice. Decisions wait for pending journey writes, recheck the proposal and saved journey, and change the board only after a successful save. This is not an atomic lock between Journey tabs. Undo does not undo a party choice.
 
-`test/e2e/specs/partytracker-journey.spec.ts` covers ordinary live edits, handoff, restore and Dawn fallback. `test/e2e/specs/journeytracker-party-change.spec.ts` covers cross-tab replacement, disappearance, manual play, keeping or accepting, reload, switching and unchanged closed history.
+Attendance does not edit stored slots or watch order. Unrolled jobs and fire-building by absent heroes no longer contribute or request rolls; called totals remain. An unattended watch window stays in the schedule as **Nobody on watch**, without rolling for the absentee or moving the recorded night event. Recorded guard rolls remain valid. Manual-party heroes are never excluded by a matching roster absentee.
 
-> **Only the Party Tracker editor writes `partyRoster.v1`.** It shares a projection of the verified save, not the revisioned `PARTY_TRACKER_STORAGE` record. A saved empty party clears the roster. If Party says **Saved here, not shared**, Journey may still show the previous party until **Retry sharing** succeeds. Party viewers follow the full save independently.
+`test/e2e/specs/partytracker-journey.spec.ts` covers ordinary live edits, handoff, restore and Dawn fallback. `test/e2e/specs/journeytracker-party-change.spec.ts` covers cross-tab replacement, disappearance, manual play, keeping or accepting, reload, switching and unchanged closed history. `partytracker-attendance.spec.ts` covers attendance, Undo, all-absent reload, return and untouched Journey/combat history.
+
+> **Only the Party Tracker editor writes `partyRoster.v1`.** It shares a projection of the verified save, not the revisioned `PARTY_TRACKER_STORAGE` record. A genuinely empty saved party clears the roster; an all-absent party does not. If Party says **Saved here, not shared**, Journey may still show the previous party until **Retry sharing** succeeds. Party viewers follow the full save independently.
 
 ### Other readers
 

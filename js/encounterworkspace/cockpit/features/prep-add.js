@@ -550,7 +550,9 @@ export class PrepAddDialog {
 		if (!members.length) {
 			return h("section.ewc-add__pt", {"aria-label": "Party Tracker", dataset: {ewcAddPt: "empty"}},
 				lbl("Party Tracker"),
-				h("p.ewc-muted", null, "No shared party in this browser. Add characters in Party Tracker to see them here."),
+				h("p.ewc-muted", null, envelope?.characters?.length
+					? "Everyone is absent. Mark characters present in Party Tracker when they return; saved combatants are kept."
+					: "No shared party in this browser. Add characters in Party Tracker to see them here."),
 				getPartyNotes(preview),
 				h("div.ewc-add__ptacts", null,
 					btn("Add whole party", null, {key: "add-pt-go", kind: "primary", disabled: true}),

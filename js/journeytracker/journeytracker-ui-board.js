@@ -813,7 +813,7 @@ function watchBlock (w, ev, ed, compact) {
 			h("span", {class: "watch__mean"}, "If something comes, the party is surprised."),
 			hit ? h("span", {class: "watch__hit"}, "⚡ It comes now") : null);
 	}
-	const p = pl(w.pid);
+	const p = pl(w.pids[0] || w.pid);
 	const o = w.outcome;
 	const n = e.s.camp.guards.length;
 	const night = e.seg("camp").risk && editable("camp");

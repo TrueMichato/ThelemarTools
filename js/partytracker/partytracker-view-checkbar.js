@@ -238,7 +238,7 @@ export function mountCheckbar (ctx) {
 	// Every cell, sort comparison and the readout read one evaluation, recomputed only when its inputs change.
 	let evMemo = null;
 	const evaluate = (check) => {
-		const chars = store.getCharacters();
+		const chars = store.getPresentCharacters();
 		const s = S();
 		const sig = JSON.stringify([check, chars, s]);
 		if (evMemo?.sig === sig) return evMemo.ev;
@@ -345,7 +345,7 @@ export function mountCheckbar (ctx) {
 
 	function render () {
 		refreshWhy();
-		const hasParty = store.getCharacters().length > 0;
+		const hasParty = store.getPresentCharacters().length > 0;
 		mount.hidden = !hasParty;
 		if (!hasParty) { mount.replaceChildren(); phoneReadout.remove(); expanded = false; return; }
 		const sel = mount.querySelector("[data-fk='ck-key']");

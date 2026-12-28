@@ -7,6 +7,8 @@ import {
 	ENCOUNTER_PARTY_DEFAULTS,
 	getEncounterCombatSummary,
 	getEncounterPartyFromRoster,
+	getEncounterAbsentIds,
+	getEncounterPresentState,
 	getEncounterPartyStatsFromCharacter,
 	getEncounterRosterAgeText,
 	getEncounterRosterLevels,
@@ -57,6 +59,23 @@ const newIds = () => {
 };
 
 describe("Encounter Cockpit party", () => {
+	it("attendance filters imports, refresh and live combat without deleting or editing saved snapshots", async () => {
+		const base = await pGetCockpitState();
+		const roster = getRoster([getPtCharacter(), getPtCharacter({id: "pc2", name: "Kira", characterSheetId: "sheet-kira"})]);
+		const {state} = withEncounterPartyMembers(base, {members: getEncounterPartyFromRoster(roster), fnUid: newIds()});
+		const before = JSON.stringify(state);
+		const absent = getRoster([getPtCharacter({isPresent: false, hp: {current: 1, max: 38, temp: 0}}), getPtCharacter({id: "pc2", name: "Kira", characterSheetId: "sheet-kira"})]);
+		expect(getEncounterPartyFromRoster(absent).map(p => p.characterId)).toEqual(["sheet-kira"]);
+		const ids = getEncounterAbsentIds(state, absent);
+		expect(ids.size).toBe(1);
+		expect(getEncounterPresentState(state, absent).instances.filter(p => p.kind === "party").map(p => p.party.characterId)).toEqual(["sheet-kira"]);
+		expect(withEncounterPartyRefreshedFromRoster(state, absent).updated).toEqual([]);
+		expect(JSON.stringify(state)).toBe(before);
+		expect(getEncounterPresentState(state, roster)).toBe(state);
+		expect(getEncounterAbsentIds(state, null).size).toBe(0);
+		expect(getEncounterAbsentIds(state, {...absent, characters: [...absent.characters, absent.characters[0]]}).size).toBe(0);
+	});
+
 	it("reads encounter stats from a saved character record", () => {
 		const stats = getEncounterPartyStatsFromCharacter(getCharacter());
 		// dex 16 (+3), wis 13 (+1), level 5 → PB 3, Perception expertise.

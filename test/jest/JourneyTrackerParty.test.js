@@ -71,6 +71,63 @@ const makeStore = (init = {}) => {
 };
 const makeEngine = () => new JourneyEngine({state: createJourneyState({journeyName: "Test"}), now: () => 1_700_000_000_000});
 
+test("explicit attendance retains source identity through all-absent, return and reload without changing closed history", async () => {
+	const {e, party, broadcast} = await setup({roster: envelope([kira(), bram()])});
+	e.startDay();
+	e.assign(0, "c-kira", 0, "navigate");
+	e.setTotal(0, "c-kira", 0, 18);
+	e.advance();
+	const history = JSON.stringify(e.s.segments[0]);
+	e.assign(1, "c-kira", 0, "navigate");
+	e.assign(1, "c-bram", 0, "forage");
+	e.setTotal(1, "c-bram", 0, 18);
+	broadcast(envelope([{...kira(), isPresent: false}, {...bram(), isPresent: false}]));
+	expect(e.players).toEqual([]);
+	expect(e.s.party).toMatchObject({source: "roster", ids: ["c-kira", "c-bram"]});
+	expect(party.choice()).toMatchObject({pending: false, paused: false});
+	expect(e.slots(1, "c-kira")[0]).toBeNull();
+	expect(e.participants(1, "navigate")).toEqual([]);
+	expect(e.participants(1, "forage")[0].slot.total).toBe(18);
+	expect(e.participantsAt(1).map(p => p.id)).toEqual(["c-bram"]);
+	expect(e.rollAllRemaining(1)).toBe(0);
+	expect(e.rollFor(1, "c-kira", 0)).toBeNull();
+	expect(e.actionsAt(1, "c-kira")).toBe(0);
+	expect(JSON.stringify(e.s.segments[0])).toBe(history);
+	const reloaded = new JourneyEngine({state: JSON.parse(JSON.stringify(e.s))});
+	party.setEngine(reloaded);
+	expect(reloaded.players).toEqual([]);
+	expect(party.choice().paused).toBe(false);
+	broadcast(envelope([kira(), bram()]));
+	expect(reloaded.players.map(p => p.id)).toEqual(["c-kira", "c-bram"]);
+	expect(reloaded.slots(1, "c-kira")[0].activity).toBe("navigate");
+	expect(JSON.stringify(reloaded.s.segments[0])).toBe(history);
+	party.stop();
+});
+
+test("absent unrolled campfire and guards are inactive, while watch windows and recorded rolls remain", async () => {
+	const {e, party, broadcast} = await setup({roster: envelope([kira(), bram()])});
+	e.startDay();
+	e.s.phase = "camp";
+	e.setFireKeeper("c-kira");
+	e.s.camp.guards = ["c-kira"];
+	e.s.camp.watchMates = {"c-kira": ["c-bram"]};
+	e.setGuardTotal("c-bram", 18);
+	broadcast(envelope([{...kira(), isPresent: false}, bram()]));
+	expect(e.fireSetAt("camp")).toBe(false);
+	expect(e.rollFire()).toBeNull();
+	expect(e.rollGuard("c-kira")).toBeNull();
+	expect(e.watchOutcome("c-kira")).toMatchObject({key: "success"});
+	expect(e.watches()[0].pids).toEqual(["c-bram"]);
+	broadcast(envelope([{...kira(), isPresent: false}, {...bram(), isPresent: false}]));
+	expect(e.watches()[0].pids).toEqual(["c-bram"]);
+	expect(e.s.camp.guardRolls["c-bram"].total).toBe(18);
+	expect(e.s.camp.guards).toEqual(["c-kira"]);
+	broadcast(envelope([kira(), bram()]));
+	expect(e.fireSetAt("camp")).toBe(true);
+	expect(e.watches()[0].pids).toEqual(["c-kira", "c-bram"]);
+	party.stop();
+});
+
 /** An adapter with every transport faked; returns the pieces so a test can drive them. */
 const setup = async ({roster = null, manual} = {}) => {
 	const ls = new FakeStorage(roster ? {[ROSTER_KEY]: JSON.stringify(roster)} : {});

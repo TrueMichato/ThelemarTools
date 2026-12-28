@@ -69,7 +69,7 @@ const CONTRACT_FIELDS = [
 	"abilityMods", "profBonus", "skillBonuses", "passives",
 	"hp", "conditions", "exhaustion",
 	"speed", "currentWeight", "carryCapacity",
-	"ac", "initiativeBonus", "characterSheetId", "importStatus",
+	"ac", "initiativeBonus", "characterSheetId", "importStatus", "isPresent",
 ];
 
 describe("toRosterCharacter — every contract field", () => {

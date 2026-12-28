@@ -156,6 +156,7 @@ export class PartyTrackerImporter {
 		return {
 			...incomingData,
 			id: existingData.id,
+			isPresent: existingData.isPresent !== false,
 			hp,
 			conditions: combat.conditions,
 			exhaustionLevel: combat.exhaustionLevel,

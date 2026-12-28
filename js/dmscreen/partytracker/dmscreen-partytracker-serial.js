@@ -5,6 +5,7 @@ export class PartyTrackerCharacterSerializer {
 		return {
 			id: char.id,
 			n: char.name,
+			pr: char.isPresent !== false,
 			r: char.race,
 			cl: char.classes?.map(c => ({n: c.name, l: c.level, s: c.source})),
 			ab: char.abilities,
@@ -40,6 +41,7 @@ export class PartyTrackerCharacterSerializer {
 		return {
 			id: raw.id || CryptUtil.uid(),
 			name: raw.n || "",
+			isPresent: raw.pr !== false,
 			race: raw.r || "",
 			classes: raw.cl?.map(c => ({name: c.n || "", level: c.l || 1, source: c.s || null})) || [{name: "", level: 1, source: null}],
 			abilities: {

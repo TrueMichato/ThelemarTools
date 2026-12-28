@@ -4,6 +4,8 @@ The Party Tracker is a standalone page (`partytracker.html`, listed under the DM
 
 The page owns the party. `PartyTrackerStore` is the **only writer** of the shared roster `partyRoster.v1`, including when [restoring a site backup](./05-roster-and-store.md#restoring-a-site-backup) removes a saved party. The DM Screen, the Encounter Workspace and the Journey Tracker read the roster.
 
+**Occasional players:** open a character's drawer and choose **Mark absent**. Their details remain editable in the compact **Absent** section; **Mark present** returns them in one action. Absentees leave active rows, check/glance totals, Journey participation and new combat imports, without losing IDs, saved character details or past history. Attendance changes have Undo.
+
 The tracker used to be a DM Screen panel. That panel is now a read-only view of the roster with an "Open Party Tracker" link (see [the DM Screen panel docs](../dmscreen/01-party-tracker.md)). The first time the page opens, it imports the old panel's party.
 
 ## Quick Navigation
