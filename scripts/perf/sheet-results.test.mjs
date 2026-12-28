@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {OTHER, TARGET, roster} from "./sheet-fixtures.mjs";
-import {controlErrors, noiseRule, stats, summarize, verifyRoster} from "./sheet-results.mjs";
+import {BOOK_RESPONSES, OTHER, TARGET, roster} from "./sheet-fixtures.mjs";
+import {controlErrors, indexedBookErrors, noiseRule, stats, summarize, verifyRoster} from "./sheet-results.mjs";
+
+test("the indexed primer must reach the real parent and outage samples must use saved content", () => {
+	const books = Object.keys(BOOK_RESPONSES).map(key => ({key, ok: true}));
+	const primer = {pack: "indexed", cache: "cold", books, parentVerified: true};
+	assert.deepEqual(indexedBookErrors(primer), []);
+	assert.notDeepEqual(indexedBookErrors({...primer, books: books.filter(row => !row.key.endsWith("perf-parent.json"))}), []);
+	const retained = {pack: "retained", cache: "primed", books: [], parentVerified: true, bookStatus: {source: "active"}};
+	assert.deepEqual(indexedBookErrors(retained), []);
+	assert.notDeepEqual(indexedBookErrors({...retained, books}), []);
+	assert.notDeepEqual(indexedBookErrors({...retained, bookStatus: null}), []);
+	assert.notDeepEqual(indexedBookErrors({...retained, parentVerified: false}), []);
+});
 
 test("a duplicate's edit, a second damaged row or a lost ID cannot satisfy readback", () => {
 	const rows = roster("roster");

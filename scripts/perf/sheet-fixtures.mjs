@@ -3,10 +3,30 @@ export const DEVICES = {
 	narrow: {viewport: {width: 390, height: 844}, hasTouch: true},
 };
 
+const feature = {name: "Path Sense", source: "B1P", className: "Wayfinder", classSource: "B1P", level: 1};
 export const PACK = {
 	_meta: {sources: [{json: "B1P", abbreviation: "B1P", full: "Readiness fixture"}]},
 	class: [{name: "Wayfinder", source: "B1P", hd: {number: 1, faces: 8}, classFeatures: ["Path Sense|Wayfinder|B1P|1"]}],
-	classFeature: [{name: "Path Sense", source: "B1P", className: "Wayfinder", classSource: "B1P", level: 1, entries: ["Remember a trail."]}],
+	classFeature: [{...feature, entries: ["Remember a trail."]}],
+};
+
+// Only the indirect parent contains the feature text. These are synthetic CDP
+// responses, not published files; keep the normal loader and its two lookups.
+export const INDEXED_BOOK = "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/class/perf-wayfinder.json";
+const source = {json: "B1Base", abbreviation: "B1Base", full: "Readiness parent"};
+const parentRef = {...feature, name: "Trail Mark", source: source.json, classSource: source.json};
+export const BOOK_RESPONSES = {
+	[INDEXED_BOOK]: {
+		_meta: {...PACK._meta, dependencies: {classFeature: [source.json]}},
+		class: PACK.class,
+		classFeature: [{...feature, _copy: parentRef}],
+	},
+	"https://raw.githubusercontent.com/TheGiddyLimit/unearthed-arcana/master/_generated/index-sources.json": {},
+	"https://raw.githubusercontent.com/TheGiddyLimit/homebrew/master/_generated/index-sources.json": {[source.json]: "class/perf-parent.json"},
+	"https://raw.githubusercontent.com/TheGiddyLimit/homebrew/master/class/perf-parent.json": {
+		_meta: {sources: [source]},
+		classFeature: [{...parentRef, entries: ["Follow the parent trail."]}],
+	},
 };
 
 // HTTP fixtures, not page.route(): Playwright routing disables the browser HTTP cache.
@@ -26,7 +46,8 @@ export function localFixtures (pack) {
 			res.statusCode = 503;
 			return res.end("{}");
 		}
-		res.end(JSON.stringify(index ? {toImport: ["b1.json"]} : PACK));
+		const entry = ["indexed", "retained"].includes(pack) ? INDEXED_BOOK : "b1.json";
+		res.end(JSON.stringify(index ? {toImport: [entry]} : PACK));
 	};
 }
 

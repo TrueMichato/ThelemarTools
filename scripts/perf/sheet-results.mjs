@@ -1,5 +1,5 @@
 import {isDeepStrictEqual} from "node:util";
-import {OTHER, TARGET} from "./sheet-fixtures.mjs";
+import {BOOK_RESPONSES, OTHER, TARGET} from "./sheet-fixtures.mjs";
 
 // Stage A local catalog contract. Rebaseline deliberately on data changes, not on a faster partial load.
 const CATALOGS = {
@@ -17,6 +17,14 @@ const CATALOGS = {
 	_draconicResonancesData: 18,
 };
 
+export function indexedBookErrors (run) {
+	const errors = [];
+	if (!run.parentVerified) errors.push("Missing the inherited feature text");
+	if (run.cache === "cold" && !Object.keys(BOOK_RESPONSES).every(key => run.books.some(row => row.ok && row.key === key))) errors.push("Incomplete public primer");
+	if (run.pack === "retained" && (run.books.some(row => row.ok) || !["active", "staged"].includes(run.bookStatus?.source))) errors.push("No verified local book reuse");
+	return errors;
+}
+
 export function probeErrors (run) {
 	const errors = [];
 	const interrupted = run.pack === "interrupted";
@@ -26,14 +34,15 @@ export function probeErrors (run) {
 		expected._classFeatures++;
 	}
 	if (!isDeepStrictEqual(run.catalogs, expected)) errors.push("Incomplete or changed Sheet catalogs");
-	if (run.brew?.processing !== "merged" || run.notice !== interrupted
+	if (run.brew?.processing !== "merged" || (run.pack !== "retained" && run.notice !== interrupted)
 		|| !isDeepStrictEqual(run.brew?.loaded, interrupted ? [] : ["B1P"])
 		|| !isDeepStrictEqual(run.brew?.failed, interrupted ? ["b1.json"] : [])) errors.push("Unexpected local pack or fallback state");
 	if (run.narrowLayout !== (run.device === "narrow")) errors.push("Wrong layout");
 	if (!run.longTasksSupported || run.overflow || !run.toolsLoadedMs) errors.push("Missing lifecycle or observer coverage");
 	if (!run.modules.paths.includes("/js/charactersheet/charactersheet.js") || !run.network.bytesDecoded) errors.push("Incomplete resource coverage");
 	if (run.cache === "primed" ? !run.modules.cacheHits : run.modules.cacheHits) errors.push("Unexpected module cache state");
-	if (run.foreignRequests !== 1 || run.fontStubs !== 1) errors.push("Unexpected remote request or missing font substitution");
+	if (run.foreignRequests !== 1 + (run.books?.length || 0) || run.fontStubs !== 1) errors.push("Unexpected remote request or missing font substitution");
+	if (run.books) errors.push(...indexedBookErrors(run));
 	const required = ["pInit", "_pLoadData", "_pLoadCharacters", "_pReadCharacterRoster", "largeJsonParse", "_pGetBrewProcessed_", "_renderCharacter", "_renderAbilityScores", "_renderHp"];
 	if (run.path !== "start") required.push("_pLoadCharacter_");
 	if (!run.blocked && run.path !== "start") required.push("loadFromJson", "_reconcileClassFeatures");

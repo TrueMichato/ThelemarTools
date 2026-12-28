@@ -82,6 +82,27 @@ the raw log. Independent characters must still work with a book warning. The com
 character must instead show the missing-rules dialog and preserve the original target
 row: report `blockedMs` (and `actionToBlockedMs` where applicable), never a fast edit.
 
+### Indexed books and outage trials (opt in)
+
+```bash
+node scripts/perf/measure-sheet.mjs --fixture complex --pack indexed --runs 3 --out "$OUT/indexed.json"
+node scripts/perf/measure-sheet.mjs --fixture complex --pack retained --cache primed --runs 3 --out "$OUT/retained.json"
+```
+
+These use a different fixture digest. Only the public parent supplies the
+Wayfinder feature text. CDP supplies synthetic responses at the configured
+book, both lookup indexes and the indirect parent; no third-party network
+access or service worker is needed. The ordinary local pack remains unchanged.
+`indexed` keeps the four responses available. `retained` warms a fresh profile
+once with the complete set, closes the Sheet, then refuses book requests with
+503s. The separate saved-book database survives between visits; the character
+roster and local preferences are reset. The instrumented HP edit, durable
+readback and inherited rule must all pass, and retained visits must report
+saved rules without a single successful public response. Inspect `books`,
+`bookStatus`, `parentVerified` and the primer before comparing times. The
+primer must reach all four URLs. A failure is not an offline timing sample.
+These trials test a book-server outage, not a first visit without site assets.
+
 `--controls` first exercises an uncounted Resume click, then injects faults at
 `_pLoadCharacter_` in isolated documents only. A saved
 link must be rejected for actually activating its indistinguishable sibling. After a
