@@ -119,14 +119,22 @@ function getDeclaredDependencies ({_meta}) {
 
 // Do not let a truncated update silently remove an existing class or feature.
 function getRuleKeys (book) {
-	return new Set(["class", "subclass", "classFeature", "subclassFeature"].flatMap(prop =>
+	return ["class", "subclass", "classFeature", "subclassFeature"].flatMap(prop =>
 		(book[prop] || []).flatMap(it => {
 			const key = `${prop}:${UrlUtil.URL_TO_HASH_BUILDER[prop](it)}`;
 			const features = it[`${prop}Features`] ?? it.entries;
 			// A reference can legitimately replace literal content; validate
 			// its target in the next document's scoped merge.
 			return features?.length || it._copy ? [key, `${key}:content`] : [key];
-		})));
+		}));
+}
+
+function getRuleCounts (rules) {
+	const counts = new Map();
+	for (const keys of rules.values()) {
+		for (const key of keys) counts.set(key, (counts.get(key) || 0) + 1);
+	}
+	return counts;
 }
 
 function getIndependentBooks (brews, unavailable) {
@@ -164,7 +172,7 @@ class PublicFiles {
 	_indexes = new Map();
 	_ids = new Map();
 	_size = 0;
-	_controller = new AbortController();
+	_controllers = new Set();
 	lookups = new Set();
 	declared = new Set();
 	rules = new Map();
@@ -176,13 +184,13 @@ class PublicFiles {
 		this._isRetry = isRetry;
 	}
 
-	async _pFetch (url) {
+	async _pFetch (url, signal) {
 		const options = {
 			cache: this._isRetry ? "reload" : "default",
 			credentials: "omit",
 			redirect: "error",
 			referrerPolicy: "no-referrer",
-			signal: this._controller.signal,
+			signal,
 		};
 		// Preserve the loader's public mirrors on cold loads and explicit retries.
 		// A background check must not replace a good set with a lagging mirror.
@@ -190,14 +198,14 @@ class PublicFiles {
 		try {
 			response = await fetch(url, options);
 		} catch (e) {
-			if (this._controller.signal.aborted || this._previous) throw e;
+			if (signal.aborted || this._previous) throw e;
 		}
 		if (!this._previous && (!response || response.status === 429)) {
 			const fallback = new DataUtil._OptionalJsonResponse({url, status: response?.status || 0, error: "Public book unavailable"});
 			try {
 				response = await fetch(fallback.getJsDelivrUrl(), options);
 			} catch (e) {
-				if (this._controller.signal.aborted) throw e;
+				if (signal.aborted) throw e;
 			}
 			if (!response?.ok) response = await fetch(fallback.getGithackUrl(), options);
 		}
@@ -207,6 +215,7 @@ class PublicFiles {
 	}
 
 	async _pRead (url) {
+		if (this._aborted) throw new DOMException("Book check cancelled.", "AbortError");
 		if (!isPublicBookUrl(url) || this._pending.size >= MAX_FILES) throw new Error("Unsupported public book address or too many files.");
 		const ref = this._snapshot?.entries.find(it => it.url === url);
 		let text;
@@ -214,10 +223,15 @@ class PublicFiles {
 			text = this._bodies.get(ref?.hash);
 			if (typeof text !== "string" || (await pDigest(text)).hash !== ref.hash) throw new Error("Incomplete saved books.");
 		} else {
-			const timeout = setTimeout(() => this.abort(), 15000);
+			const controller = new AbortController();
+			this._controllers.add(controller);
+			const timeout = setTimeout(() => controller.abort(), 15000);
 			try {
-				text = await this._pFetch(url);
-			} finally { clearTimeout(timeout); }
+				text = await this._pFetch(url, controller.signal);
+			} finally {
+				clearTimeout(timeout);
+				this._controllers.delete(controller);
+			}
 		}
 		this._size += text.length;
 		if (this._size > MAX_BYTES) throw new Error("Public books exceed the storage limit.");
@@ -225,10 +239,18 @@ class PublicFiles {
 		return text;
 	}
 
-	abort () { this._controller.abort(); }
+	abort () {
+		this._aborted = true;
+		for (const controller of this._controllers) controller.abort();
+	}
 
 	async pRead (url) {
-		if (!this._pending.has(url)) this._pending.set(url, this._pRead(url));
+		if (!this._pending.has(url)) {
+			this._pending.set(url, this._pRead(url).catch(e => {
+				if (!this._aborted && isPublicBookUrl(url)) this.failedFile ||= UrlUtil.getFilename(url);
+				throw e;
+			}));
+		}
 		return this._pending.get(url);
 	}
 
@@ -265,14 +287,23 @@ class PublicFiles {
 			if (!pending.length) break;
 			if (this.lookups.size + pending.length > MAX_FILES) throw new Error("Too many book dependencies.");
 			await pForEachLimited(pending, async source => {
-				const target = await this.pResolve(rows, source);
-				if (target?.url) await this.pBook(target.url, source);
-				if (!target && lookups.has(source)) throw new Error("Missing book dependency.");
+				try {
+					const target = await this.pResolve(rows, source);
+					if (target?.url) await this.pBook(target.url, source);
+					if (!target && lookups.has(source)) throw new Error("Missing book dependency.");
+				} catch (e) {
+					this.failedSource ||= source;
+					throw e;
+				}
 			});
 		}
-		const next = new Set([...this.rules.values()].flatMap(it => [...it]));
-		for (const keys of rules.values()) {
-			for (const key of keys) if (!next.has(key)) throw new Error("Missing class or feature in updated books.");
+		const before = getRuleCounts(rules);
+		const next = getRuleCounts(this.rules);
+		for (const [key, count] of before) {
+			if ((next.get(key) || 0) < count) throw new Error("Missing class or feature in updated books.");
+		}
+		for (const [key, count] of next) {
+			if (count > 1 && count > (before.get(key) || 0)) throw new Error("Duplicate class or feature in updated books.");
 		}
 	}
 
@@ -295,7 +326,7 @@ class PublicFiles {
 		for (const [url, text] of this._raw) {
 			const digest = await pDigest(text);
 			const ids = this._ids.get(url) ?? null;
-			entries.push({url, hash: digest.hash, ids});
+			entries.push({url, ...digest, ids});
 			if (!this._previous?.entries.some(it => it.hash === digest.hash) && !bodies.has(digest.hash)) {
 				size += digest.size;
 				bodies.set(digest.hash, text);
@@ -317,7 +348,12 @@ export class BrewPublicCache {
 
 	constructor (utils) { this._utils = utils; }
 
-	getStatus () { return {...this._status}; }
+	getStatus () {
+		const entries = [this._current?.active, this._current?.staged].flatMap(it => it?.entries || []);
+		const sizes = new Map(entries.map(it => [it.hash, it.size]));
+		const bytes = [...sizes.values()].reduce((total, size) => total + size, 0);
+		return {...this._status, bytes: Number.isFinite(bytes) ? bytes : null};
+	}
 
 	_set (phase, reason = null) {
 		Object.assign(this._status, {phase, reason});
@@ -407,6 +443,8 @@ export class BrewPublicCache {
 			}
 			if (this._invalid) return;
 			this._status.source = source;
+			this._status.failedFile = books.failedFile;
+			this._status.failedSource = books.failedSource;
 			this._books = books;
 			const {lookups, declared, rules} = books;
 			this._graph = {
@@ -457,6 +495,7 @@ export class BrewPublicCache {
 					if (!pending.has(source)) {
 						pending.set(source, pLoad(source).catch(e => {
 							failures.add(source);
+							books.failedSource ||= source;
 							throw e;
 						}));
 					}
@@ -464,14 +503,18 @@ export class BrewPublicCache {
 				},
 			};
 		};
+		const pMerge = async (util, brews, scope) => {
+			const merged = await util._pMergeBooks(brews, scope);
+			for (const prop of ["classFeature", "subclassFeature"]) {
+				for (const it of merged[prop] || []) if (it._copy?.source) scope.failures.add(it._copy.source);
+			}
+			if (scope.failures.size) throw new Error("Unresolved class feature reference.");
+			return merged;
+		};
 		for (const row of rows) {
 			const scope = context();
 			try {
-				row.merged = await row.util._pMergeBooks(row.brews, scope);
-				if (["classFeature", "subclassFeature"].some(prop => row.merged[prop]?.some(it => it._copy))) {
-					row.merged = null;
-					throw new Error("Unresolved class feature reference.");
-				}
+				row.merged = await pMerge(row.util, row.brews, scope);
 			} catch (e) {
 				row.error = e;
 				// Promise.all rejects at the first miss. Wait for the other requests
@@ -481,7 +524,7 @@ export class BrewPublicCache {
 				try {
 					row.survivors = getIndependentBooks(row.brews, scope.failures);
 					if (row.survivors.length && row.survivors.length < row.brews.length) {
-						row.merged = await row.util._pMergeBooks(row.survivors, context());
+						row.merged = await pMerge(row.util, row.survivors, context());
 					}
 				} catch (recoveryError) { row.error = recoveryError; }
 			}
@@ -500,7 +543,10 @@ export class BrewPublicCache {
 	onCatalogReady (isUsable) {
 		if (!this.isEnabled) return;
 		this._usable = isUsable && this._complete && this._utils.every(it => it.getLocalBrewLoadStatus()?.processing === "merged");
-		if (!this._usable) return this._set("failed", "catalog");
+		if (!this._usable) {
+			this._books = null;
+			return this._set("failed", "catalog");
+		}
 		this._inputs = null;
 		if (this._readError) return this._fail(this._readError);
 		this._set("saving");
@@ -530,8 +576,8 @@ export class BrewPublicCache {
 		this._books = null;
 		this._status.revision = this._current.revision;
 		this._status.files = this._current.active.entries.length;
-		if (this._rejected) return this._set("failed", "update");
 		if (this._status.source === "network") return this._set("ready");
+		if (this._rejected) return this._set("failed", "update");
 		this._set("checking");
 		setTimeout(() => this.pRetry({isBackground: true}), 0);
 	}
@@ -541,7 +587,7 @@ export class BrewPublicCache {
 		if (this._pChecking) return this._pChecking;
 		this._set("checking");
 		this._pChecking = this._pCheck({isBackground})
-			.catch(e => this._fail(e, this._usable ? "update" : "retry"))
+			.catch(e => this._fail(e, this._books ? "storage" : this._usable ? "update" : "retry"))
 			.finally(() => this._pChecking = null);
 		return this._pChecking;
 	}
@@ -550,8 +596,11 @@ export class BrewPublicCache {
 		await this._pSaving;
 		if (this._invalid) return;
 		if (!this._usable) {
-			const rows = await this._pBuild(new PublicFiles({isRetry: true}), {isRetry: true});
+			const probe = new PublicFiles({isRetry: true});
+			const rows = await this._pBuild(probe, {isRetry: true});
 			if (this._invalid) return;
+			this._status.failedFile = probe.failedFile;
+			this._status.failedSource = probe.failedSource;
 			if (rows.some(row => row.error || row.entries.some(it => !it.brew))) return this._set("failed", "retry");
 			// A successful recovery probe is not a verified Sheet catalog.
 			return this._set("recovered", "reopen");
@@ -564,6 +613,8 @@ export class BrewPublicCache {
 		try {
 			await books.pRefresh(this._graph);
 		} finally {
+			this._status.failedFile = books.failedFile;
+			this._status.failedSource = books.failedSource;
 			clearTimeout(timeout);
 			books.abort();
 			this._refresh = null;
@@ -581,8 +632,9 @@ export class BrewPublicCache {
 		this._invalid = true;
 		this._refresh?.abort();
 		try {
-			const {revision} = await this._store.pWrite();
-			Object.assign(this._status, {revision, files: 0});
+			this._current = await this._store.pWrite();
+			this._books = this._graph = this._inputs = null;
+			Object.assign(this._status, {revision: this._current.revision, files: 0, failedFile: null, failedSource: null});
 			this._set("cleared");
 		} catch (e) {
 			this._invalid = false;

@@ -5895,6 +5895,7 @@ globalThis.DataUtil = class {
 				}
 
 				if (options.isErrorOnMissing) {
+					if (entry._copy.source) options.brewContext?.failures.add(entry._copy.source);
 					throw new Error(`Could not find "${page}" entity "${entry._copy.name}" ("${entry._copy.source}") to copy in copier "${entry.name}" ("${entry.source}")`);
 				}
 				return;

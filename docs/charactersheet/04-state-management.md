@@ -119,6 +119,39 @@ compensation retains its own pre-rest rescue without clearing a later edit.
 Ordinary edits still stage their rescue synchronously before waiting for the
 lock and keep it on failure.
 
+### Saved public books
+
+The standalone Sheet saves a copy automatically after the configured books
+download, their inherited rules resolve and the Sheet builds its catalog.
+On later visits the Sheet can use that copy even when the **public book
+servers** aren't reachable. The site, its two local index files, local books
+and core data must still load. This is not a general offline mode. A copy is
+specific to this browser and site path; private browsing and storage eviction
+can remove it.
+
+**Settings → This browser → Clear public book cache** removes only these
+copies, including pending updates. The size shown is the raw file size,
+counting shared files once, not browser database overhead. Clearing does not
+remove installed books, characters or edits. It leaves open sheets alone.
+Next time, connect to the book servers to download a new set. Neither
+character export nor **Save State** includes this cache.
+
+Each open sheet keeps its own rules. A background check uses normal HTTP
+freshness and downloads changes for the **next open**. A candidate must
+still pass the real merge and Sheet catalog checks before it can replace the
+verified set. If a check fails, read **Book loading → Details** for any known
+file or required source. **Retry** never replaces an open character's rules.
+After a successful retry, save any edits and reopen. Without a usable saved
+set, the loader can retry the merge once without books that depend on an
+unavailable source. It never saves this partial result. If it can't identify
+the affected books safely, the combined catalog stays unavailable.
+
+The cache covers public JSON under the default homebrew and prerelease
+repositories, not custom repositories, uploaded books, local files, fonts
+or images. Changing the ordered index, local book contents or installed
+books prevents replay under the old configuration. When a publisher forbids
+storage or the browser lacks room, usable downloads still work in this tab.
+
 **Class rules unavailable.** Before loading even a temporary State, the Sheet
 checks the winning raw save (including a newer rescue) against its loaded classes
 and their attached subclasses. A different book's same-named choice is not a

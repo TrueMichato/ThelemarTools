@@ -53,15 +53,19 @@ export class BrewLocalLoadNotice {
 		const recovered = reports.flatMap(it => it.loaded).filter(it => it.isRecovered).length;
 		const isRetrying = reports.some(it => it.isRetrying) || cache?.phase === "checking";
 		const isMergeFailed = reports.some(it => it.processing === "failed");
+		const details = new Set(failed.map(({url}) => UrlUtil.getFilename(url.split(/[?#]/)[0]) || "Unnamed file"));
+		if (cache?.failedSource) details.add(`Required source: ${cache.failedSource}`);
+		if (cache?.failedFile) details.add(cache.failedFile);
 		this._hasRetried ||= isRetrying;
 		this._retry.disabled = isRetrying;
-		this._retry.vee.toggle(isRetrying || (cache?.phase === "failed" && cache.reason !== "changed") || ((!!failed.length || isMergeFailed) && !["recovered", "cleared"].includes(cache?.phase)));
-		this._toggle.vee.toggle(!!failed.length);
-		if (!failed.length) {
+		const canRetryCache = cache?.phase === "failed" && !["changed", "policy"].includes(cache.reason);
+		this._retry.vee.toggle(isRetrying || canRetryCache || ((!!failed.length || isMergeFailed) && !["recovered", "cleared"].includes(cache?.phase)));
+		this._toggle.vee.toggle(!!details.size);
+		if (!details.size) {
 			this._details.hidden = true;
 			this._toggle.setAttribute("aria-expanded", "false");
 		}
-		this._list.replaceChildren(...failed.map(({url}) => veE({tag: "li", txt: UrlUtil.getFilename(url.split(/[?#]/)[0]) || "Unnamed file"})));
+		this._list.replaceChildren(...[...details].map(txt => veE({tag: "li", txt})));
 
 		const books = n => `${n} book${n === 1 ? "" : "s"}`;
 		this._status.textContent = isRetrying ? "Retrying unavailable books..." : this._getMessage(cache) || [
@@ -83,7 +87,7 @@ export class BrewLocalLoadNotice {
 				switch (cache.reason) {
 					case "quota": return "Not enough space to save public books. Free up space and retry.";
 					case "storage": return "Couldn't save public books. Check browser storage and retry.";
-					case "update": return "Couldn't update books. Using the last verified copy.";
+					case "update": return `Couldn't update books. Using the last verified copy${cache.bytes ? ` (${Parser.bytesToHumanReadable(cache.bytes)})` : ""}.`;
 					case "changed": return "Saved books changed in another tab. Reopen when you're ready. This sheet hasn't changed.";
 					case "policy": return "A publisher doesn't allow saving these books. This sheet is still available.";
 					case "retry": return "Books still unavailable. Check your connection and retry.";
