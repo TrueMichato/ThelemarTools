@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 import {jest} from "@jest/globals";
+import fs from "node:fs";
 import "./setup.js";
 
 MiscUtil.debounce = fn => fn;
@@ -243,6 +244,41 @@ test("matched ordinary and batched Fighter levels retain the same grants, owners
 		expect(actor.useSecondWind()).toBe(false);
 		actor.recoverResources("short");
 		expect(actor.getFeature("Second Wind").uses.current).toBe(1);
+	}
+});
+
+test("a spent Gnoll mark stays spent in Review, single and batched advancement and the saved roster", async () => {
+	const gnoll = JSON.parse(fs.readFileSync("homebrew/TravelersGuidetoThelemar.json", "utf8")).race.find(r => r.name === "Gnoll");
+	for (const batch of [false, true]) {
+		const fixture = setup({level: 4});
+		const {state, page, fighter, qb, roster} = fixture;
+		state.setRace(gnoll);
+		CharacterSheetClassUtils.updateRacialFeatures(state, page);
+		const mark = state.getFeature("Thrill of the Hunt");
+		const pool = state.getResourcePoolSnapshot().find(r => r.featureId === mark.id);
+		expect(state.spendResourceUse(pool.id).ok).toBe(true);
+		roster[0] = state.toJson();
+		page._savedCharacters = MiscUtil.copyFast(roster);
+		if (batch) {
+			await review(fixture, 5, {hpMethod: "average"});
+			expect(reviewText()).toContain("Thrill of the Hunt stays 0/1");
+			expect(StorageUtil.pSet).not.toHaveBeenCalled();
+			await qb._nextStep();
+		} else {
+			await new CharacterSheetLevelUp(page)._applyLevelUp({
+				classEntry: state.getClasses()[0],
+				classData: fighter,
+				newLevel: 5,
+				newFeatures: CharacterSheetClassUtils.getLevelFeatures(fighter, 5, null),
+				hpMethod: "average",
+			});
+		}
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
+		for (const actor of [state, CharacterSheetState.deserialize(JSON.stringify(roster[0]))]) {
+			expect(actor.getProficiencyBonus()).toBe(3);
+			expect(actor.getResourcePoolSnapshot().find(r => r.id === pool.id)).toMatchObject({featureId: mark.id, max: 1, current: 0, issues: []});
+			expect(actor.spendResourceUse(pool.id).ok).toBe(false);
+		}
 	}
 });
 
