@@ -177,7 +177,7 @@ function partyOptions (choice, inPop = false) {
 	const manual = e.s.party.source === "manual" && !choice.paused;
 	const {saving, error} = party.manualStatus();
 	const canKeep = choice.pending && !choice.paused && !choice.kept;
-	const canLink = choice.roster.length && (manual || choice.pending);
+	const canLink = choice.hasRoster && (manual || choice.pending);
 	const choose = (action, text) => h("button", {class: "btn btn--sm",
 		"data-fk": `${inPop ? "sync" : "party"}-${action}`,
 		disabled: saving || !!error,
@@ -245,7 +245,7 @@ function placePop (P) {
 	toks.sort((a, b) => (!!a.slot - !!b.slot));
 	return [
 		h("h3", {class: "pop__h", id: "pop-h"}, `Who goes to ${actName(i, P.act)}?`),
-		toks.length ? null : h("p", {class: "pop__note muted"}, "No heroes in the party yet — add some in Setup."),
+		toks.length ? null : h("p", {class: "pop__note muted"}, e.s.party.source === "roster" ? "No present heroes. Mark characters present in Party Tracker when they return." : "No heroes in the party yet — add some in Setup."),
 		h("ul", {class: "pop__list"}, toks.map(t => {
 			const p = pl(t.pid);
 			const here = t.slot?.activity === P.act;

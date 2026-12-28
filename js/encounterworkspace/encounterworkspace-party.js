@@ -9,6 +9,7 @@ import {getEncounterResourceDefaults} from "./encounterworkspace-resources.js";
 import {getEncounterMonsterXp} from "./encounterworkspace-assessment.js";
 import {getEncounterAbilityMod} from "./encounterworkspace-rollbreakdown.js";
 import {getEncounterMinionTurnDisposition} from "./encounterworkspace-minion-rulings.js";
+import {getPresentPartyMembers, isPartyMemberPresent} from "../partytracker/partytracker-roster.js";
 
 /**
  * Party members, the combat summary / XP award, and "Apply CR".
@@ -236,9 +237,29 @@ export function getEncounterPartyStatsFromRoster (rosterCharacter) {
 
 /** Every roster character as encounter stats (empty for no roster). */
 export function getEncounterPartyFromRoster (envelope) {
-	return (Array.isArray(envelope?.characters) ? envelope.characters : [])
+	return getPresentPartyMembers(Array.isArray(envelope?.characters) ? envelope.characters : [])
 		.filter(it => it && typeof it === "object")
 		.map(getEncounterPartyStatsFromRoster);
+}
+
+/** Only explicit, unique roster links can exclude an existing snapshot. Missing/unlinked members stay in the fight. */
+export function getEncounterAbsentIds (state, envelope) {
+	const members = new Map();
+	for (const member of envelope?.characters || []) {
+		const id = getEncounterRosterCharacterId(member);
+		if (id) members.set(id, members.has(id) ? null : member);
+	}
+	return new Set(state.instances.filter(instance => instance.kind === "party"
+		&& instance.party?.characterId
+		&& !isPartyMemberPresent(members.get(instance.party.characterId))).map(instance => instance.id));
+}
+
+/** Read-only live participation view. Never persist this projection: snapshots, HP, selection and logs remain saved. */
+export function getEncounterPresentState (state, envelope) {
+	const absent = getEncounterAbsentIds(state, envelope);
+	if (!absent.size) return state;
+	const groups = state.groups.map(group => ({...group, memberIds: group.memberIds.filter(id => !absent.has(id))})).filter(group => group.memberIds.length);
+	return {...state, instances: state.instances.filter(instance => !absent.has(instance.id)), groups};
 }
 
 /** Map characterId → level for the difficulty rating, for roster characters with a levelled class. */
@@ -283,7 +304,7 @@ function getRefreshMember (raw) {
 /** Preview and apply use this same projection. Only unique links on both sides can change the fight. */
 export function withEncounterPartyRefreshedFromRoster (state, envelope) {
 	const members = (Array.isArray(envelope?.characters) ? envelope.characters : [])
-		.filter(it => it && typeof it === "object")
+		.filter(it => it && typeof it === "object" && isPartyMemberPresent(it))
 		.map(getRefreshMember);
 	const party = state.instances.filter(it => it.kind === "party");
 	const ambiguous = new Set();

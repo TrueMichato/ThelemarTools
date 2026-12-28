@@ -18,7 +18,7 @@
 import {PartyTrackerCharacterSerializer as Ser} from "../dmscreen/partytracker/dmscreen-partytracker-serial.js";
 import {PartyTrackerImporter} from "../dmscreen/partytracker/dmscreen-partytracker-import.js";
 import {PartyTrackerEngine as E} from "./partytracker-engine.js";
-import {PartyRosterStore, buildEnvelope} from "./partytracker-roster.js";
+import {PartyRosterStore, buildEnvelope, getPresentPartyMembers} from "./partytracker-roster.js";
 import {DMSCREEN_STORAGE_KEY, defaultChooseParty, findLegacyParties} from "./partytracker-migrate.js";
 
 /** StorageUtil key of the standalone Party Tracker (mirrors `VeCt.STORAGE_PARTY_TRACKER`). */
@@ -267,6 +267,7 @@ export class PartyTrackerStore {
 	/* ---------- reads (copies) ---------- */
 
 	getCharacters () { return clone(this._characters); }
+	getPresentCharacters () { return getPresentPartyMembers(this.getCharacters()); }
 
 	getCharacter (id) {
 		const c = this._find(id);
@@ -315,6 +316,24 @@ export class PartyTrackerStore {
 		const next = typeof patch === "function" ? patch(cur) ?? cur : {...cur, ...clone(patch)};
 		this._characters[ix] = this._normalize({...next, id: this._characters[ix].id});
 		this._changed({type: "update", id});
+		return true;
+	}
+
+	/** Temporarily change participation without removing saved details. Undoable. */
+	setAttendance (id, isPresent) {
+		this._assertEditable();
+		if (typeof isPresent !== "boolean") throw new TypeError("Attendance must be present or absent.");
+		const char = this._find(id);
+		if (!char || char.isPresent === isPresent) return false;
+		const previous = char.isPresent;
+		char.isPresent = isPresent;
+		this._pushUndo({
+			type: "attendance",
+			label: `Mark ${char.name || "character"} ${isPresent ? "present" : "absent"}`,
+			id,
+			revert: () => { const current = this._find(id); if (current) current.isPresent = previous; },
+		});
+		this._changed({type: "attendance", id});
 		return true;
 	}
 

@@ -6,6 +6,8 @@
  * panel's output can be unit-tested in Node.
  * ============================================================================================== */
 
+import {getPresentPartyMembers} from "../../partytracker/partytracker-roster.js";
+
 export const PARTY_TRACKER_PAGE = "partytracker.html";
 
 const esc = v => `${v ?? ""}`
@@ -61,7 +63,7 @@ function _toRow (c) {
 export function getRosterPanelModel (envelope, {legacyCount = 0} = {}) {
 	if (!envelope) return {hasRoster: false, legacyCount, rows: [], summary: "", updatedAt: null};
 
-	const rows = (Array.isArray(envelope.characters) ? envelope.characters : []).map(_toRow);
+	const rows = getPresentPartyMembers(Array.isArray(envelope.characters) ? envelope.characters : []).map(_toRow);
 	const n = rows.length;
 	let summary = "";
 	if (n) {
@@ -75,7 +77,7 @@ export function getRosterPanelModel (envelope, {legacyCount = 0} = {}) {
 			down ? `${down} down` : null,
 		].filter(Boolean).join(" \u00b7 ");
 	}
-	return {hasRoster: true, legacyCount, rows, summary, updatedAt: num(envelope.updatedAt, null)};
+	return {hasRoster: true, legacyCount, rows, summary, absentCount: (envelope.characters || []).length - n, updatedAt: num(envelope.updatedAt, null)};
 }
 
 const _isCssColor = v => typeof v === "string" && /^#[0-9a-f]{3,8}$/i.test(v);
@@ -131,6 +133,9 @@ function _getEmptyHtml (model) {
 	} else if (!model.hasRoster) {
 		title = "No party yet";
 		body = "Build your party in the Party Tracker. It shows up here and stays in sync while both are open.";
+	} else if (model.absentCount) {
+		title = "Everyone is absent";
+		body = "Character details are kept. Mark them present in Party Tracker when they return.";
 	} else {
 		title = "The party is empty";
 		body = "Add characters in the Party Tracker and they appear here.";

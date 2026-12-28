@@ -1,5 +1,5 @@
 import {PANEL_TYP_PARTY_TRACKER} from "./dmscreen-consts.js";
-import {PartyRosterStore} from "../partytracker/partytracker-roster.js";
+import {PartyRosterStore, getPresentPartyMembers} from "../partytracker/partytracker-roster.js";
 
 export class DmScreenUtil {
 	static getPanelApps ({board, type}) {
@@ -16,9 +16,9 @@ export class DmScreenUtil {
 	 */
 	static getPartyTrackerCharacters ({board, roster = PartyRosterStore}) {
 		const envelope = roster?.get() ?? null;
-		if (envelope) return envelope.characters || [];
-		return this.getPanelApps({board, type: PANEL_TYP_PARTY_TRACKER})
-			.flatMap(app => app.getLegacyCharacters?.() || []);
+		if (envelope) return getPresentPartyMembers(envelope.characters);
+		return getPresentPartyMembers(this.getPanelApps({board, type: PANEL_TYP_PARTY_TRACKER})
+			.flatMap(app => app.getLegacyCharacters?.() || []));
 	}
 
 	/* -------------------------------------------- */

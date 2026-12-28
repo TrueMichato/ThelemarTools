@@ -71,6 +71,59 @@ const sharedHp = roster => roster.get()?.characters.map(c => c.hp.current);
 afterEach(() => jest.useRealTimers());
 
 describe("accepted party snapshots", () => {
+	test("attendance saves and publishes every identity, survives reload, and undo/return keep all details", async () => {
+		const {store, storage, roster} = mkParty();
+		await store.pInit();
+		store.updateCharacter("a", {notes: "Keep this", characterSheetId: "sheet-a", counters: [{name: "Arrows", current: 7, max: 20}]});
+		await store.pFlush();
+		const before = store.getCharacter("a");
+		expect(before.isPresent).toBe(true);
+		expect(store.setAttendance("a", false)).toBe(true);
+		expect(store.setAttendance("a", false)).toBe(false);
+		expect(store.getPresentCharacters().map(c => c.id)).toEqual(["b"]);
+		expect(await store.pFlush()).toMatchObject({save: "saved", share: "shared"});
+		expect(storage.raw(PARTY_TRACKER_STORAGE).characters[0].pr).toBe(false);
+		expect(roster.get().characters[0]).toMatchObject({id: "a", characterSheetId: "sheet-a", isPresent: false});
+		store.undo();
+		expect(store.getCharacter("a")).toEqual(before);
+		store.setAttendance("a", false);
+		store.setAttendance("b", false);
+		await store.pFlush();
+		expect(roster.get()).not.toBeNull();
+		expect(roster.get().characters.every(c => c.isPresent === false)).toBe(true);
+		await store.pInit();
+		expect(store.getPresentCharacters()).toEqual([]);
+		expect(store.getCharacter("a")).toEqual({...before, isPresent: false});
+		store.setAttendance("a", true);
+		await store.pFlush();
+		expect(store.getCharacter("a")).toEqual(before);
+	});
+
+	test("re-import cannot reactivate an absent member, even when replacing combat", async () => {
+		const {store} = mkParty();
+		await store.pInit();
+		const {id} = store.importCharacterSheet(csExport());
+		store.setAttendance(id, false);
+		const before = store.getCharacter(id);
+		const result = store.importCharacterSheet(csExport({hp: {current: 20, max: 40, temp: 0}}), {replaceCombat: true});
+		expect(result).toMatchObject({id, status: "updated"});
+		expect(store.getCharacter(id)).toMatchObject({id, characterSheetId: before.characterSheetId, isPresent: false, hp: {current: 20}});
+	});
+
+	test("attendance obeys editor ownership and failed saves never publish the draft", async () => {
+		const {store, storage, roster} = mkParty();
+		await store.pInit();
+		jest.spyOn(storage, "pSet").mockRejectedValueOnce(new Error("quota"));
+		store.setAttendance("a", false);
+		expect(await store.pFlush()).toMatchObject({save: "failed", dirty: true});
+		expect(roster.get().characters[0].isPresent).toBe(true);
+		await store.pRetry();
+		expect(roster.get().characters[0].isPresent).toBe(false);
+		const viewer = mkStore({storage, getOwnerLock: () => null}).store;
+		await viewer.pInit();
+		expect(() => viewer.setAttendance("a", true)).toThrow();
+	});
+
 	test("a stale second tab cannot undo Rowan's damage while damaging Mira", async () => {
 		const a = mkParty();
 		const b = mkStore(a);

@@ -34,7 +34,7 @@
 
 import {SKILL_TO_ABILITY} from "./journeytracker-rules.js";
 import {getRollStatus} from "../partytracker/partytracker-engine.js";
-import {PartyRosterStore, ROSTER_KEY, ROSTER_CHANNEL} from "../partytracker/partytracker-roster.js";
+import {PartyRosterStore, ROSTER_KEY, ROSTER_CHANNEL, getPresentPartyMembers, isPartyMemberPresent} from "../partytracker/partytracker-roster.js";
 
 export {ROSTER_KEY, ROSTER_CHANNEL};
 export const MANUAL_KEY = "journeyTracker.v1.manualParty";
@@ -122,7 +122,7 @@ export function mapCharacter (c, {enableTgtt = false, exhaustionRules} = {}) {
 /** Envelope → players (duplicates by id keep the first). */
 export function mapRoster (env) {
 	const seen = new Set();
-	return (env?.characters || []).map(c => mapCharacter(c, env?.settings ?? {})).filter(p => p && !seen.has(p.id) && seen.add(p.id));
+	return getPresentPartyMembers(env?.characters).map(c => mapCharacter(c, env?.settings ?? {})).filter(p => p && !seen.has(p.id) && seen.add(p.id));
 }
 
 /** Chips show the short (first) name; where two heroes share one ("Hero 1", "Hero 2"), both show their full name. */
@@ -312,14 +312,21 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 
 	function apply (source, players, notice = null) {
 		remember(source, players);
-		engine.setPlayers(players, {source, notice, manualDefault});
+		engine.setPlayers(players, {source, notice, manualDefault, ...attendanceMeta(source)});
 	}
+
+	const rosterIds = () => (env?.characters || []).map(c => mapCharacter(c, env?.settings)).filter(Boolean).map(p => p.id);
+	const attendanceMeta = source => source === "roster" ? {
+		ids: rosterIds(),
+		absentIds: (env?.characters || []).filter(c => !isPartyMemberPresent(c)).map(c => `${c.id}`),
+	} : {};
 
 	function publishChoice ({pending = false, kept = false, paused = false} = {}) {
 		choice = {
 			pending,
 			kept,
 			paused,
+			hasRoster: !!env,
 			roster: roster.map(p => p.name),
 			manual: manual.map(p => p.name),
 		};
@@ -329,7 +336,7 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 	function reconcile ({initial = false, editedManual = false, kept = false} = {}) {
 		const prior = engine.s.party;
 		const paper = manualPlayers();
-		const live = !prior.preferManual && !!env && (engine.isDawn || roster.length > 0);
+		const live = !prior.preferManual && !!env && (engine.isDawn || roster.length > 0 || env.characters.some(c => !isPartyMemberPresent(c)));
 		const source = live ? "roster" : "manual";
 		const players = live ? roster : paper;
 		const ids = new Set(prior.ids ?? legacyIds(engine.s));
@@ -337,7 +344,8 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 		// Setup edits retain m1–m4. A missing manual save must not turn those heroes back into placeholders.
 		const sameManual = editedManual || ((!manualDefault || prior.manualDefault) && matches("manual", paper))
 			|| (prior.source === "manual" && !paper.length && !ids.size);
-		const pending = !engine.isDawn && !(live ? matches("roster", roster) : sameManual);
+		const sameRoster = prior.source === "roster" && rosterIds().some(id => ids.has(id));
+		const pending = !engine.isDawn && !(live ? sameRoster || matches("roster", roster) : sameManual);
 		if (pending) {
 			// Restore a known manual party even when a live roster arrived while this journey was closed.
 			if (live && sameManual && (initial || editedManual)) apply("manual", paper);
@@ -357,7 +365,8 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 	function refreshRoster () {
 		const next = readRoster(rosterStore);
 		const players = withDisplayNames("roster", mapRoster(next));
-		const changed = (!!env !== !!next && engine.isDawn) || JSON.stringify(roster) !== JSON.stringify(players);
+		const absent = value => (value?.characters || []).filter(c => !isPartyMemberPresent(c));
+		const changed = (!!env !== !!next && engine.isDawn) || JSON.stringify(absent(env)) !== JSON.stringify(absent(next)) || JSON.stringify(roster) !== JSON.stringify(players);
 		const kept = choice?.kept && players.some(p => roster.some(r => r.id === p.id));
 		env = next;
 		roster = players;
@@ -398,13 +407,14 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 			}
 		}
 		const players = keep ? engine.players : source === "manual" ? manualPlayers() : roster;
-		if (!["manual", "roster"].includes(source) || (!keep && source === "roster" && !players.length)) return stale;
+		if (!["manual", "roster"].includes(source) || (!keep && source === "roster" && !env)) return stale;
 		const isCurrent = () => {
 			if (choice !== proposal || manualDraft) return false;
 			refreshRoster();
 			return choice === proposal;
 		};
-		const result = await engine.pChooseParty(players, {source, manualDefault, isCurrent});
+		const attendance = keep && source === "roster" ? {ids: engine.s.party.ids} : attendanceMeta(source);
+		const result = await engine.pChooseParty(players, {source, manualDefault, isCurrent, ...attendance});
 		if (result.applied && owner === engine && choice) {
 			remember(source, players);
 			const held = keep && source === "roster";

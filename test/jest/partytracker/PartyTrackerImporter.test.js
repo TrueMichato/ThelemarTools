@@ -118,6 +118,15 @@ describe("DmScreenUtil.getPartyTrackerCharacters", () => {
 		expect(DmScreenUtil.getPartyTrackerCharacters({board: board([app]), roster}).map(c => c.name)).toEqual(["Roster Kira"]);
 	});
 
+	test("Initiative import excludes absentees, including an all-absent roster, never resurrecting legacy heroes", () => {
+		const active = {id: "r1", name: "Kira"};
+		const absent = {id: "r2", name: "Bram", isPresent: false};
+		const get = characters => DmScreenUtil.getPartyTrackerCharacters({board: board([app]), roster: {get: () => ({v: 1, characters})}});
+		expect(get([active, absent])).toEqual([active]);
+		expect(get([absent])).toEqual([]);
+		expect(DmScreenUtil.getPartyTrackerCharacters({board: board([{getLegacyCharacters: () => [absent]}]), roster: {get: () => null}})).toEqual([]);
+	});
+
 	test("a roster with no characters still wins: the page is the source of truth", () => {
 		expect(DmScreenUtil.getPartyTrackerCharacters({board: board([app]), roster: {get: () => ({v: 1, characters: []})}})).toEqual([]);
 	});

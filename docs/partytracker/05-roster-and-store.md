@@ -43,6 +43,7 @@ partytracker.html ── PartyTrackerStore ──(save)──► StorageUtil "PA
 | Field | Meaning |
 |---|---|
 | `id`, `name` | The Party Tracker id and name. The id is **stable** (see below). |
+| `isPresent` | Attendance: only explicit `false` is absent. Missing fields in older rosters mean present. All saved identities remain in the envelope, even when everyone is absent. |
 | `classes` | `[{name, source, level}]` |
 | `abilities`, `abilityMods`, `profBonus` | Scores (default 10), modifiers, proficiency bonus |
 | `skillProficiencies` | `0`/`1`/`2` per skill key |
@@ -60,6 +61,8 @@ partytracker.html ── PartyTrackerStore ──(save)──► StorageUtil "PA
 **Skill keys.** The 18 core camelCase keys are always present. The 7 TGTT keys are added only while `settings.enableTgtt` is on.
 
 **Compatibility.** Adding fields keeps `v: 1`. Renaming or removing a field bumps the version, and readers ignore unknown fields.
+
+**Attendance eligibility.** `getPresentPartyMembers` / `isPartyMemberPresent` are the shared rule. An all-absent saved party publishes a nonempty envelope with `isPresent: false`, never a clear. This distinguishes temporary absence from a genuinely deleted party and prevents fallback heroes from reappearing. `getCharacters()` retains everyone; `getPresentCharacters()` supplies active calculations. `setAttendance(id, boolean)` respects editor ownership, uses the normal acknowledged save/share path and is undoable. The serializer stores `pr`, with old/new characters present by default; re-import preserves it.
 
 ### Id stability
 
@@ -93,7 +96,7 @@ Anything that regenerates ids, or drops `characterSheetId`, breaks the link with
 | Reader | Reads |
 |---|---|
 | **DM Screen Party Tracker panel** (`js/dmscreen/partytracker/dmscreen-partytracker.js`) | A read-only table of the roster, with an "Open Party Tracker" link. It subscribes while open and unsubscribes in `onDestroy` (see [the panel doc](../dmscreen/01-party-tracker.md)). |
-| **`DmScreenUtil.getPartyTrackerCharacters({board})`** (`js/dmscreen/dmscreen-util.js`) | Used by DM Screen panels such as the Initiative Tracker import. If a roster envelope exists, it returns the envelope's characters (even `[]`). Otherwise it falls back to legacy panel data. |
+| **`DmScreenUtil.getPartyTrackerCharacters({board})`** (`js/dmscreen/dmscreen-util.js`) | Used by DM Screen panels such as the Initiative Tracker import. If a roster envelope exists, it returns present characters (even `[]`). Otherwise it falls back to present legacy panel characters. Already imported combat snapshots are not deleted. |
 | **Encounter Workspace** (Phase 11, PR #427) | Two places, both live via `subscribe`: the **Party Tracker block** in the Add dialog's Party member tab, and the **difficulty badge**, which uses roster levels for members with no linked sheet. |
 | **Journey Tracker** (`js/journeytracker/journeytracker-party.js`) | `createPartyAdapter` uses `PartyRosterStore.get()` and `subscribe()`, re-validates with `parseEnvelope` and unsubscribes on `pagehide`. At Dawn it can fall back to manual heroes. After Dawn a missing or entirely different party requires [a decision](../journeytracker/03-party-integration.md#live-behaviour); ordinary changes with overlapping IDs remain live. |
 
@@ -101,9 +104,10 @@ Anything that regenerates ids, or drops `characterSheetId`, breaks the link with
 
 Full details are in the [Encounter Workspace doc](../bestiary-encounter-workspace.md).
 
-- **Add whole party** adds every roster character as a party member and skips anyone already in the encounter. Fields the roster lacks fall back to the workspace defaults: AC 10, 1 HP, speed 30, +0 initiative, Passive 10.
+- **Add whole party** adds every present roster character as a party member and skips anyone already in the encounter. Fields the roster lacks fall back to the workspace defaults: AC 10, 1 HP, speed 30, +0 initiative, Passive 10.
 - **Refresh HP & AC** copies current, max and temp HP and AC only. It never touches initiative or combat state, and it is undoable.
 - With no roster, **Add whole party** is disabled and an **Open Party Tracker** link is shown.
+- The default combat cockpit hides explicitly absent, uniquely roster-linked combatants from its active rail, targets, difficulty and subsequent turns, retaining all saved instances, HP, effects and logs. Return reconnects the same instance. Manual, missing-link and ambiguous-link combatants stay untouched. This read-only projection must never be persisted as the encounter. The legacy workspace and existing DM Screen combat imports remain independent snapshots.
 
 So publishing a party powers both the Journey Tracker and the Encounter Workspace.
 

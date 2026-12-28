@@ -23,6 +23,8 @@ import {
 	getEncounterViewGroups,
 } from "../encounterworkspace-state.js";
 import {createEncounterEngine} from "../encounterworkspace-engine.js";
+import {PartyRosterStore} from "../../partytracker/partytracker-roster.js";
+import {getEncounterAbsentIds, getEncounterPresentState} from "../encounterworkspace-party.js";
 import {getEncounterGroupsV8} from "../encounterworkspace-groups-v8.js";
 import {getEncounterInitiativeBonus} from "../encounterworkspace-rollbreakdown.js";
 import {
@@ -554,7 +556,7 @@ export class EncounterCockpit {
 	}
 
 	_getOrderIds (state) {
-		return EncounterWorkspaceState.getInitiativeEntries(state)
+		return EncounterWorkspaceState.getInitiativeEntries(getEncounterPresentState(state, PartyRosterStore.get()))
 			.sort((a, b) => (a.entry.initiative == null) - (b.entry.initiative == null)
 				|| (b.entry.initiative ?? 0) - (a.entry.initiative ?? 0)
 				|| (a.entry.tieOrder ?? 0) - (b.entry.tieOrder ?? 0) || a.order - b.order)
@@ -576,21 +578,27 @@ export class EncounterCockpit {
 		return EncounterWorkspaceState.getInitiativeOrder(state).map(it => it.id);
 	}
 
+	_getTurnSkip (state) {
+		const absent = getEncounterAbsentIds(state, PartyRosterStore.get());
+		return getCockpitTurnSkip(state, {isEligible: instance => !instance.defeated && !absent.has(instance.id)});
+	}
+
 	/** The creature whose turn it is. For a shared group turn, the first member still standing. */
 	/** The creature whose turn it is, else the first one still fighting, else the first in the order. */
 	_getDefaultViewedId (state) {
 		const orderIds = this._getOrderIds(state);
-		const isSkipped = getCockpitTurnSkip(state);
+		const isSkipped = this._getTurnSkip(state);
 		return this._getActiveInstanceId(state) ?? orderIds.find(id => !isSkipped(id)) ?? orderIds[0] ?? null;
 	}
 
 	_getActiveInstanceId (state) {
 		const activeId = state.turn?.activeId;
 		if (!state.turn?.round || !activeId) return null;
-		if (state.instances.some(it => it.id === activeId)) return activeId;
+		if (state.instances.some(it => it.id === activeId)) return getEncounterAbsentIds(state, PartyRosterStore.get()).has(activeId) ? null : activeId;
 		const group = state.groups.find(it => it.id === activeId);
 		if (!group) return null;
-		const members = group.memberIds.map(id => state.instances.find(it => it.id === id)).filter(Boolean);
+		const absent = getEncounterAbsentIds(state, PartyRosterStore.get());
+		const members = group.memberIds.map(id => state.instances.find(it => it.id === id)).filter(it => it && !absent.has(it.id));
 		return (members.find(it => !it.defeated && it.hp?.current !== 0) || members[0])?.id ?? null;
 	}
 
@@ -602,7 +610,7 @@ export class EncounterCockpit {
 	}
 
 	_getTargets (state) {
-		return getCockpitDockTargetIds({selectedIds: this._ui.selectedIds, viewedId: this._ui.viewedId, instanceIds: state.instances.map(it => it.id)});
+		return getCockpitDockTargetIds({selectedIds: this._ui.selectedIds, viewedId: this._ui.viewedId, instanceIds: getEncounterPresentState(state, PartyRosterStore.get()).instances.map(it => it.id)});
 	}
 
 	_getLabels (state = this._engine.getState()) {
@@ -622,7 +630,7 @@ export class EncounterCockpit {
 	}
 
 	_getCtx () {
-		const state = this._engine.getState();
+		const state = getEncounterPresentState(this._engine.getState(), PartyRosterStore.get());
 		this._pruneUi(state);
 		const targets = this._getTargets(state);
 		const conditionCatalog = this._reference.conditions;
@@ -682,12 +690,15 @@ export class EncounterCockpit {
 
 	_renderEmpty () {
 		const isBroken = this._hasUnreadableSave;
+		const isAbsent = !isBroken && this._engine.getState().instances.length > 0;
 		this._ele.stageHead.replaceChildren(h("div.ewc-empty", null,
-			h("h2.ewc-empty__h", null, isBroken ? "Saved encounter unreadable" : "Start an encounter"),
+			h("h2.ewc-empty__h", null, isBroken ? "Saved encounter unreadable" : isAbsent ? "Everyone is absent" : "Start an encounter"),
 			h("p", null, isBroken
 				? "The saved encounter could not be read. It has not been changed; choose a saved list to replace it."
-				: "No creatures yet. Build an encounter in the Bestiary, save it as a pinned list, then open it here."),
+				: isAbsent ? "Saved combatants, HP and history are kept. Mark characters present in Party Tracker when they return."
+					: "No creatures yet. Build an encounter in the Bestiary, save it as a pinned list, then open it here."),
 			h("div.ewc-empty__btns", null,
+				isAbsent ? h("a.ewc-btn", {href: "partytracker.html"}, "Open Party Tracker") : null,
 				h("button.ewc-btn.ewc-btn--primary", {type: "button", disabled: !this._isCatalogReady, onclick: () => this._pChooseList()}, "Choose saved list…"),
 				h("a.ewc-btn", {href: "bestiary.html"}, "Open Bestiary"),
 			),
@@ -698,7 +709,7 @@ export class EncounterCockpit {
 		const {state, labels} = ctx;
 		const round = state.turn?.round || 0;
 		const turnOrderIds = this._getTurnOrderIds(state);
-		const prevTurn = round ? getCockpitLiveTurn({turn: state.turn, orderIds: turnOrderIds, mode: "prev", isSkipped: getCockpitTurnSkip(state)}) : null;
+		const prevTurn = round ? getCockpitLiveTurn({turn: state.turn, orderIds: turnOrderIds, mode: "prev", isSkipped: this._getTurnSkip(state)}) : null;
 		const hasInit = turnOrderIds.length > 0;
 		const sharedGroup = round && state.turn?.activeId && !state.instances.some(it => it.id === state.turn.activeId)
 			? state.groups.find(it => it.id === state.turn.activeId) : null;
@@ -710,6 +721,9 @@ export class EncounterCockpit {
 		const enc = h("div.ewc-bar__enc", null,
 			h("h1.ewc-bar__title", {title: state.sourceList?.name || ""}, state.sourceList?.name || "Encounter"),
 			diff ? this._getDifficultyBadge(diff) : null,
+			getEncounterAbsentIds(this._engine.getState(), PartyRosterStore.get()).size
+				? h("a.ewc-muted", {href: "partytracker.html", title: "Absent combatants keep their saved HP and history. Mark them present in Party Tracker to return."}, `${getEncounterAbsentIds(this._engine.getState(), PartyRosterStore.get()).size} absent`)
+				: null,
 		);
 
 		const turn = h("div.ewc-bar__turn", {role: "group", "aria-label": "Turn"},
@@ -1256,7 +1270,9 @@ export class EncounterCockpit {
 		if (!preview) return [];
 		const labels = this._getLabels(preview);
 		const rolls = [];
+		const absent = getEncounterAbsentIds(preview, PartyRosterStore.get());
 		for (const {id, recharge} of getCockpitTurnRecharges(preview)) {
+			if (absent.has(id)) continue;
 			let roll = null;
 			try {
 				roll = await Renderer.dice.pRoll2("1d6", {isUser: false, name: labels.get(id), label: `${recharge.name} recharge (${recharge.min}–6)`}, {isResultUsed: false});
@@ -1271,7 +1287,7 @@ export class EncounterCockpit {
 
 	async _pPrevTurn () {
 		const state = this._engine.getState();
-		const turn = getCockpitLiveTurn({turn: state.turn, orderIds: this._getTurnOrderIds(state), mode: "prev", isSkipped: getCockpitTurnSkip(state)});
+		const turn = getCockpitLiveTurn({turn: state.turn, orderIds: this._getTurnOrderIds(state), mode: "prev", isSkipped: this._getTurnSkip(state)});
 		if (!turn) return this.toast(state.turn?.round ? "This is the first turn of combat." : "Combat hasn't started.");
 		// Going back only moves the marker; durations are not un-ticked (undo is the way to rewind them).
 		const next = await this._pCommit("Previous turn", draft => this._withLiveTurn(draft, "prev"));
@@ -1285,16 +1301,17 @@ export class EncounterCockpit {
 	 * Returns the new state, or null when there is no turn to move to.
 	 */
 	_withLiveTurn (state, mode, {log, isAdvance = false, notices} = {}) {
-		const target = getCockpitLiveTurn({turn: state.turn, orderIds: this._getTurnOrderIds(state), mode, isSkipped: getCockpitTurnSkip(state)});
+		const target = getCockpitLiveTurn({turn: state.turn, orderIds: this._getTurnOrderIds(state), mode, isSkipped: this._getTurnSkip(state)});
 		if (!target) return null;
 		let out = state;
 		for (let ix = 0; ix < target.steps; ix++) {
-			const previousMemberIds = getEncounterTurnParticipants(out, out.turn.activeId).memberIds;
+			const absent = getEncounterAbsentIds(out, PartyRosterStore.get());
+			const previousMemberIds = getEncounterTurnParticipants(out, out.turn.activeId).memberIds.filter(id => !absent.has(id));
 			const stepped = EncounterWorkspaceState.withTurn(out, ix === 0 ? mode : mode === "prev" ? "prev" : "next");
 			out = isAdvance ? withCockpitTurnAdvanced(stepped, {
 				previousTurn: out.turn,
 				previousMemberIds,
-				nextMemberIds: getEncounterTurnParticipants(stepped, stepped.turn.activeId).memberIds,
+				nextMemberIds: getEncounterTurnParticipants(stepped, stepped.turn.activeId).memberIds.filter(id => !absent.has(id)),
 				transitionKind: mode === "prev" ? "previous" : "advance",
 				log,
 				notices,
@@ -1322,7 +1339,7 @@ export class EncounterCockpit {
 		if (state.turn.activeId === target.entryId) return state;
 		const next = await this._pCommit("Jump to turn", draft => {
 			if (this._engine.getState() !== state) throw new Error("The encounter changed before jumping; choose the turn again");
-			if (getCockpitTurnSkip(draft)(target.entryId)) throw new Error("This creature cannot take a turn. Choose a creature still in combat.");
+			if (this._getTurnSkip(draft)(target.entryId)) throw new Error("This creature cannot take a turn. Choose a creature still in combat.");
 			return EncounterWorkspaceState.withTurn(draft, {type: "jump", id});
 		});
 		if (next) this._afterTurnChange(state, next, {kind: "jump"});
@@ -1337,6 +1354,7 @@ export class EncounterCockpit {
 	async _pRollInitiative (ids, {isReroll = false, rollMode = "normal", toastText = null} = {}) {
 		const state = this._engine.getState();
 		const labels = this._getLabels(state);
+		const absent = getEncounterAbsentIds(state, PartyRosterStore.get());
 		const seen = new Set();
 		const results = [];
 		const lines = [];
@@ -1346,7 +1364,7 @@ export class EncounterCockpit {
 			if (seen.has(key)) continue;
 			seen.add(key);
 			const participants = getEncounterTurnParticipants(state, id);
-			const eligible = participants.eligibleMemberIds.map(memberId => state.instances.find(it => it.id === memberId));
+			const eligible = participants.eligibleMemberIds.filter(memberId => !absent.has(memberId)).map(memberId => state.instances.find(it => it.id === memberId));
 			if (!eligible.length) { lines.push(`${labels.get(id) || id}: no eligible creatures`); continue; }
 			const instance = group ? eligible.reduce((best, it) => getEncounterInitiativeBonus(this._getEffective(it)) > getEncounterInitiativeBonus(this._getEffective(best)) ? it : best) : eligible[0];
 			const name = group ? `${instance.customGroup || labels.get(instance.id)} ×${group.memberIds.length}` : labels.get(instance.id);

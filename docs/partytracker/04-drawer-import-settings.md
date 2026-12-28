@@ -16,6 +16,7 @@ The drawer shows one character's details, in short sections, beside the table (`
 
 | Section | Fields |
 |---|---|
+| **Attendance** | Present / Absent, with **Mark absent** or **Mark present**. Temporary absence keeps all details and past history; each change is undoable. |
 | **Summary** | HP (`current / max · +temp`) with the HP state, then AC, Prof, Init (Dex mod + imported sheet bonus + initiative bonus), Speed, and CM DC (TGTT) |
 | **Identity** | Name, Player, Race / species, and the classes: name, level 1–20 and, with TGTT, a source (PHB/TGTT). Up to 6 classes, with Add class and per-class × |
 | **Vitals** | Current, Max and Temp HP, AC, Exhaustion (0–the variant's max), Journey activities (1–4), Carried weight (with the capacity as a hint), the five speeds, and **Powerful Build** (capacity × 2) |
@@ -31,6 +32,7 @@ The drawer shows one character's details, in short sections, beside the table (`
 
 ### Editing
 
+- **Attendance.** Absentees leave the active table and its calculations, but stay in a compact **Absent** section below it. Their names still open the drawer; **Mark present** returns them and focuses their active name. Esc after marking absent focuses their name in the absent section. If everyone is absent, an intentional empty-active-party message replaces the table, not the saved party. Viewers may inspect absentees but cannot change attendance. Re-import keeps existing attendance.
 - **Armor Class.** An imported AC is an editable copy, not a live link. For example, a calculated import made while *Shield* raises AC from 19 to 24 stays at 24 when the spell expires on the sheet. Edit AC in Vitals or re-import a fresh export. Editing Party's AC never changes the original sheet.
 - **Commits.** Each field commits on `change`, and on Enter (which then selects the text) through `store.updateCharacter` or the dedicated store methods.
 - **Invalid input.** Invalid input puts the stored value back.

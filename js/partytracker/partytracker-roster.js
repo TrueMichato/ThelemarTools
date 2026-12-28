@@ -37,6 +37,10 @@ export const ROSTER_KEY = "partyRoster.v1";
 export const ROSTER_CHANNEL = "party-roster";
 export const ROSTER_VERSION = 1;
 
+/** Missing attendance on older characters means present. Only an explicit absence excludes a member. */
+export const isPartyMemberPresent = character => character?.isPresent !== false;
+export const getPresentPartyMembers = characters => (characters || []).filter(isPartyMemberPresent);
+
 const isObj = v => v != null && typeof v === "object" && !Array.isArray(v);
 const num = (v, dflt = 0) => {
 	if (v == null || v === "" || typeof v === "boolean") return dflt;
@@ -98,6 +102,7 @@ export function toRosterCharacter (char, settings) {
 	return {
 		id: `${char?.id ?? ""}`,
 		name: `${char?.name ?? ""}`,
+		isPresent: isPartyMemberPresent(char),
 		classes: (Array.isArray(char?.classes) ? char.classes : [])
 			.filter(isObj)
 			.map(c => ({name: `${c.name ?? ""}`, source: c.source || null, level: num(c.level, 1)})),
