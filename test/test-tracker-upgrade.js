@@ -154,9 +154,12 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 	await page.goto(`${sheet}?upgrade`);
 	await page.getByRole("button", {name: "Start with a blank sheet"}).click();
 	await expect(page.locator("#charsheet-ipt-name")).toBeFocused();
+	assert.equal(await page.evaluate(() => typeof BrewUtil2.getPublicBookCacheStatus), "function", "Expected the public book cache API after upgrade");
 	await checkFreshResources(page, [
 		...files, `${base}js/charactersheet/charactersheet-d20.js`, `${base}js/shared/check-explanation.js`,
 		`${base}js/charactersheet/charactersheet-progression-review.js`,
+		`${base}js/utils-brew/utils-brew-base.js`, `${base}js/utils-brew/utils-brew-public-cache.js`,
+		`${base}js/utils-brew/utils-brew-ui-local.js`, `${base}js/utils-font.js`,
 		`${base}js/render.js`, `${base}js/utils-dataloader.js`, `${base}js/utils-dataloader/utils-dataloader-dataloader.js`,
 		`${base}js/itembuilder/itembuilder-composition-rules.js`, `${base}js/itembuilder/itembuilder-upgrade-rules.js`,
 	]);
@@ -216,8 +219,12 @@ test("warm upgrade: opening an item file loads the matching editor and lazy conv
 	await expect(page.locator("#result")).toContainText(/unverified/i);
 	await page.locator("#inspect").click();
 	await page.locator("#book-file").setInputFiles("homebrew/TravelersGuidetoThelemar.json");
+	await page.locator("#book-spells").setInputFiles(["phb", "xphb", "ai", "xge", "tce", "llk"].map(id => `data/spells/spells-${id}.json`));
 	await page.locator("#run-inspection").click();
 	await expect(page.locator("#book-report")).toContainText("Whole-book schema: unverified");
+	await expect(page.locator("#book-report")).toContainText("24 direct spell parents matched");
+	await page.getByRole("searchbox", {name: "Search findings"}).fill("Goodberry");
+	await expect(page.locator("#book-report")).toContainText("1 unique record");
 	await expect(page.locator("#record")).toContainText("Road Token|DemoSample");
 	await checkFreshResources(page, [
 		"css/itempack.css", "js/itempack.js", "js/itembuilder/itembuilder-identity.js",

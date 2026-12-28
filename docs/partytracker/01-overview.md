@@ -53,21 +53,21 @@ For incompatible changes, bump `STANDALONE_ASSET_QUERY` in `node/standalone-asse
 
 The Sheet's resource and rest controls, history and spell-material readers must use the same revision as State. Party's lazy character import also uses the spell-material reader. The file-only Item Pack Workspace uses its own map and the same revision, without pulling in site navigation, Party or installed homebrew. Keep its on-demand converter in the map, not the initial script list. Both the Sheet and workspace import Item Builder's composition and upgrade rules. Version those on both pages, including the Sheet's direct Materials script and its import-map entry.
 
-Keep the Sheet's Level Up, Quick Build (direct and imported), progression and review modules together with the guarded Page writer. Include the inspection module in the Item Pack map without eagerly importing the converter. The hand-written [Crafting page and Sheet](../crafting/03-generator.md) also pin the renderer, hover loader and catalog together.
+Keep the Sheet's Level Up, Quick Build (direct and imported), progression and review modules together with the guarded Page writer. Include the inspection module in the Item Pack map without eagerly importing the converter. The hand-written [Crafting page and Sheet](../crafting/03-generator.md) also pin the renderer, hover loader and catalog together. Keep the shared brew loader, public book cache, load notice and font helper on the same revision, including explicit font script tags. Only the Sheet opts into saving public books. A warm application shell is not proof that the books have been saved.
 
-To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-6`). For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
+To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-8`). For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
 
 ```sh
 trees=$(mktemp -d)
 mkdir "$trees/old"
-git archive 5e0b63338ec044a4faf15655df83be3c71682126 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
+git archive 100aa2624a9954ed970a30051581504ec5f3c958 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
 ln -s "$PWD" "$trees/new"
 node test/test-tracker-upgrade.js "$trees"
 ```
 
 The check serves `old/` then `new/` on one fresh loopback port under `/ThelemarTools/` with ETags and a 600-second cache. It checks for a real cache hit, takes new HTML on same-page visits, and uses neither Playwright routing nor a service worker. The local server supplies an empty optional homebrew index. It covers Home, the Sheet, a selectively cached Encounter model, the coupled party refresh modules and both trackers after each of four old pages, including calculated and estimated imports, a blocked clear and a successful retry. Encounter priming uses the **old** page's import map so a cached versioned dependency is actually exercised. The two trees can also be extracted release archives.
 
-For builds with a service worker, run `npm run build:sw:prod` in the new tree and add `--worker` to the test command. A separate browser context installs that build and goes offline. Workbox precaches bare paths; only a matching JS or CSS revision may use those bytes. The check exercises versioned URLs from all seven pages and requires a different revision to miss. This does not test a hosted deployment or guarantee all optional data is available offline.
+For builds with a service worker, run `npm run build:sw:prod` in the new tree and add `--worker` to the test command. A separate browser context installs that build and goes offline. Workbox precaches bare paths; only a matching JS or CSS revision may use those bytes. The check exercises versioned URLs from all eight pages and requires a different revision to miss. This does not test a hosted deployment or guarantee all optional data is available offline.
 
 ## Shell (`partytracker-shell.js`)
 

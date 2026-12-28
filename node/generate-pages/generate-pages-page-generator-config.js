@@ -54,7 +54,10 @@ class _PageGeneratorStandalone extends PageGeneratorGeneric {
 		// dynamic imports so each page has only one store, including on subpath hosts.
 		const assetQuery = STANDALONE_ASSET_QUERY;
 		const entry = this._page.replace(/\.html$/, ".js");
-		const modules = [entry, ...this._assetModules, ...PARTY_RESTORE_MODULES, "utils-brew/utils-brew-base.js"];
+		const modules = [
+			entry, ...this._assetModules, ...PARTY_RESTORE_MODULES,
+			"utils-brew/utils-brew-base.js", "utils-brew/utils-brew-public-cache.js", "utils-brew/utils-brew-ui-local.js", "utils-font.js",
+		];
 		return {
 			...super._getData(),
 			scriptsModules: this._scriptsModules.map(file => file === entry ? `${file}${assetQuery}` : file),
