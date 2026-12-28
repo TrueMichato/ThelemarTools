@@ -77,7 +77,17 @@ export class BrewUtil2Base {
 
 	getPublicBookCacheStatus () { return this._publicBooks?.getStatus() ?? null; }
 	pClearPublicBookCache () { return this._publicBooks?.pClear(); }
-	onSheetCatalogReady (isUsable) { this._publicBooks?.onCatalogReady(isUsable); }
+	rejectStagedBooks () { return this._publicBooks?.rejectStaged(); }
+
+	async pAcceptSheetCatalog (isUsable) {
+		if (!this._publicBooks?.isEnabled) return true;
+		if (!isUsable && this.rejectStagedBooks()) return false;
+		if (this.getPublicBookCacheStatus().source === "staged") {
+			for (const util of [this._parent, this]) await util._pGetBrewProcessed_pDoBlocklistExtension({cpyBrews: util._cache_brews});
+		}
+		this._publicBooks.onCatalogReady(isUsable);
+		return true;
+	}
 
 	pInit () {
 		this._pActiveInit ||= (async () => {
@@ -270,11 +280,12 @@ export class BrewUtil2Base {
 			...this._brewsTemp,
 		];
 		if (this._preparedBooks) {
-			const {merged, error} = this._preparedBooks;
+			const {merged, error, survivors} = this._preparedBooks;
 			this._preparedBooks = null;
+			if (merged && this.getPublicBookCacheStatus().source !== "staged") await this._pGetBrewProcessed_pDoBlocklistExtension({cpyBrews: survivors || brews});
+			this._cache_brewsProc = merged;
 			if (error) throw error;
-			await this._pGetBrewProcessed_pDoBlocklistExtension({cpyBrews: brews});
-			return this._cache_brewsProc = merged;
+			return merged;
 		}
 		return this._cache_brewsProc = await this._pMergeBooks(brews);
 	}
@@ -397,8 +408,12 @@ export class BrewUtil2Base {
 		return this._cache_brewsLocal;
 	}
 
-	async _pGetLocalBookUrls () {
-		const indexLocal = await DataUtil.loadJSON(`${Renderer.get().baseUrl}${this._PATH_LOCAL_INDEX}`);
+	async _pGetLocalBookUrls ({isRetry = false} = {}) {
+		const url = `${Renderer.get().baseUrl}${this._PATH_LOCAL_INDEX}`;
+		const indexLocal = this._publicBooks
+			? await DataUtil.loadRawJSON(url, {isSilent: true, isBustCache: isRetry})
+			: await DataUtil.loadJSON(url);
+		if (this._publicBooks && !Array.isArray(indexLocal?.toImport)) throw new Error("Invalid local book index.");
 		return (indexLocal?.toImport || []).map(name => {
 			name = `${name}`.trim();
 			return /^https?:\/\//.test(name) ? name : `${Renderer.get().baseUrl}${this._PATH_LOCAL_DIR}/${name}`;
@@ -459,8 +474,21 @@ export class BrewUtil2Base {
 	async _pRetryLocalBrew () {
 		// Leave existing readers and edits alone while the network is pending.
 		const isMergeRetry = this._brewProcessing === "failed";
-		const entries = await this._localBrewEntries.pMap(it => it.brew ? it : this._pLoadLocalBrewEntry(it.url, {isRetry: true}));
-		if (!isMergeRetry && !entries.some((it, i) => it.brew && !this._localBrewEntries[i].brew)) return;
+		const isIndexRetry = this._localBrewEntries?.some(it => it.isIndex);
+		let entries;
+		if (isIndexRetry) {
+			try {
+				const urls = await this._pGetLocalBookUrls({isRetry: true});
+				entries = await urls.pMap(url => this._pLoadLocalBrewEntry(url, {isRetry: true}));
+			} catch (e) {
+				// eslint-disable-next-line no-console
+				console.warn("Could not retry book index:", e);
+				return;
+			}
+		} else {
+			entries = await this._localBrewEntries.pMap(it => it.brew ? it : this._pLoadLocalBrewEntry(it.url, {isRetry: true}));
+			if (!isMergeRetry && !entries.some((it, i) => it.brew && !this._localBrewEntries[i].brew)) return;
+		}
 
 		await this._LOCK.pLock();
 		try {

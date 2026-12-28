@@ -5051,6 +5051,7 @@ class _DataUtilBrewHelper {
 			// TODO(Future) better offline detection?
 			return (await DataUtil.loadJSON(url));
 		} catch (e) {
+			delete DataUtil._loading[url];
 			setTimeout(() => { throw e; });
 			return {};
 		}
@@ -5312,15 +5313,15 @@ globalThis.DataUtil = class {
 	}
 
 	static async _pLoad ({url, id, isBustCache = false}) {
-		if (!DataUtil._loading[id] || isBustCache) DataUtil._loading[id] = DataUtil._pLoad_pGetJson({url, id});
-		const pending = DataUtil._loading[id];
-		try {
-			await pending;
+		if (DataUtil._loading[id] && !isBustCache) {
+			await DataUtil._loading[id];
 			return DataUtil._loaded[id];
-		} catch (e) {
-			if (DataUtil._loading[id] === pending) delete DataUtil._loading[id];
-			throw e;
 		}
+
+		DataUtil._loading[id] = DataUtil._pLoad_pGetJson({url, id});
+
+		await DataUtil._loading[id];
+		return DataUtil._loaded[id];
 	}
 
 	static _mutAddProps (data) {
@@ -5761,7 +5762,14 @@ globalThis.DataUtil = class {
 		const url = await brewUtil.pGetSourceUrl(source);
 		if (!url) return null;
 
-		return DataUtil.loadJSON(url);
+		try {
+			return await DataUtil.loadJSON(url);
+		} catch (e) {
+			// A retry needs fresh bytes; the failed merge may have already mutated them.
+			delete DataUtil._loading[url];
+			delete DataUtil._merging[url];
+			throw e;
+		}
 	}
 
 	/* -------------------------------------------- */
@@ -5855,7 +5863,7 @@ globalThis.DataUtil = class {
 
 			if (hashCurrent === hash) throw new Error(`${hashCurrent} _copy self-references! This is a bug!`);
 
-			const caches = options.brewContext?.copyCaches;
+			const caches = options?.brewContext?.copyCaches;
 			if (caches && !caches.has(impl)) caches.set(impl, {});
 			const cache = caches ? caches.get(impl) : (impl._mergeCache ||= {});
 			const entParent = cache[hash] || DataUtil.generic._pMergeCopy_search(cache, page, entryList, entry);

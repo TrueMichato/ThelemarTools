@@ -270,7 +270,21 @@ class CharacterSheetPage {
 
 		// eslint-disable-next-line no-console
 		this._pInitLoadingTip().catch(err => console.warn("Failed to init loading tip:", err));
-		await this._pLoadData();
+		try {
+			await this._pLoadData();
+			if (BrewUtil2?.pAcceptSheetCatalog) {
+				const isUsable = !!(this._classes?.length && this._classFeatures?.length && this._spellsData?.length && this._itemsData?.length)
+					&& !this._bookItemsFailed
+					&& !this._classes.some(it => it._copy && !it.classFeatures)
+					&& !this._subclasses.some(it => it._copy && !it.subclassFeatures);
+				if (!await BrewUtil2.pAcceptSheetCatalog(isUsable)) return false;
+			}
+		} catch (e) {
+			if (!BrewUtil2?.rejectStagedBooks?.()) throw e;
+			// eslint-disable-next-line no-console
+			console.warn("[CharSheet] Reopening with previous books:", e);
+			return false;
+		}
 		this._installHoverNormalizationHook();
 		this._initUi();
 		this._initEventListeners();
@@ -295,10 +309,6 @@ class CharacterSheetPage {
 		// level/source metadata, while class data carries structured `additionalSpells`.
 		this._state.setSpellData(this._spellsData);
 		this._state.setClassCatalog(this._classes || []);
-		BrewUtil2?.onSheetCatalogReady?.(!!(this._classes?.length && this._classFeatures?.length && this._spellsData?.length && this._itemsData?.length)
-			&& !this._bookItemsFailed
-			&& !this._classes.some(it => it._copy && !it.classFeatures)
-			&& !this._subclasses.some(it => it._copy && !it.subclassFeatures));
 		this._initItemTransferListener();
 
 		const canLoad = rosterLoaded && !this._isCharacterStorageTemporary;
@@ -28724,7 +28734,7 @@ window.addEventListener("load", async () => {
 		ExcludeUtil.pInitialise().then(null); // don't await, as this is only used for search
 
 		const charSheet = new CharacterSheetPage();
-		await charSheet.pInit();
+		if (await charSheet.pInit() === false) return;
 
 		(/** @type {*} */ (window)).charSheet = charSheet; // For debugging
 		// One-word console shortcut for spawning test characters:

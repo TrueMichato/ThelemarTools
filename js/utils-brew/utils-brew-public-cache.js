@@ -40,7 +40,7 @@ export class PublicBookStore {
 				else resolve(result);
 			};
 			const timer = setTimeout(() => {
-				tx?.abort();
+				if (tx) tx.abort();
 				finish(new Error("Book storage timed out."));
 			}, 8000);
 			open.onupgradeneeded = () => {
@@ -86,7 +86,7 @@ export class PublicBookStore {
 	async pWrite ({revision, active, staged, bodies = new Map()} = {}) {
 		// A clear is unconditional, but leaves a tombstone for writers already downloading.
 		return this._pTransaction("readwrite", ({sets, files, current}) => {
-			if (revision != null && current.revision !== revision) throw new Error("Books changed in another tab.");
+			if (revision != null && current.revision !== revision) throw new DOMException("Books changed in another tab.", "InvalidStateError");
 			const next = {revision: current.revision + 1, active, staged};
 			const keep = new Set([active, staged].flatMap(set => set?.entries.map(it => it.hash) ?? []));
 			if (!keep.size) files.clear();
@@ -109,17 +109,101 @@ function getSources (book) {
 	return sources.map(it => it.json.toLowerCase()).sort();
 }
 
+function getDeclaredDependencies ({_meta}) {
+	return [
+		...Object.values(_meta?.dependencies || {}).flat(),
+		...Object.values(_meta?.includes || {}).flat(),
+		...Object.values(_meta?.otherSources || {}).flatMap(it => Object.keys(it)),
+	];
+}
+
+// Do not let a truncated update silently remove an existing class or feature.
+function getRuleKeys (book) {
+	return new Set(["class", "subclass", "classFeature", "subclassFeature"].flatMap(prop =>
+		(book[prop] || []).flatMap(it => {
+			const key = `${prop}:${UrlUtil.URL_TO_HASH_BUILDER[prop](it)}`;
+			const features = it[`${prop}Features`] ?? it.entries;
+			// A reference can legitimately replace literal content; validate
+			// its target in the next document's scoped merge.
+			return features?.length || it._copy ? [key, `${key}:content`] : [key];
+		})));
+}
+
+function getIndependentBooks (brews, unavailable) {
+	const missing = new Set([...unavailable].map(it => it.toLowerCase()));
+	const docs = brews.map(brew => {
+		const ids = getSources(brew.body);
+		const parents = Object.values(brew.body).filter(Array.isArray).flatMap(entries => entries.map(it => it?._copy?.source).filter(Boolean));
+		const dependencies = [...ids, ...getDeclaredDependencies(brew.body), ...parents].map(it => it.toLowerCase());
+		return {brew, ids, dependencies};
+	});
+	let remaining = docs;
+	for (;;) {
+		const next = remaining.filter(({ids, dependencies}) => {
+			if (!dependencies.some(it => missing.has(it))) return true;
+			ids.forEach(it => missing.add(it));
+			return false;
+		});
+		if (next.length === remaining.length) return next.map(it => it.brew);
+		remaining = next;
+	}
+}
+
+function getSourcesByBook (brews) {
+	const bySource = new Map();
+	for (const {body} of brews) {
+		for (const {json} of body._meta.sources) if (!bySource.has(json)) bySource.set(json, body);
+	}
+	return bySource;
+}
+
 // Never put these requests into DataUtil._loading or its mutable JSON/merge caches.
 class PublicFiles {
 	_raw = new Map();
 	_pending = new Map();
 	_indexes = new Map();
+	_ids = new Map();
 	_size = 0;
+	_controller = new AbortController();
+	lookups = new Set();
+	declared = new Set();
+	rules = new Map();
 
-	constructor ({snapshot = null, bodies, previous = null} = {}) {
+	constructor ({snapshot = null, bodies, previous = null, isRetry = false} = {}) {
 		this._snapshot = snapshot;
 		this._bodies = bodies;
 		this._previous = previous;
+		this._isRetry = isRetry;
+	}
+
+	async _pFetch (url) {
+		const options = {
+			cache: this._isRetry ? "reload" : "default",
+			credentials: "omit",
+			redirect: "error",
+			referrerPolicy: "no-referrer",
+			signal: this._controller.signal,
+		};
+		// Preserve the loader's public mirrors on cold loads and explicit retries.
+		// A background check must not replace a good set with a lagging mirror.
+		let response;
+		try {
+			response = await fetch(url, options);
+		} catch (e) {
+			if (this._controller.signal.aborted || this._previous) throw e;
+		}
+		if (!this._previous && (!response || response.status === 429)) {
+			const fallback = new DataUtil._OptionalJsonResponse({url, status: response?.status || 0, error: "Public book unavailable"});
+			try {
+				response = await fetch(fallback.getJsDelivrUrl(), options);
+			} catch (e) {
+				if (this._controller.signal.aborted) throw e;
+			}
+			if (!response?.ok) response = await fetch(fallback.getGithackUrl(), options);
+		}
+		if (!response.ok || Number(response.headers.get("content-length")) > MAX_BYTES) throw new Error(`Book request failed (${response.status}).`);
+		if (/\b(?:no-store|private)\b/i.test(response.headers.get("cache-control"))) this.noStore = true;
+		return response.text();
 	}
 
 	async _pRead (url) {
@@ -130,15 +214,18 @@ class PublicFiles {
 			text = this._bodies.get(ref?.hash);
 			if (typeof text !== "string" || (await pDigest(text)).hash !== ref.hash) throw new Error("Incomplete saved books.");
 		} else {
-			const response = await fetch(url, {cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15000)});
-			if (!response.ok || Number(response.headers.get("content-length")) > MAX_BYTES) throw new Error(`Book request failed (${response.status}).`);
-			text = await response.text();
+			const timeout = setTimeout(() => this.abort(), 15000);
+			try {
+				text = await this._pFetch(url);
+			} finally { clearTimeout(timeout); }
 		}
 		this._size += text.length;
 		if (this._size > MAX_BYTES) throw new Error("Public books exceed the storage limit.");
 		this._raw.set(url, text);
 		return text;
 	}
+
+	abort () { this._controller.abort(); }
 
 	async pRead (url) {
 		if (!this._pending.has(url)) this._pending.set(url, this._pRead(url));
@@ -148,21 +235,45 @@ class PublicFiles {
 	async pBook (url, source) {
 		const json = JSON.parse(await this.pRead(url));
 		const ids = getSources(json);
-		const previous = this._previous?.entries.find(it => it.url === url);
+		const previous = (this._previous || this._snapshot)?.entries.find(it => it.url === url);
 		if (source && !ids.includes(source.toLowerCase())) throw new Error(`Wrong parent for ${source}.`);
 		if (previous && JSON.stringify(previous.ids) !== JSON.stringify(ids)) throw new Error("Book source IDs changed.");
+		this._ids.set(url, ids);
+		this.rules.set(url, getRuleKeys(json));
+		getDeclaredDependencies(json).forEach(it => this.declared.add(it));
 		return json;
 	}
 
-	async pRefresh (active) {
-		await pForEachLimited(active.entries, async ({url, ids}) => {
-			if (ids) await this.pBook(url);
-			else {
-				const index = JSON.parse(await this.pRead(url));
-				if (!index || typeof index !== "object" || Array.isArray(index)) throw new Error("Invalid book source index.");
-				this._indexes.set(url, index);
-			}
-		});
+	async pResolve (rows, source) {
+		this.lookups.add(source);
+		for (const {util, bySource} of rows) {
+			const existing = bySource.get(source);
+			if (existing) return {existing};
+			const url = await this.pSourceUrl(util, source);
+			if (url) return {url};
+		}
+		return null;
+	}
+
+	// Follow the actual external lookups again, including changed paths in either
+	// index. New declarations are only prefetched; the real merge runs on next open.
+	async pRefresh ({rows, direct, lookups, declared, rules}) {
+		await pForEachLimited([...direct], url => this.pBook(url));
+		for (;;) {
+			const added = [...this.declared].filter(it => !declared.has(it) && !SourceUtil.isSiteSource(it));
+			const pending = [...new Set([...lookups, ...added])].filter(it => !this.lookups.has(it));
+			if (!pending.length) break;
+			if (this.lookups.size + pending.length > MAX_FILES) throw new Error("Too many book dependencies.");
+			await pForEachLimited(pending, async source => {
+				const target = await this.pResolve(rows, source);
+				if (target?.url) await this.pBook(target.url, source);
+				if (!target && lookups.has(source)) throw new Error("Missing book dependency.");
+			});
+		}
+		const next = new Set([...this.rules.values()].flatMap(it => [...it]));
+		for (const keys of rules.values()) {
+			for (const key of keys) if (!next.has(key)) throw new Error("Missing class or feature in updated books.");
+		}
 	}
 
 	async pSourceUrl (util, source) {
@@ -177,12 +288,13 @@ class PublicFiles {
 	}
 
 	async pManifest (config) {
+		if (this.noStore) throw new DOMException("A publisher disallows storage.", "NotAllowedError");
 		const bodies = new Map();
 		let size = 0;
 		const entries = [];
 		for (const [url, text] of this._raw) {
 			const digest = await pDigest(text);
-			const ids = this._indexes.has(url) ? null : getSources(JSON.parse(text));
+			const ids = this._ids.get(url) ?? null;
 			entries.push({url, hash: digest.hash, ids});
 			if (!this._previous?.entries.some(it => it.hash === digest.hash) && !bodies.has(digest.hash)) {
 				size += digest.size;
@@ -214,13 +326,16 @@ export class BrewPublicCache {
 	}
 
 	_fail (error, reason = "storage") {
-		if (this._invalid && this._status.phase === "cleared") return;
+		if (this._invalid) return;
 		// eslint-disable-next-line no-console
 		console.warn("[Public books]", error);
+		if (error.name === "InvalidStateError") return this._set("failed", "changed");
+		if (error.name === "NotAllowedError") return this._set("failed", "policy");
 		this._set("failed", error.name === "QuotaExceededError" ? "quota" : reason);
 	}
 
 	invalidate () {
+		this._refresh?.abort();
 		this._invalid = true;
 		this.isEnabled = false;
 		this._set("disabled");
@@ -232,10 +347,21 @@ export class BrewPublicCache {
 
 	async _pPrepare () {
 		const inputs = await Promise.all(this._utils.map(async util => {
-			const [urls, root] = await Promise.all([util._pGetLocalBookUrls(), util.pGetCustomUrl()]);
-			return {util, urls, root};
+			const root = await util.pGetCustomUrl();
+			try {
+				return {util, urls: await util._pGetLocalBookUrls(), root};
+			} catch (e) {
+				// A missing site index is not an empty configuration or permission to
+				// replay an old one. Let the other index and core rules load normally.
+				// eslint-disable-next-line no-console
+				console.warn("Could not load book index:", e);
+				const url = `${Renderer.get().baseUrl}${util._PATH_LOCAL_INDEX}`;
+				util._setLocalBrewEntries([{url, filename: util._PATH_LOCAL_INDEX, isIndex: true, brew: null}]);
+				util._localBrewNotice = BrewLocalLoadNotice.show(util);
+				return {util, urls: null, root};
+			}
 		}));
-		if (inputs.some(({root, urls}) => root || urls.some(url => /^https?:/i.test(url) && !isPublicBookUrl(url)))
+		if (inputs.some(({root, urls, util}) => root || !urls || util._brewsTemp.length || urls.some(url => /^https?:/i.test(url) && !isPublicBookUrl(url)))
 			|| !inputs.some(({urls}) => urls.some(isPublicBookUrl))) return this.invalidate();
 
 		this.isEnabled = true;
@@ -254,15 +380,26 @@ export class BrewPublicCache {
 			this._current = saved.current;
 			this._status.revision = saved.current.revision;
 			try {
-				this._config = (await pDigest(JSON.stringify(inputs.map(({urls, installed, local}) => [urls, installed, local.map(it => it?.brew?.body)])))).hash;
+				this._installed = (await pDigest(JSON.stringify(inputs.map(it => it.installed)))).hash;
+				const files = inputs.map(({urls, local}) => [urls, local.map(it => it?.brew?.body)]);
+				this._config = (await pDigest(JSON.stringify([1, this._installed, files]))).hash;
 			} catch (e) { this._readError = e; }
 		}
 
+		// A failed Sheet projection must restart before any actor/UI exists, as the
+		// item renderer, hover caches and State have already seen the candidate.
+		const rollback = history.state?.publicBooksRollback;
+		if (rollback != null) {
+			const {publicBooksRollback, ...state} = history.state;
+			history.replaceState(state, "");
+			if (rollback === this._current?.revision) this._rejected = "staged";
+		}
 		for (const source of ["staged", "active", "network"]) {
+			if (source === this._rejected) continue;
 			const snapshot = this._current?.[source];
-			if (source !== "network" && (!snapshot || snapshot.config !== this._config)) continue;
+			if (source !== "network" && (!snapshot || !this._config || snapshot.config !== this._config)) continue;
 			const books = new PublicFiles({snapshot, bodies: saved?.bodies});
-			const rows = await this._pBuild(books);
+			const rows = await this._pBuild(books, {isRecoverIndependent: !snapshot});
 			const isComplete = rows.every(row => !row.error && row.entries.every(it => it.brew));
 			if (!isComplete && snapshot) {
 				this._rejected = source;
@@ -271,62 +408,123 @@ export class BrewPublicCache {
 			if (this._invalid) return;
 			this._status.source = source;
 			this._books = books;
+			const {lookups, declared, rules} = books;
+			this._graph = {
+				lookups,
+				declared,
+				rules,
+				direct: new Set(inputs.flatMap(it => it.urls.filter(isPublicBookUrl))),
+				rows: rows.map(({util, bySource}) => ({util, bySource: new Map([...bySource.keys()].map(key => [key, true]))})),
+			};
 			this._complete = isComplete;
-			for (const {util, entries, brews, merged, error} of rows) {
+			for (const {util, entries, brews, merged, error, survivors} of rows) {
 				util._setLocalBrewEntries(entries);
 				util._cache_brews = brews;
-				util._preparedBooks = {merged, error};
+				util._preparedBooks = {merged, error, survivors};
 				if (entries.some(it => !it.brew)) this._notice = util._localBrewNotice = BrewLocalLoadNotice.show(util);
 			}
 			break;
 		}
 	}
 
-	async _pBuild (books) {
+	async _pBuild (books, {isRecoverIndependent = false, isRetry = false} = {}) {
 		const rows = await Promise.all(this._inputs.map(async ({util, installed, local, urls}) => {
-			const entries = await urls.pMap((url, i) => local[i] ?? util._pLoadLocalBrewEntry(url, {books}));
+			const entries = await urls.pMap((url, i) => {
+				if (local[i]) return isRetry && !local[i].brew ? util._pLoadLocalBrewEntry(url, {isRetry}) : local[i];
+				if (isRetry && util._brewProcessing === "merged" && util._localBrewEntries[i].brew) return util._localBrewEntries[i];
+				return util._pLoadLocalBrewEntry(url, {books});
+			});
 			const brews = [...installed, ...entries.map(it => it.brew)].filter(it => it?.body?._meta?.sources?.length);
-			return {util, entries, brews};
+			return {util, entries, brews, bySource: getSourcesByBook(brews)};
 		}));
-		const context = (path = []) => ({
-			copyCaches: new Map(),
-			pLoadSource: async source => {
-				for (const {util, brews} of rows) {
-					const existing = brews.find(it => it.body._meta.sources.some(src => src.json === source));
-					if (existing) return MiscUtil.copyFast(existing.body);
-					const url = await books.pSourceUrl(util, source);
-					if (!url) continue;
-					if (path.includes(url) || path.length >= 32) throw new Error("Circular or overlong book dependency.");
-					const json = await books.pBook(url, source);
-					return DataUtil.pDoMetaMerge(url, json, {brewContext: context([...path, url])});
-				}
-				throw new Error(`Missing source: ${source}`);
-			},
-		});
+		const context = (path = []) => {
+			const failures = new Set();
+			const pending = new Map();
+			const pLoad = async source => {
+				const target = await books.pResolve(rows, source);
+				if (!target) throw new Error(`Missing source: ${source}`);
+				if (target.existing) return MiscUtil.copyFast(target.existing);
+				const {url} = target;
+				if (path.includes(url) || path.length >= 32) throw new Error("Circular or overlong book dependency.");
+				const json = await books.pBook(url, source);
+				return DataUtil.pDoMetaMerge(url, json, {brewContext: context([...path, url])});
+			};
+			return {
+				copyCaches: new Map(),
+				failures,
+				pending,
+				pLoadSource: source => {
+					if (!pending.has(source)) {
+						pending.set(source, pLoad(source).catch(e => {
+							failures.add(source);
+							throw e;
+						}));
+					}
+					return pending.get(source);
+				},
+			};
+		};
 		for (const row of rows) {
+			const scope = context();
 			try {
-				row.merged = await row.util._pMergeBooks(row.brews, context());
-			} catch (e) { row.error = e; }
+				row.merged = await row.util._pMergeBooks(row.brews, scope);
+				if (["classFeature", "subclassFeature"].some(prop => row.merged[prop]?.some(it => it._copy))) {
+					row.merged = null;
+					throw new Error("Unresolved class feature reference.");
+				}
+			} catch (e) {
+				row.error = e;
+				// Promise.all rejects at the first miss. Wait for the other requests
+				// before excluding their dependents, then make at most one salvage pass.
+				if (!isRecoverIndependent || !scope.failures.size) continue;
+				await Promise.allSettled(scope.pending.values());
+				try {
+					row.survivors = getIndependentBooks(row.brews, scope.failures);
+					if (row.survivors.length && row.survivors.length < row.brews.length) {
+						row.merged = await row.util._pMergeBooks(row.survivors, context());
+					}
+				} catch (recoveryError) { row.error = recoveryError; }
+			}
 		}
 		return rows;
+	}
+
+	rejectStaged () {
+		if (this._status.source !== "staged" || this._invalid) return false;
+		this._invalid = true;
+		history.replaceState({...history.state, publicBooksRollback: this._current.revision}, "");
+		location.reload();
+		return true;
 	}
 
 	onCatalogReady (isUsable) {
 		if (!this.isEnabled) return;
 		this._usable = isUsable && this._complete && this._utils.every(it => it.getLocalBrewLoadStatus()?.processing === "merged");
 		if (!this._usable) return this._set("failed", "catalog");
+		this._inputs = null;
 		if (this._readError) return this._fail(this._readError);
 		this._set("saving");
 		this._pSaving = this._pSave().catch(e => this._fail(e));
+	}
+
+	async _pPublish (options) {
+		// A book editor in another tab doesn't write this database's revision.
+		const installed = await Promise.all(this._utils.map(async util => (await util._storage.pGet(util._STORAGE_KEY)) || []));
+		const roots = await Promise.all(this._utils.map(util => util.pGetCustomUrl()));
+		if (roots.some(Boolean) || this._installed !== (await pDigest(JSON.stringify(installed))).hash) {
+			throw new DOMException("Installed books changed.", "InvalidStateError");
+		}
+		if (this._invalid) return;
+		this._current = await this._store.pWrite({revision: this._current.revision, ...options});
 	}
 
 	async _pSave () {
 		if (this._status.source === "network") {
 			const {set, bodies} = await this._books.pManifest(this._config);
 			if (this._invalid) return;
-			this._current = await this._store.pWrite({revision: this._current.revision, active: set, bodies});
+			await this._pPublish({active: set, bodies});
 		} else if (this._status.source === "staged" || this._rejected) {
-			this._current = await this._store.pWrite({revision: this._current.revision, active: this._current[this._status.source]});
+			await this._pPublish({active: this._current[this._status.source]});
 		}
 		if (this._invalid) return;
 		this._books = null;
@@ -335,38 +533,45 @@ export class BrewPublicCache {
 		if (this._rejected) return this._set("failed", "update");
 		if (this._status.source === "network") return this._set("ready");
 		this._set("checking");
-		setTimeout(() => this.pRetry(), 0);
+		setTimeout(() => this.pRetry({isBackground: true}), 0);
 	}
 
-	pRetry () {
+	pRetry ({isBackground = false} = {}) {
 		if (this._invalid) return Promise.resolve();
 		if (this._pChecking) return this._pChecking;
 		this._set("checking");
-		this._pChecking = this._pCheck()
+		this._pChecking = this._pCheck({isBackground})
 			.catch(e => this._fail(e, this._usable ? "update" : "retry"))
 			.finally(() => this._pChecking = null);
 		return this._pChecking;
 	}
 
-	async _pCheck () {
+	async _pCheck ({isBackground}) {
 		await this._pSaving;
 		if (this._invalid) return;
 		if (!this._usable) {
-			const rows = await this._pBuild(new PublicFiles());
+			const rows = await this._pBuild(new PublicFiles({isRetry: true}), {isRetry: true});
 			if (this._invalid) return;
 			if (rows.some(row => row.error || row.entries.some(it => !it.brew))) return this._set("failed", "retry");
 			// A successful recovery probe is not a verified Sheet catalog.
-			return this._set("staged", "reopen");
+			return this._set("recovered", "reopen");
 		}
 		if (this._readError) return this._fail(this._readError);
 		if (this._books) return this._pSave();
-		const {active, revision} = this._current;
-		const books = new PublicFiles({previous: active});
-		await books.pRefresh(active);
+		const {active} = this._current;
+		const books = this._refresh = new PublicFiles({previous: active, isRetry: !isBackground});
+		const timeout = setTimeout(() => books.abort(), 60000);
+		try {
+			await books.pRefresh(this._graph);
+		} finally {
+			clearTimeout(timeout);
+			books.abort();
+			this._refresh = null;
+		}
 		const {set, bodies} = await books.pManifest(this._config);
 		if (this._invalid) return;
-		if (set.entries.every(it => active.entries.some(prev => it.url === prev.url && it.hash === prev.hash))) return this._set("ready");
-		this._current = await this._store.pWrite({revision, active, staged: set, bodies});
+		if (set.entries.length === active.entries.length && set.entries.every(it => active.entries.some(prev => it.url === prev.url && it.hash === prev.hash))) return this._set("ready");
+		await this._pPublish({active, staged: set, bodies});
 		if (this._invalid) return;
 		this._status.revision = this._current.revision;
 		this._set("staged");
@@ -374,11 +579,15 @@ export class BrewPublicCache {
 
 	async pClear () {
 		this._invalid = true;
+		this._refresh?.abort();
 		try {
 			const {revision} = await this._store.pWrite();
 			Object.assign(this._status, {revision, files: 0});
 			this._set("cleared");
-		} catch (e) { this._fail(e); }
+		} catch (e) {
+			this._invalid = false;
+			this._fail(e);
+		}
 		return this.getStatus();
 	}
 }

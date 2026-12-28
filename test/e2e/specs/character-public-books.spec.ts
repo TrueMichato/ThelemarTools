@@ -24,6 +24,7 @@ test("a new document with every public URL down replays the complete verified de
 test("a cold indirect failure protects the original and can be retried without replacing the open sheet", async ({page, context}) => {
 	const routes = new PublicBookRoutes();
 	routes.mode = "parent";
+	routes.addSailor();
 	await routes.install(context);
 	const sheet = new CharacterBooksPage(page);
 	await sheet.visit();
@@ -33,6 +34,9 @@ test("a cold indirect failure protects the original and can be retried without r
 	await expect(sheet.unavailable).toContainText("Explorer (ROAD)");
 	expect(await sheet.downloadOriginal()).toEqual(explorer);
 	await sheet.closeUnavailable.click();
+	await sheet.selector.selectOption("sailor");
+	await expect(sheet.name).toHaveValue("Rowan");
+	await expect(sheet.selector).toHaveValue("sailor");
 	await sheet.selector.selectOption("fighter");
 	await expect(sheet.name).toHaveValue("Bram");
 	routes.mode = "online";
@@ -46,3 +50,112 @@ test("a cold indirect failure protects the original and can be retried without r
 	await sheet.visit("?id=explorer");
 	await sheet.expectCatalog(routes.rule);
 });
+
+test("an update follows a moved parent and new ancestor, sharing unchanged bytes and pinning open tabs", async ({page, context}) => {
+	const routes = new PublicBookRoutes();
+	await routes.install(context);
+	const first = new CharacterBooksPage(page);
+	await first.visit();
+	await expect.poll(() => first.status()).toMatchObject({phase: "ready"});
+	await first.seed();
+	const original = routes.rule;
+	routes.mode = "moved";
+	routes.rule = "Follow the blue trail.";
+	const second = new CharacterBooksPage(await context.newPage());
+	await second.visit("?id=explorer");
+	await expect.poll(() => second.status()).toMatchObject({phase: "staged", source: "active"});
+	await second.expectCatalog(original);
+	expect(await second.records()).toMatchObject({active: 4, staged: 5, files: 7, blocklisted: false});
+	routes.mode = "offline";
+	const third = new CharacterBooksPage(await context.newPage());
+	await third.visit("?id=explorer");
+	await expect.poll(() => third.status()).toMatchObject({source: "staged", phase: "failed", reason: "update", files: 5});
+	await third.expectCatalog(routes.rule);
+	await second.expectCatalog(original);
+	expect(await third.records()).toMatchObject({active: 5, staged: 0, files: 5});
+});
+
+test("failed refresh and a merged but unusable update preserve the last good rules before opening a character", async ({page, context}) => {
+	const routes = new PublicBookRoutes();
+	await routes.install(context);
+	const sheet = new CharacterBooksPage(page);
+	await sheet.visit();
+	await expect.poll(() => sheet.status()).toMatchObject({phase: "ready"});
+	await sheet.seed();
+	routes.mode = "wrong";
+	await sheet.visit("?id=explorer");
+	await expect.poll(() => sheet.status()).toMatchObject({phase: "failed", reason: "update", revision: 1});
+	await sheet.expectCatalog(routes.rule);
+	routes.mode = "badCatalog";
+	await sheet.retryBooks.click();
+	await expect.poll(() => sheet.status()).toMatchObject({phase: "staged"});
+	expect((await sheet.records()).blocklisted).toBe(false);
+	await sheet.visit("?id=explorer");
+	await expect.poll(() => sheet.status()).toMatchObject({source: "active", phase: "failed", reason: "update"});
+	await sheet.expectCatalog(routes.rule);
+	expect(await sheet.records()).toMatchObject({active: 4, staged: 0, blocklisted: false});
+});
+
+test("clear from another tab wins over a delayed publisher and leaves characters alone", async ({page, context}) => {
+	const routes = new PublicBookRoutes();
+	await routes.install(context);
+	const first = new CharacterBooksPage(page);
+	await first.visit();
+	await expect.poll(() => first.status()).toMatchObject({phase: "ready"});
+	await first.seed();
+	let release!: () => void;
+	routes.waitForParent = new Promise(resolve => { release = resolve; });
+	routes.rule = "Follow a third trail.";
+	const second = new CharacterBooksPage(await context.newPage());
+	await second.visit();
+	await expect.poll(() => second.status()).toMatchObject({phase: "checking"});
+	try {
+		await first.clearCache();
+	} finally { release(); }
+	await expect.poll(() => second.status()).toMatchObject({phase: "failed", reason: "changed"});
+	expect(await second.records()).toMatchObject({active: 0, staged: 0, files: 0});
+	expect((await second.importer.roster()).find(row => row.id === explorer.id)).toEqual(explorer);
+	routes.mode = "direct";
+	await second.visit("?id=explorer");
+	await expect(second.unavailable).toBeVisible();
+	expect(await second.downloadOriginal()).toEqual(explorer);
+});
+
+test("installed edits and a changed local index invalidate old data; personal bytes never enter the cache", async ({page, context}) => {
+	const routes = new PublicBookRoutes();
+	await routes.install(context);
+	const sheet = new CharacterBooksPage(page);
+	await sheet.visit();
+	await expect.poll(() => sheet.status()).toMatchObject({phase: "ready"});
+	await sheet.seed();
+	await sheet.installPersonalBook();
+	routes.mode = "offline";
+	await sheet.visit("?id=explorer");
+	await expect(sheet.unavailable).toBeVisible();
+	expect(await sheet.status()).toMatchObject({source: "network", phase: "failed"});
+	routes.mode = "online";
+	await sheet.visit();
+	await expect.poll(() => sheet.status()).toMatchObject({source: "network", phase: "ready"});
+	expect((await sheet.records()).bytes).not.toMatch(/private|Personal edit|charsheet-characters|__diagnostic/i);
+	routes.addSailor();
+	routes.mode = "direct";
+	await sheet.visit("?id=explorer");
+	await expect(sheet.unavailable).toBeVisible();
+	expect(await sheet.status()).toMatchObject({source: "network", phase: "failed"});
+});
+
+for (const reason of ["quota", "policy"] as const) {
+	test(`a ${reason} restriction leaves the live catalog usable without publishing`, async ({page, context}) => {
+		const routes = new PublicBookRoutes();
+		await routes.install(context);
+		const sheet = new CharacterBooksPage(page);
+		if (reason === "policy") routes.mode = "noStore";
+		else await sheet.restrictStorage();
+		await sheet.visit();
+		await expect.poll(() => sheet.status()).toMatchObject({phase: "failed", reason, processing: "merged"});
+		await sheet.seed();
+		await sheet.visit("?id=explorer");
+		await sheet.expectCatalog(routes.rule);
+		expect(await sheet.records()).toMatchObject({active: 0, staged: 0, files: 0});
+	});
+}
