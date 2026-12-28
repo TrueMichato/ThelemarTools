@@ -105,6 +105,50 @@ test("failed refresh and a merged but unusable update preserve the last good rul
 	expect(await sheet.records()).toMatchObject({active: 4, staged: 0, blocklisted: false});
 });
 
+test("an interrupted update and changed bytes under a staged digest cannot displace the active rules", async ({page, context}) => {
+	const routes = new PublicBookRoutes();
+	await routes.install(context);
+	const sheet = new CharacterBooksPage(page);
+	await sheet.visit();
+	await expect.poll(() => sheet.status()).toMatchObject({phase: "ready"});
+	await sheet.seed();
+	const original = routes.rule;
+	const saved = await sheet.records();
+	routes.rule = "Changed book.";
+	await sheet.interruptNextUpdate();
+	await sheet.visit("?id=explorer");
+	await expect.poll(() => sheet.status()).toMatchObject({phase: "failed", revision: 1});
+	expect(await sheet.records()).toEqual(saved);
+	await sheet.retryBooks.click();
+	await expect.poll(() => sheet.status()).toMatchObject({phase: "staged"});
+	await sheet.corruptStagedParent();
+	routes.mode = "offline";
+	await sheet.visit("?id=explorer");
+	await expect.poll(() => sheet.status()).toMatchObject({source: "active", phase: "failed", reason: "update"});
+	await sheet.expectCatalog(original);
+	expect(await sheet.records()).toMatchObject({active: 4, staged: 0, files: 4});
+});
+
+test("a malformed source index and an unresolved copy leave the previous character usable", async ({page, context}) => {
+	const routes = new PublicBookRoutes();
+	await routes.install(context);
+	const sheet = new CharacterBooksPage(page);
+	await sheet.visit();
+	await expect.poll(() => sheet.status()).toMatchObject({phase: "ready"});
+	await sheet.seed();
+	routes.mode = "badIndex";
+	await sheet.visit("?id=explorer");
+	await expect.poll(() => sheet.status()).toMatchObject({phase: "failed", reason: "update", revision: 1});
+	await sheet.expectCatalog(routes.rule);
+	routes.mode = "badCopy";
+	await sheet.retryBooks.click();
+	await expect.poll(() => sheet.status()).toMatchObject({phase: "staged"});
+	await sheet.visit("?id=explorer");
+	await expect.poll(() => sheet.status()).toMatchObject({source: "active", phase: "failed", reason: "update"});
+	await sheet.expectCatalog(routes.rule);
+	expect(await sheet.records()).toMatchObject({active: 4, staged: 0, files: 4});
+});
+
 test("clear from another tab wins over a delayed publisher and leaves characters alone", async ({page, context}) => {
 	const routes = new PublicBookRoutes();
 	await routes.install(context);

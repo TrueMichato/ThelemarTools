@@ -19,7 +19,7 @@ const fighter = {id: "fighter", name: "Bram", classes: [{name: "Fighter", level:
 const sailor = {id: "sailor", name: "Rowan", classes: [{name: "Sailor", level: 1, source: "SEA"}]};
 
 export class PublicBookRoutes {
-	mode: "offline" | "index" | "parent" | "direct" | "wrong" | "duplicate" | "moved" | "badCatalog" | "noStore" | "online" = "online";
+	mode: "offline" | "index" | "parent" | "direct" | "wrong" | "duplicate" | "moved" | "badCatalog" | "badCopy" | "badIndex" | "noStore" | "online" = "online";
 	rule = "Follow the red trail.";
 	requests: string[] = [];
 	imports = [direct];
@@ -41,10 +41,11 @@ export class PublicBookRoutes {
 			if (url === direct) return this.mode === "direct" ? route.abort() : route.fulfill({headers: {"Cache-Control": this.mode === "noStore" ? "no-store" : "public"}, json: {
 				_meta: {sources: sources(cls.source), dependencies: {class: [base.source], classFeature: [base.source]}},
 				class: [{...cls, _copy: base}],
-				classFeature: [{...feature, _copy: copy}, ...(this.mode === "duplicate" ? [{...feature, entries: ["Conflicting rule."]}] : [])],
+				classFeature: [{...feature, _copy: this.mode === "badCopy" ? {...copy, name: "Unknown"} : copy}, ...(this.mode === "duplicate" ? [{...feature, entries: ["Conflicting rule."]}] : [])],
 				...(this.mode === "badCatalog" ? {combatMethod: {length: 1}, blocklist: [{hash: "rejected", category: "class", source: "ROAD"}]} : {}),
 			}});
 			if (url === `${root}unearthed-arcana/master/${sourceIndex}`) return route.fulfill({json: {}});
+			if (this.mode === "badIndex" && url === `${root}homebrew/master/${sourceIndex}`) return route.fulfill({body: "{", contentType: "application/json"});
 			const moved = this.mode === "moved";
 			if (url === `${root}homebrew/master/${sourceIndex}`) return route.fulfill({json: moved ? {map: "class/revised.json", ORIGIN: "class/origin.json"} : {map: "class/guide.json"}});
 			const origin = {...copy, name: "First Signs", classSource: "ORIGIN", source: "ORIGIN"};
@@ -94,6 +95,32 @@ export class CharacterBooksPage extends CharacterFirstVisitPage {
 		await this.page.addInitScript(() => {
 			navigator.storage.estimate = async () => ({usage: 2048, quota: 4096});
 		});
+	}
+
+	async interruptNextUpdate () {
+		await this.page.addInitScript(() => {
+			const put = IDBObjectStore.prototype.put;
+			IDBObjectStore.prototype.put = function (value, key) {
+				const request = put.call(this, value, key);
+				if (this.name === "sets" && key === "current" && value.staged) {
+					IDBObjectStore.prototype.put = put;
+					this.transaction.abort();
+				}
+				return request;
+			};
+		});
+	}
+
+	async corruptStagedParent () {
+		await this.page.evaluate(async parent => {
+			const {PublicBookStore} = await import(new URL("./js/utils-brew/utils-brew-public-cache.js", location.href).href);
+			const store = new PublicBookStore();
+			const {current, bodies} = await store.pRead();
+			const hash = current.staged.entries.find((entry: {url: string}) => entry.url === parent).hash;
+			const book = JSON.parse(bodies.get(hash));
+			book.classFeature[0].entries = ["Altered after staging."];
+			await store.pWrite({...current, bodies: new Map([[hash, JSON.stringify(book)]])});
+		}, parent);
 	}
 
 	async installPersonalBook () {
