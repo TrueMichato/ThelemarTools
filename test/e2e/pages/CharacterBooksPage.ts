@@ -3,7 +3,10 @@ import {CharacterFirstVisitPage} from "./CharacterFirstVisitPage";
 
 const root = "https://raw.githubusercontent.com/TheGiddyLimit/";
 const direct = `${root}homebrew/refs/heads/master/class/explorer.json`;
+const independent = `${root}homebrew/refs/heads/master/class/sailor.json`;
 const parent = `${root}homebrew/master/class/guide.json`;
+const newParent = `${root}homebrew/master/class/revised.json`;
+const ancestor = `${root}homebrew/master/class/origin.json`;
 const sourceIndex = "_generated/index-sources.json";
 const cls = {name: "Explorer", source: "ROAD"};
 const base = {name: "Guide", source: "MAP"};
@@ -13,32 +16,50 @@ const sources = (json: string) => [{json, full: `Test ${json}`, abbreviation: js
 
 export const explorer = {id: "explorer", name: "Ash", classes: [{...cls, level: 1}], levelHistory: [{level: 1, class: cls}], future: "private note"};
 const fighter = {id: "fighter", name: "Bram", classes: [{name: "Fighter", level: 1, source: "PHB"}]};
+const sailor = {id: "sailor", name: "Rowan", classes: [{name: "Sailor", level: 1, source: "SEA"}]};
 
 export class PublicBookRoutes {
-	mode: "offline" | "parent" | "direct" | "wrong" | "broken" | "online" = "online";
+	mode: "offline" | "parent" | "direct" | "wrong" | "broken" | "moved" | "badCatalog" | "noStore" | "online" = "online";
 	rule = "Follow the red trail.";
 	requests: string[] = [];
 	imports = [direct];
+	waitForParent?: Promise<void>;
+
+	addSailor () { this.imports.unshift(independent); }
 
 	async install (context: BrowserContext) {
 		await context.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: this.imports}}));
-		await context.route("https://**/*", route => {
+		await context.route("https://**/*", async route => {
 			const url = route.request().url();
 			if (!url.startsWith(root)) return route.abort();
 			this.requests.push(url);
 			if (this.mode === "offline") return route.abort();
-			if (url === direct) return this.mode === "direct" ? route.abort() : route.fulfill({json: {
+			if (url === independent) return route.fulfill({json: {
+				_meta: {sources: sources("SEA")},
+				class: [{name: "Sailor", source: "SEA", hd: {number: 1, faces: 10}, classFeatures: []}],
+			}});
+			if (url === direct) return this.mode === "direct" ? route.abort() : route.fulfill({headers: {"Cache-Control": this.mode === "noStore" ? "no-store" : "public"}, json: {
 				_meta: {sources: sources(cls.source), dependencies: {class: [base.source], classFeature: [base.source]}},
 				class: [{...cls, _copy: base}],
 				classFeature: [{...feature, _copy: copy}],
+				...(this.mode === "badCatalog" ? {combatMethod: {length: 1}, blocklist: [{hash: "rejected", category: "class", source: "ROAD"}]} : {}),
 			}});
 			if (url === `${root}unearthed-arcana/master/${sourceIndex}`) return route.fulfill({json: {}});
-			if (url === `${root}homebrew/master/${sourceIndex}`) return route.fulfill({json: {map: "class/guide.json"}});
-			if (url === parent) return this.mode === "parent" ? route.abort() : route.fulfill({json: {
-				_meta: {sources: sources(this.mode === "wrong" ? "OTHER" : base.source)},
-				class: [{...base, hd: {number: 1, faces: 8}, classFeatures: ["Trail Signs|Explorer|ROAD|1"]}],
-				classFeature: [{...copy, name: this.mode === "broken" ? "Missing" : copy.name, entries: [this.rule]}],
+			const moved = this.mode === "moved";
+			if (url === `${root}homebrew/master/${sourceIndex}`) return route.fulfill({json: moved ? {map: "class/revised.json", ORIGIN: "class/origin.json"} : {map: "class/guide.json"}});
+			const origin = {...copy, name: "First Signs", classSource: "ORIGIN", source: "ORIGIN"};
+			if (url === ancestor) return route.fulfill({json: {
+				_meta: {sources: sources("ORIGIN")},
+				classFeature: [{...origin, entries: [this.rule]}],
 			}});
+			if (url === (moved ? newParent : parent)) {
+				await this.waitForParent;
+				return this.mode === "parent" ? route.abort() : route.fulfill({json: {
+				_meta: {sources: sources(this.mode === "wrong" ? "OTHER" : base.source), ...(moved ? {dependencies: {classFeature: ["ORIGIN"]}} : {})},
+				class: [{...base, hd: {number: 1, faces: 8}, classFeatures: ["Trail Signs|Explorer|ROAD|1"]}],
+				classFeature: [{...copy, name: this.mode === "broken" ? "Missing" : copy.name, ...(moved ? {_copy: origin} : {entries: [this.rule]})}],
+				}});
+			}
 			return route.abort();
 		});
 	}
@@ -49,7 +70,35 @@ export class CharacterBooksPage extends CharacterFirstVisitPage {
 		await this.page.evaluate(async rows => {
 			const storage = Reflect.get(globalThis, "StorageUtil") as {pSet(key: string, data: unknown): Promise<void>};
 			await storage.pSet("charsheet-characters", rows);
-		}, [explorer, fighter]);
+		}, [explorer, fighter, sailor]);
+	}
+
+	async records () {
+		return this.page.evaluate(async () => {
+			const {PublicBookStore} = await import(new URL("./js/utils-brew/utils-brew-public-cache.js", location.href).href);
+			const {current, bodies} = await new PublicBookStore().pRead();
+			const exclude = Reflect.get(globalThis, "ExcludeUtil") as {getList(): {hash: string}[]};
+			return {
+				active: current.active?.entries.length || 0,
+				staged: current.staged?.entries.length || 0,
+				files: bodies.size,
+				bytes: JSON.stringify([current, ...bodies.values()]),
+				blocklisted: exclude.getList().some(it => it.hash === "rejected"),
+			};
+		});
+	}
+
+	async restrictStorage () {
+		await this.page.addInitScript(() => {
+			navigator.storage.estimate = async () => ({usage: 2048, quota: 4096});
+		});
+	}
+
+	async installPersonalBook () {
+		await this.page.evaluate(async () => {
+			const brew = Reflect.get(globalThis, "BrewUtil2") as {pSetBrew(books: object[]): Promise<void>};
+			await brew.pSetBrew([{head: {filename: "private.json", docIdLocal: "private id"}, body: {_meta: {sources: [{json: "PRIVATE", full: "Private book", abbreviation: "PR"}]}, feat: [{name: "Personal edit", source: "PRIVATE"}]}}]);
+		});
 	}
 
 	async status () {

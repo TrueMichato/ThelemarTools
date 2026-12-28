@@ -55,7 +55,7 @@ export class BrewLocalLoadNotice {
 		const isMergeFailed = reports.some(it => it.processing === "failed");
 		this._hasRetried ||= isRetrying;
 		this._retry.disabled = isRetrying;
-		this._retry.vee.toggle(isRetrying || cache?.phase === "failed" || ((!!failed.length || isMergeFailed) && cache?.phase !== "staged"));
+		this._retry.vee.toggle(isRetrying || (cache?.phase === "failed" && cache.reason !== "changed") || ((!!failed.length || isMergeFailed) && !["recovered", "cleared"].includes(cache?.phase)));
 		this._toggle.vee.toggle(!!failed.length);
 		if (!failed.length) {
 			this._details.hidden = true;
@@ -70,12 +70,13 @@ export class BrewLocalLoadNotice {
 			isMergeFailed ? "Couldn't combine the loaded books. A required book may be missing." : null,
 			failed.length || isMergeFailed ? "Choices and totals may be incomplete." : null,
 			recovered || (this._hasRetried && !failed.length && !isMergeFailed) ? "Save your edits before refreshing, then check your choices." : null,
-		].filter(Boolean).join(" ");
+		].filter(Boolean).join(" ") || "Couldn't verify all book rules. Save your edits before reopening the sheet.";
 	}
 
 	_getMessage (cache) {
 		switch (cache?.phase) {
 			case "cleared": return "Public books cleared. This sheet hasn't changed.";
+			case "recovered":
 			case "staged": return "Books downloaded. Save your edits and reopen the sheet to check and use them.";
 			case "ready": return "Public books are up to date.";
 			case "failed":
@@ -83,6 +84,8 @@ export class BrewLocalLoadNotice {
 					case "quota": return "Not enough space to save public books. Free up space and retry.";
 					case "storage": return "Couldn't save public books. Check browser storage and retry.";
 					case "update": return "Couldn't update books. Using the last verified copy.";
+					case "changed": return "Saved books changed in another tab. Reopen when you're ready. This sheet hasn't changed.";
+					case "policy": return "A publisher doesn't allow saving these books. This sheet is still available.";
 					case "retry": return "Books still unavailable. Check your connection and retry.";
 				}
 		}

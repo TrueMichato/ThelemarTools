@@ -8,6 +8,8 @@ import {jest} from "@jest/globals";
 import {BrewUtil2Base} from "../../js/utils-brew/utils-brew-base.js";
 import {BrewUtil2_} from "../../js/utils-brew/utils-brew-impl-brew.js";
 import {PrereleaseUtil_} from "../../js/utils-brew/utils-brew-impl-prerelease.js";
+import {isPublicBookUrl} from "../../js/utils-brew/utils-brew-public-cache.js";
+import {FontManager} from "../../js/utils-font.js";
 
 describe("local homebrew index loading", () => {
 	const book = source => ({
@@ -163,11 +165,15 @@ describe("local homebrew index loading", () => {
 			util.pGetCustomUrl = async () => null;
 		}
 		DataUtil.loadRawJSON.mockResolvedValue(child);
+		let online = false;
 		DataUtil.loadJSON.mockImplementation(async url => {
 			if (url === "homebrew/index.json") return {toImport: ["child.json"]};
 			if (url === "prerelease/index.json") return {toImport: []};
 			if (url === `${VeCt.URL_ROOT_BREW}_generated/index-sources.json`) return {PARENT: "class/parent.json"};
-			if (url === `${VeCt.URL_ROOT_BREW}class/parent.json`) throw new Error("Parent offline");
+			if (url === `${VeCt.URL_ROOT_BREW}class/parent.json`) {
+				if (!online) throw new Error("Parent offline");
+				return {class: [{name: "Scout", source: "PARENT", hd: {number: 1, faces: 10}}]};
+			}
 			return {};
 		});
 		try {
@@ -182,9 +188,67 @@ describe("local homebrew index loading", () => {
 			expect(brew.getLocalBrewLoadStatus()).toMatchObject({loaded: [{sources: ["CHILD"]}], failed: [], processing: "failed"});
 			expect(notice()).not.toBeNull();
 			expect(button("Retry").classList.contains("ve-hidden")).toBe(false);
+			online = true;
+			await brew.pRetryLocalBrew();
+			expect(brew.getLocalBrewLoadStatus().processing).toBe("merged");
+			expect(brew.getBrewProcessedFromCache("class")).toMatchObject([{name: "Explorer", hd: {faces: 10}}]);
+			expect(child.class[0]._copy).toEqual({name: "Scout", source: "PARENT"});
 		} finally {
 			Object.assign(globalThis, original);
 		}
+	});
+
+	describe("public book inputs", () => {
+		it("admits only configured public repositories, not custom locations, traversal or credentials", () => {
+			const url = `${VeCt.URL_ROOT_BREW}class/rules.json`;
+			expect(isPublicBookUrl(url)).toBe(true);
+			expect(isPublicBookUrl(`${VeCt.URL_ROOT_PRERELEASE}_generated/index-sources.json`)).toBe(true);
+			for (const other of [
+				"homebrew/user.json", url.replace("TheGiddyLimit", "custom"),
+				url.replace("https://", "https://user@"), url.replace("class/", "%2E%2e/"),
+				url.replace("https:", "http:"), `${url}?key=example`, `${url}#fragment`,
+			]) expect(isPublicBookUrl(other)).toBe(false);
+		});
+
+		it("keeps the global copy index out of a new book set, including failed merges", async () => {
+			const parent = {name: "Origin", source: "Origin"};
+			const child = {name: "Branch", source: "Branch", _copy: parent};
+			const input = {_meta: {dependencies: {class: ["Origin"]}}, class: [child]};
+			const old = DataUtil.class._mergeCache;
+			const hash = UrlUtil.URL_TO_HASH_BUILDER.class(parent);
+			DataUtil.class._mergeCache = {[hash]: {...parent, hd: {faces: 4}}};
+			const id = "test-book-candidate";
+			const load = jest.spyOn(DataUtil, "loadJSON").mockResolvedValue({});
+			try {
+				const context = {copyCaches: new Map(), pLoadSource: async () => ({class: [{...parent, hd: {faces: 8}}]})};
+				const merged = await DataUtil.pDoMetaMerge(id, MiscUtil.copyFast(input), {brewContext: context});
+				expect(merged.class[0].hd.faces).toBe(8);
+				await expect(DataUtil.pDoMetaMerge(id, MiscUtil.copyFast(input), {
+					brewContext: {copyCaches: new Map(), pLoadSource: async () => { throw new Error("Offline"); }},
+				})).rejects.toThrow("Offline");
+				expect(DataUtil._merging[id]).toBeUndefined();
+				expect(DataUtil._merged[id]).toBeUndefined();
+				expect(DataUtil.class._mergeCache[hash].hd.faces).toBe(4);
+			} finally {
+				DataUtil.class._mergeCache = old;
+				load.mockRestore();
+			}
+		});
+
+		it("reports the failed decorative face by its own id, not its index among failures", async () => {
+			const reason = new Error("Font offline");
+			const fonts = jest.replaceProperty(FontManager, "_FONTS", {a: {fontId: "First"}, b: {fontId: "Missing"}});
+			const load = jest.spyOn(FontManager, "_pLoadFont").mockResolvedValueOnce().mockRejectedValueOnce(reason);
+			const original = document.fonts;
+			try {
+				document.fonts = {ready: Promise.resolve()};
+				expect((await FontManager.pFinalizeLazy()).errors).toEqual([{message: "Font \"Missing\" failed to load!", reason}]);
+			} finally {
+				document.fonts = original;
+				load.mockRestore();
+				fonts.restore();
+			}
+		});
 	});
 
 	it("does not write back stale stored books or reopen a dismissed notice after a slow retry", async () => {
