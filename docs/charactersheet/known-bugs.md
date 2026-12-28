@@ -512,6 +512,18 @@ issue numbers stay stable.
 
 ## Resolved
 
+### CS-BUG-194 — Apply to Self could revive an ended spell and leave Overview AC stale — FIXED
+
+A paid Shield of Faith left Overview at 12 instead of 14 after Apply, or at
+14 instead of 12 after End. A late Apply could recreate the effect after
+concentration ended, even after the same spell was cast again. The button now
+checks the actual committed concentration entry. Both actions update the
+calculated displays and use guarded persistence rather than reporting success
+after a refused write. `CharacterSheetResourceSynchronization.test.js` covers
+payment, cancellation, replacement, actor changes and failed saves.
+`spell-materials-and-shield.spec.ts` checks visible AC and canonical saves
+before and after both reloads.
+
 ### CS-BUG-193 — Effect sizes granted extra uses and an unrelated rest restored Eternal Hero — FIXED
 
 The Gnoll mark could go from one expenditure at level 4 to **2/3** at level 5.
@@ -523,6 +535,16 @@ recalculation. Only linked counters supply evidence of expenditure.
 `CharacterSheetFeatureUseLimits.test.js` exercises the grants, refusal, rests
 and Undo; `CharacterSheetQuickBuildSafety.test.js` checks Review and both
 advancement writers through saved reload.
+
+The bundled screen used individual class features, subclass features,
+optional features and named species/subrace traits. Of 29 TGTT entries
+mentioning both proficiency bonus and short/long rest, four miscounted
+uses (Sacred Protection, Aerial Surveyor, Unstable Poison, Thrill of the
+Hunt). Ten described genuine proficiency-based counts, four already had
+single-use limits, and eleven were passive, wrapper or separately managed
+rules. TGTT-IllR added Combat Methods and Suggestive Words. Checking ability
+modifiers separately exposed Prestissimo, Eternal Bastion and Eternal Hero.
+This is a targeted screen, not a count of every feature in all books.
 
 ### CS-BUG-188 — Legacy Skill Expert had no editable level owner — FIXED
 

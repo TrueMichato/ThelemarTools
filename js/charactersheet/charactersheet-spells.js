@@ -3324,6 +3324,8 @@ class CharacterSheetSpells {
 		if (context.overridden.size) payment.push("Missing materials waived with DM permission");
 		const concentration = this._state.getConcentrations?.() || [];
 		const ended = context.concentration.filter(entry => !concentration.includes(entry));
+		// Capture the actual entry before hooks or saving can replace it, even with the same spell.
+		const started = concentration.find(entry => !context.concentration.includes(entry) && entry.kind === "spell" && entry.spellName === spell.name);
 		for (const entry of ended) payment.push(`${entry.name} ended`);
 		for (const entry of concentration) {
 			payment.push(context.concentration?.includes(entry)
@@ -3376,7 +3378,7 @@ class CharacterSheetSpells {
 		if (resolutionFailure) payment.push("Item spent; spell resolution failed. Check the effect manually.");
 		else if (failed) payment.push("Cast completed; follow-up failed");
 		const note = payment.join(" · ");
-		if (castResult?.showFeedback) castResult.showFeedback(note, failed || saved === false);
+		if (castResult?.showFeedback) castResult.showFeedback(note, failed || saved === false, started);
 		else if (failed || saved === false || castResult?.cancelled === false) {
 			JqueryUtil.doToast({type: failed || saved === false ? "warning" : "info", content: CharacterSheetClassUtils.escapeHtml(`${spell.name} · ${note}`)});
 		}
@@ -6461,6 +6463,7 @@ class CharacterSheetSpells {
 
 		// Wire the non-blocking "apply to self" button — rolls/applies the payload ONCE.
 		const applyToSelfBtn = toastEl.querySelector(".btn-apply-to-self");
+		let castConcentration;
 		if (applyToSelfBtn && offerApplyToSelf) {
 			const owner = this._createMaterialContext();
 			applyToSelfBtn.addEventListener("click", async (evt) => {
@@ -6471,6 +6474,11 @@ class CharacterSheetSpells {
 					JqueryUtil.doToast({type: "warning", content: "The character changed. This spell cannot be applied to the new sheet."});
 					return;
 				}
+				if (castConcentration && !this._state.getConcentrations().includes(castConcentration)) {
+					JqueryUtil.doToast({type: "warning", content: "Concentration on this cast has ended. Its effect cannot be applied."});
+					return;
+				}
+				const player = castConcentration && !this._page.pRunActorEffect && this._page._getResourceActionOwner?.();
 				const applyEffect = () => this._applySpellEffectsToSelf(
 					offerApplyToSelf.spell,
 					offerApplyToSelf.spellData,
@@ -6480,6 +6488,7 @@ class CharacterSheetSpells {
 						rollReceipt: offerApplyToSelf.rollReceipt,
 						castingStats: offerApplyToSelf.castingStats,
 						effectOwner: offerApplyToSelf.effectOwner,
+						deferSave: !!player,
 					},
 				);
 				let applied;
@@ -6493,11 +6502,17 @@ class CharacterSheetSpells {
 					return;
 				}
 				applyToSelfBtn.textContent = applied.length ? "✓ Applied to Self" : "✓ Done";
-				this._page._renderActiveStates?.();
-				this._page._combat?.renderCombatStates?.();
-				this._page._renderHp?.();
+				const refresh = () => {
+					this._page._renderActiveStates?.();
+					this._page._combat?.renderCombatStates?.();
+					this._page._renderHp?.();
+					if (castConcentration) this._page._updateAllCalculations?.();
+				};
+				const note = `✨ Applied to self: ${applied.join(", ")}`;
+				if (player) return this._page._pFinishResourceAction(player, applied.length ? note : `${spell.name} resolved`, refresh);
+				refresh();
 				if (applied.length) {
-					JqueryUtil.doToast(/** @type {*} */ ({type: "success", content: `✨ Applied to self: ${applied.join(", ")}`}));
+					JqueryUtil.doToast(/** @type {*} */ ({type: "success", content: note}));
 				}
 			});
 		}
@@ -6506,7 +6521,8 @@ class CharacterSheetSpells {
 		// feedback container uses the neutral `info` type — green is reserved for
 		// available/complete only (Rationed-Semantic). The genuinely-complete
 		// "Applied to Self" sub-confirmation below stays green.
-		const showFeedback = (note = "", warning = false) => {
+		const showFeedback = (note = "", warning = false, started = null) => {
+			castConcentration = started;
 			if (applyToSelfBtn && offerApplyToSelf) this._replacePriorApplyToSelfToast(toastEl);
 			if (note) {
 				toastEl.append(e_({outer: `<span><br><strong>${CharacterSheetClassUtils.escapeHtml(note)}</strong></span>`}));

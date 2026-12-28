@@ -2045,6 +2045,10 @@ on load. Entries are `{id, kind: "spell"|"power"|"ability", name, order, modeNam
   exceptions must use `getDamageConcentrationProtection()` from the real damage intake
   consumers; they must not alter `breakConcentration()`, replacement, incapacitation, death,
   or rest teardown. Source-specific providers fail closed for legacy source-less records.
+- For a deferred player Apply to Self, `_pFinishCast` passes the new concentration
+  entry to the result before presenting it. Recheck actor and object identity, not
+  just `spellName` or the reusable spell ID. Apply and Overview End use guarded
+  persistence with a targeted calculation refresh, not a full Combat rebuild.
 
 See `docs/charactersheet/17-talent-psionics.md` for the psionic side.
 

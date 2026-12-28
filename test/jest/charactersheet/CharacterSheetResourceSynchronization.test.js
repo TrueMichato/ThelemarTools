@@ -226,6 +226,110 @@ beforeEach(() => {
 	});
 });
 
+describe("Committed concentration and delayed Apply to Self", () => {
+	const catalog = JSON.parse(fs.readFileSync("data/spells/spells-xphb.json", "utf8")).spell.filter(s => ["Shield of Faith", "Detect Magic"].includes(s.name));
+
+	async function cleric () {
+		const {CharacterSheetSpells} = await import("../../../js/charactersheet/charactersheet-spells.js");
+		const state = page._state;
+		state.addClass({name: "Cleric", source: "XPHB", level: 1, spellcastingAbility: "wis"});
+		state.addItem({name: "Component Pouch", source: "PHB", type: "G", _isCustom: true});
+		for (const spell of catalog) state.addSpell({...spell, sourceClass: "Cleric", sourceClassSource: "XPHB"}, true);
+		state.calculateSpellSlots();
+		page._characterLoadGeneration = 1;
+		page._renderQuickSpells = jest.fn();
+		page._renderHp = jest.fn();
+		page._renderCharacter = jest.fn();
+		page._updateAllCalculations = jest.fn();
+		page._combat.renderCombatActionEconomy = jest.fn();
+		page._reportCharacterStorageError = jest.fn();
+		const spells = Object.assign(Object.create(CharacterSheetSpells.prototype), {_page: page, _state: state, _allSpells: catalog, renderSlots: jest.fn()});
+		const toast = jest.spyOn(JqueryUtil, "doToast");
+		const cast = name => spells._castSpell(state.getSpells().find(s => s.name === name).id, {withMetamagic: false, decision: {autoSlot: true, skipComponentPrompt: true, castAsRitual: false}});
+		await cast("Shield of Faith");
+		const apply = toast.mock.calls.map(([{content}]) => content?.querySelector?.(".btn-apply-to-self")).find(Boolean);
+		expect(apply).toBeDefined();
+		expect(savedState().getSpellSlotsCurrent(1)).toBe(1);
+		expect(savedState().getConcentration()).toMatchObject({spellName: "Shield of Faith", spellSource: "XPHB"});
+		return {state, apply, cast, toast};
+	}
+
+	test("apply once, cancel replacement without payment, then replace and remove only the spell bonus", async () => {
+		const {state, apply, cast} = await cleric();
+		const ac = state.getAc();
+		await click(apply);
+		expect(apply.disabled).toBe(true);
+		expect(savedState().getAc()).toBe(ac + 2);
+		expect(savedState().getSpellSlotsCurrent(1)).toBe(1);
+		jest.spyOn(InputUiUtil, "pGetUserBoolean").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+		await cast("Detect Magic");
+		expect(state.getAc()).toBe(ac + 2);
+		expect(state.getSpellSlotsCurrent(1)).toBe(1);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(2);
+		await cast("Detect Magic");
+		expect(savedState().getAc()).toBe(ac);
+		expect(savedState().getSpellSlotsCurrent(1)).toBe(0);
+		expect(savedState().getConcentrations()).toMatchObject([{spellName: "Detect Magic"}]);
+	});
+
+	test.each(["end", "same spell again", "switch"])("a late button cannot revive the old cast after %s", async change => {
+		const {state, apply, toast} = await cleric();
+		const ac = state.getAc();
+		if (change === "switch") page._characterLoadGeneration++;
+		else if (change === "same spell again") state.setConcentration({name: "Shield of Faith", source: "XPHB", level: 1});
+		else await click(roots["charsheet-active-states"].querySelector(".charsheet__end-concentration-btn"));
+		const writes = StorageUtil.pSet.mock.calls.length;
+		await click(apply);
+		expect(state.getAc()).toBe(ac);
+		expect(state.getActiveStates().filter(s => s.isSpellEffect)).toHaveLength(0);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(writes);
+		expect(toast).toHaveBeenLastCalledWith(expect.objectContaining({type: "warning"}));
+	});
+
+	test("failed effect save leaves one live bonus and a recoverable draft, not a success or a second payment", async () => {
+		const {state, apply, toast} = await cleric();
+		const ac = state.getAc();
+		StorageUtil.pSet.mockRejectedValueOnce(new Error("Full"));
+		await click(apply);
+		expect(state.getAc()).toBe(ac + 2);
+		expect(savedState().getAc()).toBe(ac);
+		expect(apply.disabled).toBe(true);
+		expect(toast).toHaveBeenLastCalledWith(expect.objectContaining({type: "warning", content: expect.stringMatching(/not saved/i)}));
+		expect(page._readActiveCharacterMirror(state.getId()).activeStates.filter(s => s.isSpellEffect)).toHaveLength(1);
+		expect(await page.saveCharacter()).toBe(true);
+		expect(savedState().getAc()).toBe(ac + 2);
+		expect(savedState().getSpellSlotsCurrent(1)).toBe(1);
+	});
+
+	test("a stale End cannot break a new concentration, and failed End persistence preserves the live edit and pending combat choices", async () => {
+		const {state, apply, toast} = await cleric();
+		const ac = state.getAc();
+		const rider = page._combat._pendingSpellRider = {attackId: "armed"};
+		const pending = page._combat._pendingBattleMasterDamage = {rollId: "pending"};
+		page._renderCharacter.mockClear();
+		await click(apply);
+		const end = roots["charsheet-active-states"].querySelector(".charsheet__end-concentration-btn");
+		page._characterLoadGeneration++;
+		await click(end);
+		expect(state.getAc()).toBe(ac + 2);
+		expect(state.isConcentrating()).toBe(true);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(2);
+		page._renderActiveStates();
+		StorageUtil.pSet.mockRejectedValueOnce(new Error("Full"));
+		await click(roots["charsheet-active-states"].querySelector(".charsheet__end-concentration-btn"));
+		expect(state.getAc()).toBe(ac);
+		expect(savedState().getAc()).toBe(ac + 2);
+		expect(page._readActiveCharacterMirror(state.getId()).concentrations).toEqual([]);
+		expect(toast).toHaveBeenLastCalledWith(expect.objectContaining({type: "warning", content: expect.stringMatching(/not saved/i)}));
+		expect(page._combat._pendingSpellRider).toBe(rider);
+		expect(page._combat._pendingBattleMasterDamage).toBe(pending);
+		expect(page._renderCharacter).not.toHaveBeenCalled();
+		expect(await page.saveCharacter()).toBe(true);
+		expect(savedState().getAc()).toBe(ac);
+		expect(savedState().getSpellSlotsCurrent(1)).toBe(1);
+	});
+});
+
 describe("Stored resource inspection", () => {
 	const balance = {current: 1, max: 3, recharge: "long", shortRestRecovery: 1};
 	const pool = {id: "pool", name: "Shared name", ...balance};
@@ -358,6 +462,25 @@ describe("Stored resource inspection", () => {
 });
 
 describe("Resource mutations update the other rendered surfaces", () => {
+	test("an acquired Gnoll mark spends the linked activation once, never the manual namesake", async () => {
+		const state = page._state;
+		state.addClass({name: "Fighter", source: "XPHB", level: 5});
+		const race = JSON.parse(fs.readFileSync("homebrew/TravelersGuidetoThelemar.json", "utf8")).race.find(r => r.name === "Gnoll");
+		const other = state.addResource({name: "Thrill of the Hunt", current: 2, max: 4, recharge: "short"});
+		state.setRace(race);
+		globalThis.CharacterSheetClassUtils.updateRacialFeatures(state, page);
+		const mark = state.getFeature(other.name);
+		const pool = state.getResourcePoolSnapshot().find(it => it.featureId === mark.id);
+		render();
+		const use = () => resourceRow("charsheet-resources", pool.id).querySelector(".charsheet__resource-use-btn");
+		await click(use());
+		expect(use().disabled).toBe(true);
+		expect(savedState().getFeature(other.name).uses).toEqual({current: 0, max: 1, recharge: "long"});
+		await page._pUseResource(pool.id);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(1);
+		expect(savedState().getResourcePoolSnapshot().find(it => it.id === other.id)).toMatchObject({current: 2, max: 4});
+	});
+
 	test("first Overview sees Second Wind before Combat, and the same mirror survives spending, partial recovery and reload", async () => {
 		const state = page._state;
 		state.addClass({name: "Fighter", source: "XPHB", level: 5});
