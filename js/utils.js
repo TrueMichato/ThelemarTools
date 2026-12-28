@@ -5312,15 +5312,15 @@ globalThis.DataUtil = class {
 	}
 
 	static async _pLoad ({url, id, isBustCache = false}) {
-		if (DataUtil._loading[id] && !isBustCache) {
-			await DataUtil._loading[id];
+		if (!DataUtil._loading[id] || isBustCache) DataUtil._loading[id] = DataUtil._pLoad_pGetJson({url, id});
+		const pending = DataUtil._loading[id];
+		try {
+			await pending;
 			return DataUtil._loaded[id];
+		} catch (e) {
+			if (DataUtil._loading[id] === pending) delete DataUtil._loading[id];
+			throw e;
 		}
-
-		DataUtil._loading[id] = DataUtil._pLoad_pGetJson({url, id});
-
-		await DataUtil._loading[id];
-		return DataUtil._loaded[id];
 	}
 
 	static _mutAddProps (data) {
@@ -5394,6 +5394,10 @@ globalThis.DataUtil = class {
 	static async pDoMetaMerge (ident, data, options) {
 		DataUtil._mutAddProps(data);
 
+		// A book set owns its raw responses, dependency promises and copy lookup.
+		// Never share a URL lock or a mutated parent with another candidate.
+		if (options?.brewContext) return DataUtil._pDoMetaMerge(ident, data, options);
+
 		const isFresh = !DataUtil._merging[ident];
 
 		DataUtil._merging[ident] ||= DataUtil._pDoMetaMerge(ident, data, options);
@@ -5434,7 +5438,7 @@ globalThis.DataUtil = class {
 
 					const dependencyData = await Promise.all(
 						DataUtil._getLoadGroupedSourceIds({prop: dataProp, sourceIds})
-							.map(sourceId => DataUtil.pLoadByMeta(dataProp, sourceId)),
+							.map(sourceId => DataUtil.pLoadByMeta(dataProp, sourceId, options?.brewContext)),
 					);
 
 					const flatDependencyData = dependencyData.map(dd => dd[dataProp]).flat().filter(Boolean);
@@ -5465,7 +5469,7 @@ globalThis.DataUtil = class {
 
 					sourceIds.forEach(sourceId => loadedSourceIds.add(sourceId));
 
-					const includesData = await Promise.all(sourceIds.map(sourceId => DataUtil.pLoadByMeta(dataProp, sourceId)));
+					const includesData = await Promise.all(sourceIds.map(sourceId => DataUtil.pLoadByMeta(dataProp, sourceId, options?.brewContext)));
 
 					const flatIncludesData = includesData.map(dd => dd[dataProp]).flat().filter(Boolean);
 					return {dataProp, flatIncludesData};
@@ -5483,7 +5487,7 @@ globalThis.DataUtil = class {
 			await Promise.all(Object.entries(data._meta.otherSources).map(async ([dataProp, sourceIds]) => {
 				const additionalData = await Promise.all(Object.entries(sourceIds).map(async ([sourceId, findWith]) => ({
 					findWith,
-					dataOther: await DataUtil.pLoadByMeta(dataProp, sourceId),
+					dataOther: await DataUtil.pLoadByMeta(dataProp, sourceId, options?.brewContext),
 				})));
 
 				additionalData.forEach(({findWith, dataOther}) => {
@@ -5496,6 +5500,7 @@ globalThis.DataUtil = class {
 
 		if (data._meta && !Object.keys(data._meta).length) delete data._meta;
 
+		if (options?.brewContext) return data;
 		DataUtil._merged[ident] = data;
 	}
 
@@ -5635,8 +5640,11 @@ globalThis.DataUtil = class {
 		"classFluff": "fluff-index.json",
 		"subclassFluff": "fluff-index.json",
 	};
-	static async pLoadByMeta (prop, source) {
+	static async pLoadByMeta (prop, source, brewContext) {
 		// TODO(future) expand support
+		const pLoadExternal = () => brewContext
+			? brewContext.pLoadSource(source)
+			: DataUtil._pLoadByMeta_pGetPrereleaseBrew(source);
 
 		switch (prop) {
 			// region Predefined multi-source
@@ -5647,7 +5655,7 @@ globalThis.DataUtil = class {
 				const data = await DataUtil[prop].pLoadSingleSource(source);
 				if (data) return data;
 
-				return DataUtil._pLoadByMeta_pGetPrereleaseBrew(source);
+				return pLoadExternal();
 			}
 			// endregion
 
@@ -5662,7 +5670,7 @@ globalThis.DataUtil = class {
 				const index = await DataUtil.loadJSON(`${baseUrlPart}/${DataUtil._MULTI_SOURCE_PROP_TO_INDEX_NAME[prop]}`);
 				if (index[source]) return DataUtil.loadJSON(`${baseUrlPart}/${index[source]}`);
 
-				return DataUtil._pLoadByMeta_pGetPrereleaseBrew(source);
+				return pLoadExternal();
 			}
 			// endregion
 
@@ -5676,7 +5684,7 @@ globalThis.DataUtil = class {
 			case "itemMastery": {
 				const data = await DataUtil.item.loadRawJSON();
 				if (SourceUtil.isSiteSource(source)) return data;
-				return DataUtil._pLoadByMeta_pGetPrereleaseBrew(source);
+				return pLoadExternal();
 			}
 			case "race":
 			case "subrace": {
@@ -5684,7 +5692,7 @@ globalThis.DataUtil = class {
 				//   Consider a large-scale migration in future.
 				const data = await DataUtil.race.loadJSON({isAddBaseRaces: true});
 				if (SourceUtil.isSiteSource(source)) return data;
-				return DataUtil._pLoadByMeta_pGetPrereleaseBrew(source);
+				return pLoadExternal();
 			}
 			// endregion
 
@@ -5695,7 +5703,7 @@ globalThis.DataUtil = class {
 					const data = await (impl.loadJSON ? impl.loadJSON() : DataUtil.loadJSON(impl.getDataUrl()));
 					if (SourceUtil.isSiteSource(source)) return data;
 
-					return DataUtil._pLoadByMeta_pGetPrereleaseBrew(source);
+					return pLoadExternal();
 				}
 
 				throw new Error(`Could not get loadable URL for \`${JSON.stringify({key: prop, value: source})}\``);
@@ -5847,7 +5855,10 @@ globalThis.DataUtil = class {
 
 			if (hashCurrent === hash) throw new Error(`${hashCurrent} _copy self-references! This is a bug!`);
 
-			const entParent = (impl._mergeCache = impl._mergeCache || {})[hash] || DataUtil.generic._pMergeCopy_search(impl, page, entryList, entry, options);
+			const caches = options.brewContext?.copyCaches;
+			if (caches && !caches.has(impl)) caches.set(impl, {});
+			const cache = caches ? caches.get(impl) : (impl._mergeCache ||= {});
+			const entParent = cache[hash] || DataUtil.generic._pMergeCopy_search(cache, page, entryList, entry);
 
 			if (!entParent) {
 				if (!options.isIgnoreMissing || options.isErrorOnMissing) {
@@ -5894,7 +5905,7 @@ globalThis.DataUtil = class {
 			return DataUtil.generic.copyApplier.getCopy(impl, MiscUtil.copyFast(entParent), entry, templates, options);
 		}
 
-		static _pMergeCopy_search (impl, page, entryList, entry, options) {
+		static _pMergeCopy_search (cache, page, entryList, entry) {
 			const entryHash = UrlUtil.URL_TO_HASH_BUILDER[page](entry._copy);
 
 			// Index the entire list, rather than stopping at the first match.
@@ -5909,13 +5920,12 @@ globalThis.DataUtil = class {
 			//
 			// `||=` preserves the existing "earlier = better" precedence, so the entry returned for
 			// `entryHash` is still the first one in `entryList` which matches it.
-			impl._mergeCache ||= {};
 			for (const ent of entryList) {
 				const hash = UrlUtil.URL_TO_HASH_BUILDER[page](ent);
-				impl._mergeCache[hash] ||= ent;
+				cache[hash] ||= ent;
 			}
 
-			return impl._mergeCache[entryHash];
+			return cache[entryHash];
 		}
 
 		static async _pMergeCopy_pGetTemplates (entry) {
