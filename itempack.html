@@ -54,6 +54,9 @@
 				<p>Check a whole 5etools book without opening it in the editor. This read-only report never changes your master, draft or export approvals.</p>
 				<label>Book JSON<input id="book-file" type="file" accept=".json,application/json" aria-describedby="book-hint"></label>
 				<p id="book-hint">Choose a file here. Dropping a file opens it in the editor instead. Up to 5 MiB and 5,000 records.</p>
+				<label>Spell reference files (optional)<input id="book-spells" type="file" accept=".json,application/json" multiple aria-describedby="spell-hint"></label>
+				<p id="spell-hint">Check direct spell <code>_copy</code> parents by name and source, without applying changes. Select up to 16 local JSON files with a <code>spell</code> list (5 MiB total).</p>
+				<button type="button" id="clear-spells" hidden>Remove spell references</button>
 				<details id="book-schemas">
 					<summary>Local schemas for this report (optional)</summary>
 					<p>For a schema verdict, choose the <code>schema/brew</code> folder from 5etools-utils 0.16.43 and the matching scenes <code>shared.json</code>. Nothing is uploaded. Export uses separate files.</p>

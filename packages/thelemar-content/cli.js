@@ -2,10 +2,13 @@ import {readFileSync} from "node:fs";
 import {parseArgs} from "node:util";
 import {createCompatibilityReporter} from "./index.js";
 
-const {positionals, values} = parseArgs({allowPositionals: true, options: {scenes: {type: "string"}}});
-if (positionals.length !== 1) throw new Error("Usage: node packages/thelemar-content/cli.js BOOK.json [--scenes shared.json]");
+const {positionals, values} = parseArgs({
+	allowPositionals: true,
+	options: {scenes: {type: "string"}, "spell-reference": {type: "string", multiple: true}},
+});
+if (positionals.length !== 1) throw new Error("Usage: node packages/thelemar-content/cli.js BOOK.json [--scenes shared.json] [--spell-reference SPELLS.json]…");
 const book = JSON.parse(readFileSync(positionals[0], "utf8"));
-const report = (await createCompatibilityReporter({scenesPath: values.scenes}))(book);
+const report = (await createCompatibilityReporter({scenesPath: values.scenes, spellReferencePaths: values["spell-reference"]}))(book);
 process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 if (report.schemaStatus === "unverified") process.exitCode = 2;
 else if (report.schemaStatus === "invalid" || report.findings.some(it => it.disposition === "blocked")) process.exitCode = 1;

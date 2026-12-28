@@ -43,11 +43,35 @@ For the browser, import `createBrowserCompatibilityReporter` and `readJsonFile` 
 - `summary` separates record counts from diagnostic counts. `brewDiagnosticsByPath` groups numeric pointer segments as `*`. Alternative-schema errors at a path are grouped, not independent loss estimates.
 - `entities` is keyed by JSON Pointer. Each record includes its available identity context, including class, subclass and level where authored, plus `copyOf` when applicable. `fields` lists nested pointers, even under rejected collections. Pointers identify locations in this input, **not** durable IDs for rejoining edited files.
 - `findings` give the owning `entity` pointer (`""` for the book), field `path`, `target`, `code`, `disposition`, `reason` and `remedy`. `blocked` means do not send that structure or link as-is. `unknown` means no fidelity claim, including for fields without diagnostics. A failed schema alternative does not by itself prove a field is forbidden in every alternative.
-- Native composition is checked separately with `getItemComposition` and `schema/site/item-composition.json`, **without stripping it from brew validation**. Material, resonance, upgrade, gemstone and item/baseitem `_copy` links require a unique case-insensitive name and source in the corresponding collection. `matched-reference` proves only that identity match. Missing or ambiguous component links block; external copy bases, non-item copies and declared book dependencies remain unverified. No tag resolution, inheritance expansion, effect mapping or conversion is performed.
+- Native composition is checked separately with `getItemComposition` and `schema/site/item-composition.json`, **without stripping it from brew validation**. Material, resonance, upgrade, gemstone and item/baseitem `_copy` links require a unique case-insensitive name and source in the corresponding collection. `matched-reference` proves only that identity match. Missing or ambiguous component links block; by default external copy bases, non-item copies and declared book dependencies remain unverified. No tag resolution, inheritance expansion, effect mapping or conversion is performed.
 
 At source revision `5e0b63338`, TGTT has 1,602 records. The closed root excludes `combatMethod` (321), `itemMaterial` (72), `itemUpgrade` (58), `draconicResonance` (18) and `divineFavor` (4): **473 records to classify, not 473 losses**. The pinned whole document is invalid independently of those collections: see `/_meta/itemUpgradeTypes`, `/_meta/sources/0/json` (`TGTT` fails the minimum-length and legacy alternatives), 15 `/item/*/variantComponent` paths, and `/race/1/traitTags/0`.
 
 Run the focused tests offline with `npm run test:unit -- --runInBand packages/thelemar-content/test/compatibility.test.js`. Set `THELEMAR_SCENES_SCHEMA=/path/to/shared.json` for the pinned run, including the ordinary item and positive/negative scene controls. This variable is **test-only**; the CLI requires `--scenes`.
+
+### Direct spell parents
+
+Optionally pass **each** local reference explicitly. For the 24 spell copies in TGTT:
+
+```sh
+node packages/thelemar-content/cli.js homebrew/TravelersGuidetoThelemar.json \
+  --spell-reference data/spells/spells-phb.json \
+  --spell-reference data/spells/spells-xphb.json \
+  --spell-reference data/spells/spells-ai.json \
+  --spell-reference data/spells/spells-xge.json \
+  --spell-reference data/spells/spells-tce.json \
+  --spell-reference data/spells/spells-llk.json
+```
+
+Use `createCompatibilityReporter({spellReferencePaths: [path, ...]})` in Node or `createBrowserCompatibilityReporter({spellReferenceFiles: fileList})` in the browser, alongside any schema options. Without these files the default report is unchanged. Never pass a site backup as the book or a reference. References must have a top-level `spell` array (with or without other book fields), each spell with a nonblank string name and source. The selection can contain up to 16 files sharing 5 MiB, 100 root arrays, 5,000 records and 125,000 fields, with a maximum nesting depth of 50 per file. Invalid inputs fail the entire check.
+
+Only direct `/spell/<index>/_copy` links are checked. Both name and source must match after trimming and lowercasing; `PHB` and `XPHB` are distinct. `summary.spellReferenceFiles` lists filenames, spell counts and normalized sources found in spell rows or declared in `_meta.sources`, never inferred from filenames or dependencies. No search of installed content, network, cache or adjacent files occurs.
+
+- `matched-spell-parent` gives `matchedFile`, `matchedFileNumber` (selection order, starting at 1) and `matchedPath` (JSON Pointer in that file). This is an **identity check only**; disposition stays `unknown`. The six files above yield 24 unique matches and 185 remaining `unverified-copy` findings.
+- `unverified-spell-source` means no file covered the requested source. `missing-spell-parent` means the source was supplied but the named spell was not found in the selection. Only the latter blocks the link.
+- `ambiguous-spell-parent` counts every matching definition, including duplicate files, and shows the first two locations. `self-spell-parent` and `incomplete-spell-parent` flag self-links and missing identity fields on the spell or its `_copy`. All three block the link.
+
+The reference files are not merged into the book or validated as brew. The reporter does not follow a parent’s own `_copy`, execute `_mod`, verify declared dependencies or change `schemaStatus`. Item masters, exports and approvals never use these files.
 
 ## Reversible item pilot
 
@@ -170,4 +194,4 @@ THELEMAR_SCENES_SCHEMA=/path/to/shared.json npm run test:unit -- --runInBand pac
 THELEMAR_SCENES_SCHEMA=/path/to/shared.json node packages/thelemar-content/test/browser-smoke.mjs
 ```
 
-The esbuild input check allows the package, repository composition schema and reviewed validator libraries (not external content schemas or books). Notices are embedded in the generated module. Local availability does **not** establish redistribution rights for schema inputs. The last command needs installed Playwright Chromium and WebKit. It routes only a disposable local fixture and the emitted module, compares browser and Node reports and files including canonical SHA-256, tests a changed scene pin, an edit during hashing and a format-3 rename/reorder with a redirected endpoint control, then closes both browsers. It does not test the workspace UI or the stock site.
+The esbuild input check allows the package, repository composition schema and reviewed validator libraries (not external content schemas or books). Notices are embedded in the generated module. Local availability does **not** establish redistribution rights for schema inputs. The last command needs installed Playwright Chromium and WebKit. It routes only a disposable local fixture and the emitted module, compares the complete TGTT report to CLI output with and without the six local spell files, and checks item converter parity including canonical SHA-256, a changed scene pin, an edit during hashing and a format-3 rename/reorder with a redirected endpoint control. It does not test the workspace UI or the stock site.

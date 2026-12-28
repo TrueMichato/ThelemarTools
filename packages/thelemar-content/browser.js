@@ -3,23 +3,14 @@ import compositionSchema from "../../schema/site/item-composition.json" with {ty
 import {brewValidator} from "./brew-validator.js";
 import {canonical} from "./item-format.js";
 import {itemConverter} from "./items.js";
+import {jsonNumber, loadSpellReferences} from "./inspection-input.js";
 import {compatibilityReporter} from "./reporter.js";
+
+export {checkInspectionBook, MAX_BOOK_BYTES, readJsonFile} from "./inspection-input.js";
 
 const REMEDY = "Select the locked 5etools-utils 0.16.43 schema/brew folder and matching shared.json locally. No files are fetched.";
 const composition = {validate: new Ajv2020({allErrors: true}).compile(compositionSchema)};
 const encoder = new TextEncoder();
-
-function jsonNumber (key, value) {
-	if (typeof value === "number" && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))) {
-		throw new TypeError(`Cannot preserve the number in ${key || "this document"} safely.`);
-	}
-	return value;
-}
-
-export async function readJsonFile (file) {
-	const text = new TextDecoder("utf-8", {fatal: true}).decode(await file.arrayBuffer());
-	return JSON.parse(text, jsonNumber);
-}
 
 export function jsonBlob (value) {
 	const text = JSON.stringify(value, jsonNumber, 2);
@@ -49,10 +40,12 @@ async function loadProfile (brewFiles, scenesFile) {
 	}
 }
 
-export async function createBrowserCompatibilityReporter ({brewFiles, scenesFile} = {}) {
+export async function createBrowserCompatibilityReporter ({brewFiles, scenesFile, spellReferenceFiles = [], signal} = {}) {
+	const references = await loadSpellReferences(Array.from(spellReferenceFiles), signal);
 	const profile = await loadProfile(brewFiles, scenesFile);
+	signal?.throwIfAborted();
 	// Only an absent brew validator needs a browser-specific remedy instead of npm ci.
-	return compatibilityReporter(profile.check ? profile : {...profile, remedy: REMEDY}, composition);
+	return compatibilityReporter(profile.check ? profile : {...profile, remedy: REMEDY}, composition, references);
 }
 
 export async function createBrowserItemConverter ({brewFiles, scenesFile} = {}) {

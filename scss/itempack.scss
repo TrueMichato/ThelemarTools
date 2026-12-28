@@ -190,6 +190,21 @@ fieldset {
 	h2 {
 		font-family: inherit;
 	}
+
+	.actions p {
+		flex: 1 1 17rem;
+		margin: 0;
+	}
+
+	.pair {
+		row-gap: 0;
+	}
+
+	.pair label {
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+	}
 }
 
 section {

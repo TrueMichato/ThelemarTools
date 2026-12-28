@@ -1,4 +1,8 @@
-import {readdirSync, readFileSync} from "node:fs";
+import {spawnSync} from "node:child_process";
+import {mkdtempSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {basename, join} from "node:path";
+import {fileURLToPath} from "node:url";
 import {beforeAll, expect, test} from "@jest/globals";
 import {createBrowserCompatibilityReporter, readJsonFile} from "../../../js/itempack/itempack-engine.js";
 import {BREW_TARGET, createCompatibilityReporter} from "../index.js";
@@ -149,6 +153,110 @@ test("external copy dependencies remain unverified, and a local copy only matche
 	]));
 	book.item[1]._copy.source = "DemoSample";
 	expect(report(book).findings).toContainEqual(expect.objectContaining({path: "/item/1/_copy", code: "matched-reference", matchedPath: "/item/0"}));
+});
+
+async function checkSpellParity (path, paths) {
+	const files = [path, ...paths].map(name => new File([readFileSync(name)], basename(name)));
+	const [file, ...spellReferenceFiles] = files;
+	const book = await readJsonFile(file);
+	const browser = await createBrowserCompatibilityReporter({brewFiles, scenesFile: scenesPath && new File([readFileSync(scenesPath)], "shared.json"), spellReferenceFiles});
+	const result = browser(book);
+	const args = [fileURLToPath(new URL("../cli.js", import.meta.url)), path, ...paths.flatMap(name => ["--spell-reference", name])];
+	if (scenesPath) args.push("--scenes", scenesPath);
+	const cli = spawnSync(process.execPath, args, {encoding: "utf8", maxBuffer: 8 * 1024 * 1024});
+	expect(cli.stderr).toBe("");
+	expect(cli.status).toBe(scenesPath ? 1 : 2);
+	expect(cli.stdout).toBe(`${JSON.stringify(result, null, 2)}\n`);
+	const original = report(book);
+	expect(result.schemaStatus).toBe(original.schemaStatus);
+	expect(book).toEqual(await readJsonFile(file));
+	for (const [i, name] of [path, ...paths].entries()) expect(readFileSync(name).equals(Buffer.from(await files[i].arrayBuffer()))).toBe(true);
+	return {original, result};
+}
+
+test("the CLI and browser find only the 24 TGTT direct spell parents in the six selected sources", async () => {
+	const path = "homebrew/TravelersGuidetoThelemar.json";
+	const paths = ["phb", "xphb", "ai", "xge", "tce", "llk"].map(id => `data/spells/spells-${id}.json`);
+	const {original, result} = await checkSpellParity(path, paths);
+	expect(original.summary.findingsByCode["unverified-copy"]).toBe(209);
+	expect(original.summary.spellReferenceFiles).toBeUndefined();
+	expect(result.summary.findingsByCode).toEqual({...original.summary.findingsByCode, "unverified-copy": 185, "matched-spell-parent": 24});
+	expect(JSON.stringify(result.entities)).toBe(JSON.stringify(original.entities));
+	expect(result.findings.filter(it => it.target !== "book:spell")).toEqual(original.findings.filter(it => it.target !== "book:spell"));
+	const books = paths.map(name => JSON.parse(readFileSync(name)));
+	for (const match of result.findings.filter(it => it.code === "matched-spell-parent")) {
+		const i = match.matchedFileNumber - 1;
+		expect(match.matchedFile).toBe(basename(paths[i]));
+		expect(match.matchedPath).toMatch(/^\/spell\/\d+$/);
+		expect(books[i].spell[match.matchedPath.split("/")[2]]).toMatchObject(match.reference);
+		expect(match.disposition).toBe("unknown");
+	}
+}, 60000);
+
+test("supplied, absent, duplicate, self and incomplete identities stay distinct; no fallback or expansion", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "local-spells-"));
+	const path = join(dir, "book.json");
+	const first = join(dir, "one.json");
+	const second = join(dir, "two.json");
+	const copy = (name, source) => ({name: "New", source: "Local", _copy: {name, source}});
+	const parent = {name: "Spark", source: "PHB"};
+	const book = {
+		_meta: {dependencies: {spell: ["PHB"]}},
+		spell: [
+			copy(" spark ", " xphb "), copy("Spark", "Other"), copy("Flash", "PHB"), copy("Spark", "phb"),
+			copy(" NEW ", "local"), copy("Mist", " "), copy("Spark", "Empty"),
+		],
+		race: [copy("Spark", "PHB")],
+	};
+	book.spell[0]._copy._mod = {name: {mode: "replaceTxt", replace: "[", with: "changed"}};
+	writeFileSync(path, JSON.stringify(book));
+	writeFileSync(first, JSON.stringify({spell: [parent, {name: "Spark", source: "XPHB", _copy: {name: "Unknown", source: "Other"}}]}));
+	writeFileSync(second, JSON.stringify({_meta: {sources: [{json: "Empty"}]}, item: [parent], spell: [{name: "SPARK ", source: " phb "}]}));
+	try {
+		const {result} = await checkSpellParity(path, [first, second]);
+		const copies = result.findings.filter(it => it.target === "book:spell" && it.path.endsWith("/_copy"));
+		expect(copies).toMatchObject([
+			{code: "matched-spell-parent", matchedFile: "one.json", matchedPath: "/spell/1", disposition: "unknown"},
+			{code: "unverified-spell-source", disposition: "unknown"},
+			{code: "missing-spell-parent", disposition: "blocked"},
+			{code: "ambiguous-spell-parent", disposition: "blocked", candidateCount: 2, examples: [{file: "one.json", path: "/spell/0"}, {file: "two.json", path: "/spell/0"}]},
+			{code: "self-spell-parent", disposition: "blocked"},
+			{code: "incomplete-spell-parent", disposition: "blocked"},
+			{code: "missing-spell-parent", disposition: "blocked"},
+		]);
+		expect(result.findings).toContainEqual(expect.objectContaining({code: "unverified-copy", path: "/race/0/_copy"}));
+		expect(result.findings).toContainEqual(expect.objectContaining({code: "unverified-dependency", path: "/_meta/dependencies/spell/0"}));
+		expect(result.summary.records).toBe(8);
+	} finally {
+		for (const file of [path, first, second]) unlinkSync(file);
+		rmdirSync(dir);
+	}
+}, 30000);
+
+test("refuse backups, invalid reference sets and aggregate limits instead of checking a partial selection", async () => {
+	const file = value => new File([JSON.stringify(value)], "spells.json");
+	const check = (...spellReferenceFiles) => createBrowserCompatibilityReporter({spellReferenceFiles});
+	const empty = file({spell: []});
+	for (const key of ["sync", "async", "syncStyle"]) {
+		const backup = {[key]: {}, spell: []};
+		expect(() => report(backup)).toThrow(/site backup/);
+		expect(() => inspect(backup)).toThrow(/site backup/);
+		await expect(check(empty, file(backup))).rejects.toThrow(/site backup/);
+	}
+	await expect(check(file({item: []}))).rejects.toThrow(/\/spell/);
+	await expect(check(file({spell: [{source: "Book"}]}))).rejects.toThrow(/spells.json at \/spell\/0/);
+	await expect(check(new File(["{"], "bad.json"))).rejects.toThrow(/bad.json: Invalid JSON/);
+	await expect(check(...Array(17).fill(empty))).rejects.toThrow(/16 spell reference/);
+	const big = file({spell: [], note: "x".repeat(3 * 1024 * 1024)});
+	await expect(check(big, big)).rejects.toThrow(/5 MiB/);
+	const many = file({spell: Array(2501).fill({name: "One", source: "Book"})});
+	await expect(check(many, many)).rejects.toThrow(/5,000 records/);
+	const fields = file({spell: [], note: {values: Array(63000).fill(0)}});
+	await expect(check(fields, fields)).rejects.toThrow(/125,000 fields/);
+	const collections = file({spell: [], ...Object.fromEntries(Array.from({length: 50}, (_, i) => [`list${i}`, []]))});
+	await expect(check(collections, collections)).rejects.toThrow(/100 collections/);
+	const deep = Array.from({length: 51}).reduce(value => [value], {});
+	await expect(check(file({spell: [], deep}))).rejects.toThrow(/50 nested levels/);
 });
 
 test("a complete TGTT run inventories all records and catches independent root, metadata, item and deep schema failures", async () => {
