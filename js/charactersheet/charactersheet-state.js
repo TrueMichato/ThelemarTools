@@ -59707,7 +59707,8 @@ class CharacterSheetState {
 
 	restoreFeatureUseWithSpellSlot (featureId, slotLevel) {
 		const feature = this._data.features.find(it => it.id === featureId);
-		const resource = this._data.resources.find(it => it.featureId === featureId || it.name === feature?.name);
+		const resource = this._data.resources.find(it => it.featureId === featureId)
+			|| this._data.resources.find(it => it.name === feature?.name);
 		if (!feature || !resource || resource.current >= resource.max) return false;
 		const currentSlots = this.getSpellSlotsCurrent(slotLevel);
 		if (currentSlots < 1) return false;
@@ -60088,7 +60089,7 @@ class CharacterSheetState {
 	 */
 	recalculateResourceMaximums () {
 		[...this._data.features, ...this._data.feats].forEach(item => {
-			if (CharacterSheetState._isSingleUseTrait(item)) return this._reconcileSingleUseTrait(item);
+			if (CharacterSheetState._isPassiveClassGrant(item) || this._reconcileSingleUseFeature(item)) return;
 			if (!item.description) return;
 
 			const getAbilityMod = (ability) => this.getAbilityMod(ability);
@@ -61610,7 +61611,7 @@ class CharacterSheetState {
 	_remintFeatureUsesFromText (feature) {
 		const text = feature?.description || CharacterSheetState._featureTextFromEntries(feature);
 		if (!feature || feature.uses || !text) return;
-		if (CharacterSheetState.isRelentlessRageFeature(feature)) return;
+		if (CharacterSheetState.isRelentlessRageFeature(feature) || CharacterSheetState._isPassiveClassGrant(feature)) return;
 		if (this._isResourceSystemFeature(feature)) return;
 
 		let uses = this._getCuratedFeatureUses(feature);
@@ -61631,9 +61632,11 @@ class CharacterSheetState {
 		if (uses.max > 0) {
 			const isRedundantRider = CharacterSheetState.isRedundantImprovementFeature?.(feature, this._data.features);
 			const isSyntheticTracked = CharacterSheetState.isSyntheticTrackedResourceFeature?.(feature.name);
-			const existingResource = (this._data.resources || []).find(r => r.name === feature.name || r.featureId === feature.id);
+			const singleUse = CharacterSheetState._getSingleUseRecharge(feature);
+			const existingResource = (this._data.resources || []).find(r => (feature.id && r.featureId === feature.id) || (!singleUse && r.name === feature.name));
 			if (!existingResource && !isRedundantRider && !isSyntheticTracked) {
 				this.addResource({
+					...(singleUse ? {id: CryptUtil.uid()} : {}),
 					name: feature.name,
 					max: uses.max,
 					current: uses.current !== undefined ? uses.current : uses.max,
@@ -61647,8 +61650,13 @@ class CharacterSheetState {
 
 	_migrateFeatureUsesFromEntries () {
 		(this._data.features || []).forEach(feature => {
+			if (CharacterSheetState._isPassiveClassGrant(feature)) {
+				delete feature.uses;
+				if (feature.id) this._data.resources = this._data.resources.filter(row => row.featureId !== feature.id || row.name !== feature.name);
+				return;
+			}
 			this._remintFeatureUsesFromText(feature);
-			if (CharacterSheetState._isSingleUseTrait(feature)) this._reconcileSingleUseTrait(feature);
+			this._reconcileSingleUseFeature(feature);
 		});
 	}
 
@@ -61988,9 +61996,9 @@ class CharacterSheetState {
 		// Auto-extract uses from feature description if not already provided
 		// Skip use detection for meta-features that describe resource systems rather than having their own uses
 		const isMetaFeature = this._isResourceSystemFeature(feature);
-		const isRelentlessRage = CharacterSheetState.isRelentlessRageFeature(feature);
-		let uses = isRelentlessRage ? null : feature.uses;
-		if (!uses && !isRelentlessRage) {
+		const skipUses = CharacterSheetState.isRelentlessRageFeature(feature) || CharacterSheetState._isPassiveClassGrant(feature);
+		let uses = skipUses ? null : feature.uses;
+		if (!uses && !skipUses) {
 			// Curated TGTT overrides win over the generic parser (e.g. Healing Salves'
 			// once/long-rest creation vs. its 1+WIS doses; Ephemeral Insight's untracked count).
 			const curated = this._getCuratedFeatureUses(feature);
@@ -62019,7 +62027,7 @@ class CharacterSheetState {
 				: {}),
 			...(conditionalToolGrant ? {_conditionalToolGrant: conditionalToolGrant} : {}),
 		};
-		if (CharacterSheetState.isRelentlessRageFeature(featureData)) delete featureData.uses;
+		if (skipUses) delete featureData.uses;
 		const fixedProficiencyFallback = this._beginFixedProficiencyFallbackTransaction(featureData);
 
 		// Add uses if detected or passed in
@@ -62035,8 +62043,7 @@ class CharacterSheetState {
 			featureData.choices = {...(featureData.choices || {}), tools: []};
 		}
 		this._data.features.push(featureData);
-		if (feature.uses && CharacterSheetState._isSingleUseTrait(featureData)) {
-			this._reconcileSingleUseTrait(featureData);
+		if (feature.uses && this._reconcileSingleUseFeature(featureData)) {
 			uses = featureData.uses;
 		}
 		if (conditionalToolGrant) {
@@ -62087,14 +62094,16 @@ class CharacterSheetState {
 			// Check identity before display name. Two unrelated decisions can grant
 			// same-named pools (notably feat/feature resources); transferring the
 			// old current value by name would leak spent uses across replacement.
+			const singleUse = CharacterSheetState._getSingleUseRecharge(featureData);
 			const existingResource = this._data.resources.find(r =>
 				featureData.sourceDecisionKey
 					? r.sourceDecisionKey === featureData.sourceDecisionKey
 					: (r.featureId === featureData.id
-						|| (!r.sourceDecisionKey && !r.featureId && r.name === feature.name)),
+						|| (!singleUse && !r.sourceDecisionKey && !r.featureId && r.name === feature.name)),
 			);
 			if (!existingResource && !isRedundantRider && !isSyntheticTracked) {
 				this.addResource({
+					...(singleUse ? {id: CryptUtil.uid()} : {}),
 					name: feature.name,
 					max: uses.max,
 					current: uses.current !== undefined ? uses.current : uses.max,
@@ -63657,23 +63666,55 @@ class CharacterSheetState {
 		return this.getPrimalFocusMode() !== method.requiresFocus;
 	}
 
-	static _isSingleUseTrait (feature) {
-		const name = (feature.name || "").toLowerCase();
-		return (name === "healing hands" && ["DMG", "VGM", "XPHB", "MPMM", "TGTT"].includes(feature.source))
-			|| (name === "celestial revelation" && ["XPHB", "MPMM", "TGTT"].includes(feature.source));
+	static _isPassiveClassGrant ({name, source, className}) {
+		// Prepared spell counts and the lifetime of an infusion are not charges.
+		return (source === "PHB" && name === "Spellcasting" && ["Cleric", "Druid", "Paladin", "Wizard"].includes(className))
+			|| (source === "TCE" && className === "Artificer" && ["Spellcasting", "Infuse Item"].includes(name));
 	}
 
-	_reconcileSingleUseTrait (feature) {
-		if (!feature.uses) return;
+	static _getSingleUseRecharge (feature) {
+		// Match the definition book, not the acquiring class: TGTT Glamour borrows XGE.
+		// Only the free activation/creation is counted, not its yield or paid repeats.
+		if (feature.consumes?.name) return null;
+		const name = (feature.name || "").toLowerCase();
+		switch (feature.source || feature.classSource) {
+			case "TGTT":
+				if (["sacred protection", "unstable poison"].includes(name)) return "short";
+				if ([
+					"aerial surveyor", "thrill of the hunt", "prestissimo", "eternal bastion", "eternal hero",
+					"expert foraging", "healing salves", "poisons and antidotes", "see the unseen", "master tracker", "ephemeral insight",
+				].includes(name)) return "long";
+				break;
+			case "XGE":
+				if (name === "enthralling performance") return "short";
+				if (name === "accursed specter") return "long";
+				break;
+			case "TCE":
+				if (["universal speech", "eyes of night", "bottled respite", "bulwark of force", "psychic whispers"].includes(name)) return "long";
+				if (name === "performance of creation" && feature.subclassShortName === "Creation") return "long";
+				break;
+			case "VGM":
+				if (name === "hungry jaws") return "short";
+				break;
+		}
+		if (name === "healing hands" && ["DMG", "VGM", "XPHB", "MPMM", "TGTT"].includes(feature.source)) return "long";
+		if (name === "celestial revelation" && ["XPHB", "MPMM", "TGTT"].includes(feature.source)) return "long";
+		return null;
+	}
+
+	_reconcileSingleUseFeature (feature) {
+		const recharge = CharacterSheetState._getSingleUseRecharge(feature);
+		if (!recharge) return false;
+		if (!feature.uses) return true;
 		const counters = [feature.uses];
 		if (feature.id) counters.push(...this._data.resources.filter(row => row.featureId === feature.id));
-		// A partially spent proficiency-sized pool has already used its one activation.
+		// Any expenditure on either legacy counter consumed the one free activation.
 		const current = counters.some(row => row.current === 0 || row.current < row.max) ? 0 : 1;
-		const uses = this._getCuratedFeatureUses(feature);
 		for (const row of counters) {
-			Object.assign(row, uses, {current});
+			Object.assign(row, {max: 1, recharge, current});
 			delete row.shortRestRecovery;
 		}
+		return true;
 	}
 
 	/**
@@ -63713,8 +63754,8 @@ class CharacterSheetState {
 			if (name === "eternal war eruption") return {max: 1, recharge: "long"};
 		}
 
-		// Proficiency scales the healing dice or transformation damage, not activations.
-		if (name === "healing hands" || CharacterSheetState._isSingleUseTrait(feature)) return {max: 1, recharge: "long"};
+		const recharge = CharacterSheetState._getSingleUseRecharge(feature);
+		if (recharge) return {max: 1, recharge};
 
 		// Illrigger "Baleful Interdict" (IllriggerRevised) — the generic parser reads
 		// "Once on your turn you place a magical seal..." as a single use (max 1), which
@@ -63741,19 +63782,7 @@ class CharacterSheetState {
 			if (nameNorm === "quid pro quo") return {max: 1, recharge: "long"};
 		}
 
-		const src = feature.classSource || feature.source;
-		if (src !== "TGTT") return null;
-		// Each entry tracks the once-per-long-rest *creation/activation* of the feature,
-		// NOT the consumable doses/servings it can produce.
-		const curated = {
-			"healing salves": {max: 1, recharge: "long"}, // 1 creation/long rest (doses are separate)
-			"expert foraging": {max: 1, recharge: "long"}, // 1 creation/long rest (food = PB is the yield, not uses)
-			"poisons and antidotes": {max: 1, recharge: "long"}, // 1 creation/long rest
-			"see the unseen": {max: 1, recharge: "long"}, // 1 activation/long rest
-			"master tracker": {max: 1, recharge: "long"}, // explicit once/long rest
-			"ephemeral insight": {max: 1, recharge: "long"}, // one active insight/long rest
-		};
-		return curated[name] || null;
+		return null;
 	}
 
 	/**
@@ -80200,7 +80229,10 @@ class CharacterSheetState {
 
 			// ===== RESOURCE DETECTION =====
 			// Check for explicit resource info from data-driven detection
-			if (activationInfo.isDataDriven && activationInfo.resourceName) {
+			const ownPool = feature.uses && feature.id && resources.find(r => r.featureId === feature.id);
+			if (ownPool && activationInfo.resourceName === feature.name) {
+				resource = {...ownPool, cost: activationInfo.resourceCost || 1};
+			} else if (activationInfo.isDataDriven && activationInfo.resourceName) {
 				resource = this._findResource(resources, activationInfo.resourceName, activationInfo.resourceCost);
 			} else if (activationInfo.staminaCost) {
 				// Check for stamina cost from description (e.g., "1 Stamina Point", "2 Stamina Points")
@@ -80265,7 +80297,7 @@ class CharacterSheetState {
 			}
 			// Also check if feature has its own resource (uses)
 			if (!resource && feature.uses) {
-				resource = resources.find(r => r.featureId === feature.id || r.name === feature.name);
+				resource = ownPool || resources.find(r => r.name === feature.name);
 			}
 			// (R42/B4) DF narrative boons carry no `feature.uses` (their 1/day pool lives on a
 			// tagged resource); link that resource so BOTH activate surfaces show "n/max" and
@@ -95419,7 +95451,7 @@ class CharacterSheetState {
 		]) {
 			const feature = (this._data.features || []).find(f => f.name === name);
 			if (!feature?.uses) continue;
-			const resource = (this._data.resources || []).find(r => r.featureId === feature.id || r.name === name);
+			const resource = (this._data.resources || []).find(r => r.featureId === feature.id);
 			const featureOk = feature.uses.max === 1 && feature.uses.recharge === "long";
 			const resourceOk = !resource || (resource.max === 1 && resource.recharge === "long");
 			if (featureOk && resourceOk) continue;

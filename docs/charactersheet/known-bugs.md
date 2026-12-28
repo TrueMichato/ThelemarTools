@@ -512,6 +512,18 @@ issue numbers stay stable.
 
 ## Resolved
 
+### CS-BUG-193 — Effect sizes granted extra uses and an unrelated rest restored Eternal Hero — FIXED
+
+The Gnoll mark could go from one expenditure at level 4 to **2/3** at level 5.
+Sacred Protection counted damage, Prestissimo counted targets, and Eternal
+Hero recovered on the rest used for an unrelated transfer. Official grants
+also counted targets or duration; preparation and infusion text created
+spendable pools. Source-qualified limits now apply at acquisition, load and
+recalculation. Only linked counters supply evidence of expenditure.
+`CharacterSheetFeatureUseLimits.test.js` exercises the grants, refusal, rests
+and Undo; `CharacterSheetQuickBuildSafety.test.js` checks Review and both
+advancement writers through saved reload.
+
 ### CS-BUG-188 — Legacy Skill Expert had no editable level owner — FIXED
 
 Older saves can record a feat pick where today's class offers ASI or feat.

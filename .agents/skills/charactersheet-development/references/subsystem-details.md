@@ -5338,12 +5338,16 @@ Applied via `combatTradition` effect type during feature calculations. Cleared a
 - `CharacterSheetCombatActionEffects.test.js` — 90 tests: effect pipeline, modal rendering, dice rolling, choice modals, Patient Defense preview, FoHaH choice integration
 - `CharacterSheetCombatMethodsSurvey.test.js` — 81 tests: all 17 traditions parsed, stance integration, subclass grants, degree progression, DC calculation, stamina pool
 
-### Single-use species traits
+### Single-use features
 
-Healing Hands and Celestial Revelation scale the effect, not the use count.
-Keep `_getCuratedFeatureUses` and `_reconcileSingleUseTrait` together: the
-latter repairs old counters on load and recalculation, respecting expenditure
-on either side of an exact `featureId` link. Do not refill on a short rest.
+`_getSingleUseRecharge` matches the definition source, not just the acquiring
+class (TGTT Glamour borrows XGE Enthralling Performance). `_getCuratedFeatureUses`
+and `_reconcileSingleUseFeature` use it for fresh grants, load and recalculation.
+Respect expenditure on either side of the exact `featureId` link. A pool tracks
+the free activation or creation, not target count, yield, duration, damage or
+paid repeats. Keep named shared consumers and genuine scaling separate.
+`_isPassiveClassGrant` excludes prepared counts and infusion lifetimes. See
+`CharacterSheetFeatureUseLimits.test.js` and the Gnoll Quick Build safety case.
 
 ## Custom Abilities
 

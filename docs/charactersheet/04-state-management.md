@@ -215,12 +215,20 @@ can disagree, and `feat-link-unchecked` requires a separate feat check.
 The snapshot reports stored values, not grant validity or a recovery decision.
 Recheck the actor and live balance before using the existing writer.
 
-**Healing Hands and Celestial Revelation** each have one use per long rest.
-Proficiency changes the effect, not the number of activations. On load and
-recalculation, the sheet checks the trait and its `featureId`-linked pool.
-A full legacy pool becomes 1/1; if either counter records a spent use, it
-becomes 0/1 until a long rest. An unrelated counter with the same name is
-not evidence of use and is not changed.
+**Single-use features.** Proficiency or an ability modifier can change an
+effect without adding uses. For example, a Gnoll's Thrill of the Hunt lasts
+more hours as proficiency increases, but the mark stays spent until a long
+rest. Healing Hands and Celestial Revelation also recover on a long rest.
+Sacred Protection and Enthralling Performance recover on either rest.
+Unstable Poison tracks one brew per rest, not the bonus to tool checks.
+For features with an alternative payment, the counter tracks the free use.
+
+On load and recalculation the sheet checks the feature and its `featureId`-linked
+pool. A full legacy pool becomes 1/1; if either counter records a spent use,
+both stay at 0/1 until the appropriate rest. A separate counter with the same
+name is not evidence of use. Spell preparation and infusion duration do not
+grant charges. Genuine scaling counts, such as Chronological Interference,
+still grow with proficiency.
 
 ### Rest recovery calculation
 
