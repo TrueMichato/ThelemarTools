@@ -47,14 +47,15 @@ export class BrewLocalLoadNotice {
 
 	render () {
 		if (!this._wrp.isConnected) return;
-		const reports = [...this._brewUtils].map(it => it.getLocalBrewLoadStatus());
+		const reports = [...this._brewUtils].map(it => it.getLocalBrewLoadStatus()).filter(Boolean);
+		const cache = [...this._brewUtils].map(it => it.getPublicBookCacheStatus?.()).find(Boolean);
 		const failed = reports.flatMap(it => it.failed);
 		const recovered = reports.flatMap(it => it.loaded).filter(it => it.isRecovered).length;
-		const isRetrying = reports.some(it => it.isRetrying);
+		const isRetrying = reports.some(it => it.isRetrying) || cache?.phase === "checking";
 		const isMergeFailed = reports.some(it => it.processing === "failed");
 		this._hasRetried ||= isRetrying;
 		this._retry.disabled = isRetrying;
-		this._retry.vee.toggle(!!failed.length);
+		this._retry.vee.toggle(isRetrying || cache?.phase === "failed" || ((!!failed.length || isMergeFailed) && cache?.phase !== "staged"));
 		this._toggle.vee.toggle(!!failed.length);
 		if (!failed.length) {
 			this._details.hidden = true;
@@ -63,14 +64,27 @@ export class BrewLocalLoadNotice {
 		this._list.replaceChildren(...failed.map(({url}) => veE({tag: "li", txt: UrlUtil.getFilename(url.split(/[?#]/)[0]) || "Unnamed file"})));
 
 		const books = n => `${n} book${n === 1 ? "" : "s"}`;
-		this._status.textContent = isRetrying
-			? "Retrying unavailable books..."
-			: [
-				recovered ? `${books(recovered)} downloaded.` : null,
-				failed.length ? `${books(failed.length)} ${this._hasRetried ? "still " : ""}unavailable.` : null,
-				isMergeFailed ? "Couldn't combine the loaded books." : null,
-				failed.length || isMergeFailed ? "Choices and totals may be incomplete." : null,
-				recovered ? "Save your edits before refreshing, then check your choices." : null,
-			].filter(Boolean).join(" ");
+		this._status.textContent = isRetrying ? "Retrying unavailable books..." : this._getMessage(cache) || [
+			recovered ? `${books(recovered)} downloaded.` : null,
+			failed.length ? `${books(failed.length)} ${this._hasRetried ? "still " : ""}unavailable.` : null,
+			isMergeFailed ? "Couldn't combine the loaded books. A required book may be missing." : null,
+			failed.length || isMergeFailed ? "Choices and totals may be incomplete." : null,
+			recovered || (this._hasRetried && !failed.length && !isMergeFailed) ? "Save your edits before refreshing, then check your choices." : null,
+		].filter(Boolean).join(" ");
+	}
+
+	_getMessage (cache) {
+		switch (cache?.phase) {
+			case "cleared": return "Public books cleared. This sheet hasn't changed.";
+			case "staged": return "Books downloaded. Save your edits and reopen the sheet to check and use them.";
+			case "ready": return "Public books are up to date.";
+			case "failed":
+				switch (cache.reason) {
+					case "quota": return "Not enough space to save public books. Free up space and retry.";
+					case "storage": return "Couldn't save public books. Check browser storage and retry.";
+					case "update": return "Couldn't update books. Using the last verified copy.";
+					case "retry": return "Books still unavailable. Check your connection and retry.";
+				}
+		}
 	}
 }

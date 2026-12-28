@@ -6,6 +6,8 @@ import "../../js/utils.js";
 import "../../js/render.js";
 import {jest} from "@jest/globals";
 import {BrewUtil2Base} from "../../js/utils-brew/utils-brew-base.js";
+import {BrewUtil2_} from "../../js/utils-brew/utils-brew-impl-brew.js";
+import {PrereleaseUtil_} from "../../js/utils-brew/utils-brew-impl-prerelease.js";
 
 describe("local homebrew index loading", () => {
 	const book = source => ({
@@ -146,6 +148,43 @@ describe("local homebrew index loading", () => {
 		expect(brew.getLocalBrewLoadStatus().processing).toBe("failed");
 		expect(status()).toMatch(/couldn't combine/i);
 		expect(brew.getBrewProcessedFromCache("feat").map(it => it.source)).toEqual(["PERSISTED", "VALID"]);
+	});
+
+	it("reports an unavailable indirect parent and offers retry even with every indexed file loaded", async () => {
+		const original = {BrewUtil2: globalThis.BrewUtil2, PrereleaseUtil: globalThis.PrereleaseUtil};
+		const prerelease = globalThis.PrereleaseUtil = new PrereleaseUtil_();
+		const brew = globalThis.BrewUtil2 = new BrewUtil2_({parent: prerelease});
+		const child = {
+			_meta: {sources: [{json: "CHILD"}], dependencies: {class: ["PARENT"]}},
+			class: [{name: "Explorer", source: "CHILD", _copy: {name: "Scout", source: "PARENT"}}],
+		};
+		for (const util of [prerelease, brew]) {
+			util._pGetBrewRaw = async () => [];
+			util.pGetCustomUrl = async () => null;
+		}
+		DataUtil.loadRawJSON.mockResolvedValue(child);
+		DataUtil.loadJSON.mockImplementation(async url => {
+			if (url === "homebrew/index.json") return {toImport: ["child.json"]};
+			if (url === "prerelease/index.json") return {toImport: []};
+			if (url === `${VeCt.URL_ROOT_BREW}_generated/index-sources.json`) return {PARENT: "class/parent.json"};
+			if (url === `${VeCt.URL_ROOT_BREW}class/parent.json`) throw new Error("Parent offline");
+			return {};
+		});
+		try {
+			jest.spyOn(globalThis, "setTimeout").mockImplementation(() => 0);
+			await prerelease.pGetBrewProcessed();
+			await brew.pGetBrewProcessed();
+			expect(DataUtil.loadJSON.mock.calls.map(([url]) => url).filter(url => url.startsWith("https:"))).toEqual([
+				`${VeCt.URL_ROOT_PRERELEASE}_generated/index-sources.json`,
+				`${VeCt.URL_ROOT_BREW}_generated/index-sources.json`,
+				`${VeCt.URL_ROOT_BREW}class/parent.json`,
+			]);
+			expect(brew.getLocalBrewLoadStatus()).toMatchObject({loaded: [{sources: ["CHILD"]}], failed: [], processing: "failed"});
+			expect(notice()).not.toBeNull();
+			expect(button("Retry").classList.contains("ve-hidden")).toBe(false);
+		} finally {
+			Object.assign(globalThis, original);
+		}
 	});
 
 	it("does not write back stale stored books or reopen a dismissed notice after a slow retry", async () => {

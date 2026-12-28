@@ -1,0 +1,89 @@
+import {expect, type BrowserContext} from "@playwright/test";
+import {CharacterFirstVisitPage} from "./CharacterFirstVisitPage";
+
+const root = "https://raw.githubusercontent.com/TheGiddyLimit/";
+const direct = `${root}homebrew/refs/heads/master/class/explorer.json`;
+const parent = `${root}homebrew/master/class/guide.json`;
+const sourceIndex = "_generated/index-sources.json";
+const cls = {name: "Explorer", source: "ROAD"};
+const base = {name: "Guide", source: "MAP"};
+const feature = {name: "Trail Signs", source: "ROAD", className: cls.name, classSource: cls.source, level: 1};
+const copy = {name: "Markings", source: base.source, className: base.name, classSource: base.source, level: 1};
+const sources = (json: string) => [{json, full: `Test ${json}`, abbreviation: json}];
+
+export const explorer = {id: "explorer", name: "Ash", classes: [{...cls, level: 1}], levelHistory: [{level: 1, class: cls}], future: "private note"};
+const fighter = {id: "fighter", name: "Bram", classes: [{name: "Fighter", level: 1, source: "PHB"}]};
+
+export class PublicBookRoutes {
+	mode: "offline" | "parent" | "direct" | "wrong" | "broken" | "online" = "online";
+	rule = "Follow the red trail.";
+	requests: string[] = [];
+	imports = [direct];
+
+	async install (context: BrowserContext) {
+		await context.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: this.imports}}));
+		await context.route("https://**/*", route => {
+			const url = route.request().url();
+			if (!url.startsWith(root)) return route.abort();
+			this.requests.push(url);
+			if (this.mode === "offline") return route.abort();
+			if (url === direct) return this.mode === "direct" ? route.abort() : route.fulfill({json: {
+				_meta: {sources: sources(cls.source), dependencies: {class: [base.source], classFeature: [base.source]}},
+				class: [{...cls, _copy: base}],
+				classFeature: [{...feature, _copy: copy}],
+			}});
+			if (url === `${root}unearthed-arcana/master/${sourceIndex}`) return route.fulfill({json: {}});
+			if (url === `${root}homebrew/master/${sourceIndex}`) return route.fulfill({json: {map: "class/guide.json"}});
+			if (url === parent) return this.mode === "parent" ? route.abort() : route.fulfill({json: {
+				_meta: {sources: sources(this.mode === "wrong" ? "OTHER" : base.source)},
+				class: [{...base, hd: {number: 1, faces: 8}, classFeatures: ["Trail Signs|Explorer|ROAD|1"]}],
+				classFeature: [{...copy, name: this.mode === "broken" ? "Missing" : copy.name, entries: [this.rule]}],
+			}});
+			return route.abort();
+		});
+	}
+}
+
+export class CharacterBooksPage extends CharacterFirstVisitPage {
+	async seed () {
+		await this.page.evaluate(async rows => {
+			const storage = Reflect.get(globalThis, "StorageUtil") as {pSet(key: string, data: unknown): Promise<void>};
+			await storage.pSet("charsheet-characters", rows);
+		}, [explorer, fighter]);
+	}
+
+	async status () {
+		return this.page.evaluate(() => {
+			const util = Reflect.get(globalThis, "BrewUtil2") as {
+				getLocalBrewLoadStatus(): {processing: string; failed: unknown[]};
+				getPublicBookCacheStatus(): {source: string; phase: string; files: number; revision: number; reason: string | null};
+			};
+			const {processing, failed} = util.getLocalBrewLoadStatus();
+			return {...util.getPublicBookCacheStatus(), processing, missing: failed.length, worker: !!navigator.serviceWorker?.controller};
+		});
+	}
+
+	async expectCatalog (rule: string) {
+		await expect(this.selector).toHaveValue(explorer.id);
+		await expect(this.name).toHaveValue(explorer.name);
+		expect(await this.page.evaluate(() => {
+			type Feature = {name: string; entries: string[]};
+			const sheet = Reflect.get(globalThis, "charSheet") as {
+				_classes: {name: string; hd: {faces: number}}[];
+				_classFeatures: Feature[];
+				_state: {getFeatures(): Feature[]};
+			};
+			return {
+				die: sheet._classes.find(it => it.name === "Explorer")?.hd.faces,
+				entries: sheet._classFeatures.find(it => it.name === "Trail Signs")?.entries,
+				granted: sheet._state.getFeatures().some(it => it.name === "Trail Signs"),
+			};
+		})).toEqual({die: 8, entries: [rule], granted: true});
+	}
+
+	async clearCache () {
+		await this.openSettings();
+		await this.settings.getByRole("button", {name: "Clear public book cache"}).click();
+		await expect(this.settings.getByRole("status").filter({hasText: "Public books cleared"})).toBeVisible();
+	}
+}

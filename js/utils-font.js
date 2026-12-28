@@ -36,17 +36,15 @@ export class FontManager {
 	static async pFinalizeLazy () {
 		if (typeof window === "undefined") return {errors: []};
 
-		const results = await Promise.allSettled(
-			Object.values(this._FONTS)
-				.map(fontMeta => this._pLoadFont({fontMeta})),
-		);
+		const fonts = Object.values(this._FONTS);
+		const results = await Promise.allSettled(fonts.map(fontMeta => this._pLoadFont({fontMeta})));
 
 		await document.fonts.ready;
 
 		return {
-			errors: results
-				.filter(({status}) => status === "rejected")
-				.map(({reason}, i) => ({message: `Font "${fontFaces[i].family}" failed to load!`, reason})),
+			errors: results.flatMap(({status, reason}, i) => status === "rejected"
+				? [{message: `Font "${fonts[i].fontId}" failed to load!`, reason}]
+				: []),
 		};
 	}
 }

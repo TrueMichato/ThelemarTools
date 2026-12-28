@@ -295,6 +295,10 @@ class CharacterSheetPage {
 		// level/source metadata, while class data carries structured `additionalSpells`.
 		this._state.setSpellData(this._spellsData);
 		this._state.setClassCatalog(this._classes || []);
+		BrewUtil2?.onSheetCatalogReady?.(!!(this._classes?.length && this._classFeatures?.length && this._spellsData?.length && this._itemsData?.length)
+			&& !this._bookItemsFailed
+			&& !this._classes.some(it => it._copy && !it.classFeatures)
+			&& !this._subclasses.some(it => it._copy && !it.subclassFeatures));
 		this._initItemTransferListener();
 
 		const canLoad = rosterLoaded && !this._isCharacterStorageTemporary;
@@ -387,8 +391,8 @@ class CharacterSheetPage {
 			// full enhancement pipeline (generic variant generation + property/mastery merging)
 			// — same path used by items.html. Otherwise brew weapons lack mastery/property fields.
 			DataUtil.item.loadJSON().then(d => d.item || []),
-			DataUtil.item.loadBrew().then(d => d.item || []).catch(() => []),
-			DataUtil.item.loadPrerelease().then(d => d.item || []).catch(() => []),
+			DataUtil.item.loadBrew().then(d => d.item || []).catch(e => this._onBookItemsFailed(e)),
+			DataUtil.item.loadPrerelease().then(d => d.item || []).catch(e => this._onBookItemsFailed(e)),
 			DataUtil.action.loadJSON(),
 			DataUtil.loadJSON("data/objects.json"),
 			DataUtil.loadJSON("data/feats.json"),
@@ -561,6 +565,13 @@ class CharacterSheetPage {
 				return false;
 			});
 		});
+	}
+
+	_onBookItemsFailed (error) {
+		this._bookItemsFailed = true;
+		// eslint-disable-next-line no-console
+		console.warn("[CharSheet] Book equipment unavailable:", error);
+		return [];
 	}
 
 	/**
@@ -24141,6 +24152,25 @@ class CharacterSheetPage {
 			</div>
 		</div>`;
 		modalInner.append(settingsContent);
+		if (BrewUtil2?.getPublicBookCacheStatus?.()) {
+			const summary = e_({tag: "p", clazz: "charsheet__settings-section-intro", attrs: {role: "status"}, txt: "The sheet saves public books after a successful load. Clearing them keeps characters, installed books and this open sheet."});
+			const clear = e_({
+				tag: "button",
+				clazz: "ve-btn ve-btn-default",
+				txt: "Clear public book cache",
+				attrs: {type: "button"},
+				style: "min-height: 44px;",
+				click: async () => {
+					clear.disabled = true;
+					const {phase} = await BrewUtil2.pClearPublicBookCache();
+					summary.textContent = phase === "cleared"
+						? "Public books cleared. The sheet will download them next time."
+						: "Could not clear public books. Check browser storage and retry.";
+					clear.disabled = phase === "cleared";
+				},
+			});
+			settingsContent.querySelector(".charsheet__settings-section").append(summary, clear);
+		}
 		const reopen = modalInner.querySelector("#settings-reopen-last");
 		this._bindReopenPreference(reopen);
 		settingsContent.addEventListener("change", event => {
@@ -28680,6 +28710,9 @@ class CharacterSheetPage {
 	}
 	// #endregion
 }
+
+// Opt in before navigation's load listener starts both shared loaders.
+BrewUtil2?.enablePublicBookCache?.();
 
 // Initialize on page load
 window.addEventListener("load", async () => {
