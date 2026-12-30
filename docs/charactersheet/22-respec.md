@@ -31,6 +31,9 @@ Discovery reads the filtered spell catalog once per manifest, not once per
 character level. Each decision still owns a detached list of its legal
 options. The next build reads the current sources again. The Replicate Magic
 Item catalog is built only when a plan opportunity or its diagnostics need it.
+When a clean draft is rebuilt, the first validation uses the issue snapshots
+captured in that same operation. A subsequent render or Apply compares the
+full choices again, including changes made in place.
 
 ### Starting ability scores and species
 

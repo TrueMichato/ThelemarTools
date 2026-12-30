@@ -90,6 +90,25 @@ function reopen (state, page) {
 }
 
 describe("Respec partial repairs distinguish unchanged problems from unsafe changes", () => {
+	it("captures each fresh issue once but rechecks changed options on the next clean render", () => {
+		const {state, engine, respec} = fixture();
+		respec._timeline = e_();
+		respec._legacyBadge = e_();
+		respec._draftStatus = e_();
+		const contract = jest.spyOn(engine, "_getDecisionContract");
+		state.setCurrentHp(3);
+		respec.render();
+		const skill = engine.manifest.decisions.find(row => row.type === "skills");
+		expect(skill.status).toBe("missing");
+		expect(contract.mock.calls.filter(([row]) => row === skill)).toHaveLength(1);
+		expect(respec._draftStatus.textContent).toContain("Changes may be applied");
+
+		skill.options[0] = "stealth";
+		respec.render();
+		expect(respec._draftStatus.textContent).toContain("1 blocking repair item");
+		expect(engine.getValidation().blockingErrors).toContainEqual(expect.objectContaining({decisionId: skill.id}));
+	});
+
 	it("validates once per render and rechecks a dirty draft when the same evidence changes in place", async () => {
 		const {respec, engine, page} = fixture({freeOrigin: true});
 		await repair(respec, "skills", ["athletics"]);

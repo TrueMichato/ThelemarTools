@@ -153,6 +153,14 @@ class CharacterSheetRespecEngine {
 		return true;
 	}
 
+	syncAndValidateDraft () {
+		const isFresh = this.syncCleanDraft();
+		if (this.isOtherCharacterDraft) return null;
+		// Only this synchronous rebuild just captured every baseline contract. Even the
+		// next clean render must compare again: choices can be mutated in place.
+		return isFresh ? this._getValidation({isFresh}) : this.getValidation();
+	}
+
 	_captureContext () {
 		if (this._page.getCharacterCommitContext) return this._page.getCharacterCommitContext();
 		// Detached editors have no roster. Still bind their save acknowledgement to one actor.
@@ -1364,6 +1372,10 @@ class CharacterSheetRespecEngine {
 	}
 
 	getValidation () {
+		return this._getValidation({isFresh: false});
+	}
+
+	_getValidation ({isFresh}) {
 		if (!this._manifest) this.refreshManifest();
 		const issues = [...(this._manifest?.issues || [])];
 		const decisionIssues = new Set();
@@ -1417,7 +1429,7 @@ class CharacterSheetRespecEngine {
 			const carriedForward = this._isUnchangedMissingFreeOriginEvidence(issue) || (decisionIssues.has(issue) && !!decision && ["decision-missing", "decision-invalid", "decision-ambiguous"].includes(issue.code)
 				&& !!baseline
 				&& !this._touchedDecisionKeys.has(decision.semanticKey)
-				&& this._matchesDecisionSnapshot(baseline, decision, this._manifest));
+				&& (isFresh || this._matchesDecisionSnapshot(baseline, decision, this._manifest)));
 			return {...issue, carriedForward};
 		});
 		const blockingErrors = errors.filter(issue => !issue.carriedForward);

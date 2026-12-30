@@ -59,7 +59,7 @@ class CharacterSheetRespec {
 		if (!this._timeline) return;
 		let validation;
 		if (this._engine) {
-			this._engine.syncCleanDraft();
+			validation = this._engine.syncAndValidateDraft();
 			this._state = this._engine.state;
 			if (this._engine.isOtherCharacterDraft) {
 				this._timeline.replaceChildren();
@@ -71,7 +71,6 @@ class CharacterSheetRespec {
 				this._updateDraftButtons();
 				return;
 			}
-			validation = this._engine.getValidation();
 			this._renderDraftStatus(validation);
 		}
 
