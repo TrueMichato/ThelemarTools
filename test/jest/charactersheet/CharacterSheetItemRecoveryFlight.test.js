@@ -18,6 +18,7 @@ globalThis.e_ = ({tag = "div", clazz, txt, outer, ...attributes} = {}) => {
 
 await import("../../../js/charactersheet/charactersheet-class-utils.js");
 const {CharacterSheetState} = await import("../../../js/charactersheet/charactersheet-state.js");
+const {CharacterSheetCombat} = await import("../../../js/charactersheet/charactersheet-combat.js");
 const {CharacterSheetInventory} = await import("../../../js/charactersheet/charactersheet-inventory.js");
 const {CharacterSheetSpells} = await import("../../../js/charactersheet/charactersheet-spells.js");
 const {CharacterSheetModal} = await import("../../../js/charactersheet/charactersheet-modal.js");
@@ -57,6 +58,27 @@ test.each(["Pearl of Power", "Winged Boots"])("%s does not acquire source-specif
 	const state = new CharacterSheetState();
 	state.addItem({...MiscUtil.copyFast(catalog.find(item => item.name === name && item.source === "DMG")), source: "Custom"}, 1, true, true);
 	expect(state.getItemPowers().some(power => power.slotRecovery || power.timeBank || power.durationMinutes)).toBe(false);
+});
+
+test("a suppressed cloak keeps its restore control when it is the only combat effect", () => {
+	const {state, page, itemId} = setup("Cloak of Displacement", "DMG");
+	document.body.innerHTML = `<section class="charsheet__section"><div id="charsheet-combat-effects"></div></section>`;
+	const combat = new CharacterSheetCombat(page, {isHeadless: true});
+	const panel = document.getElementById("charsheet-combat-effects");
+	state.setHp(20, 20, 5);
+	state.takeDamage(5);
+	combat.renderCombatEffects();
+
+	expect(panel.textContent).toContain("Suppressed - Damage taken");
+	expect(panel.closest(".charsheet__section--combat-empty")).toBeNull();
+	panel.querySelector("[data-item-combat-turn-start]").click();
+	expect(panel.textContent).toContain("Cloak of Displacement: Active");
+	expect(state.getItemCombatEffects()).toContainEqual(expect.objectContaining({target: "attacksAgainst"}));
+
+	state.unequip(itemId);
+	combat.renderCombatEffects();
+	expect(panel.textContent).toContain("No active effects");
+	expect(panel.closest(".charsheet__section--combat-empty")).not.toBeNull();
 });
 
 describe("Pearl of Power: real-source recovery", () => {

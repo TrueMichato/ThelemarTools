@@ -13104,8 +13104,6 @@ class CharacterSheetCombat {
 		const container = document.getElementById("charsheet-combat-effects");
 		if (!container) return;
 
-		const effects = [];
-
 		// Get all active state effects
 		const stateEffects = this._state.getActiveStateEffects?.() || [];
 
@@ -13544,16 +13542,12 @@ class CharacterSheetCombat {
 			container.append(methodSection);
 		}
 
-		// If no effects, show placeholder
-		const hasTempHpDisplay = tempHp > 0 && tempHpSource;
-		const hasConditionals = allConditionals.length > 0;
-		const hasMethodEffects = methodEffects.length > 0;
-		const hasCriticalRangeEffects = attackCriticalRanges.size > 0 || broadCriticalRange < 20;
-		const hasAnyEffects = advantageTypes.size > 0 || disadvantageTypes.size > 0 || bonusEffects.length > 0 || otherEffects.length > 0 || enemyAdvantageAgainst.size > 0 || enemyDisadvantageAgainst.size > 0 || hasCriticalRangeEffects || hasTempHpDisplay || hasConditionals || hasItemDefenses || hasMethodEffects;
-		if (!hasAnyEffects) {
+		// A suppressed item still has controls even when it grants no active bonus.
+		const isEmpty = !container.children.length;
+		if (isEmpty) {
 			container.innerHTML = `<div class="ve-muted ve-text-center py-2">No active effects</div>`;
 		}
-		this._setCombatSectionEmpty(container, !hasAnyEffects);
+		this._setCombatSectionEmpty(container, isEmpty);
 	}
 
 	/**

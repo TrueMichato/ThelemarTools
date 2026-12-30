@@ -91,8 +91,9 @@ including damage absorbed by temporary HP; zero or immune damage does not.
 The next native turn boundary (Start Combat or Next Round) clears that damage
 suppression. If turns are tracked elsewhere, **My turn starts: restore
 displacement** declares just this boundary without advancing rounds or granting
-other turn-start benefits. Unequipping or reloading does not erase the damage
-timer.
+other turn-start benefits. The restore button stays in **Active Combat Effects**
+even when no other effect is active. Unequipping or reloading does not erase
+the damage timer.
 
 DMG's cloak is also suppressed by incapacitation, Restrained, or inability to
 move; XDMG's cloak instead uses its Speed-is-0 rule, not incapacitation alone.

@@ -3146,6 +3146,8 @@ manual external-effect suppression. Actual `takeDamage()` arms the former before
 temporary HP absorbs damage; native `applyTurnStartEffects()` resets it. The
 explicit Combat turn-start button resets only this item state, never healing or
 other feature benefits. Item eligibility is still the shared equip/attune gate.
+`renderCombatEffects()` determines emptiness from the rendered panel, not
+active bonuses: suppressed items still need their restore controls.
 
 Sentinel's unconditional `skill:perception` advantage feeds normal skill rolls
 and passive scores. Spellguard's `combat:disadvantage:spellAttacksAgainst` goes

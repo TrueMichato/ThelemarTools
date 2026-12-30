@@ -512,6 +512,14 @@ issue numbers stay stable.
 
 ## Resolved
 
+### CS-BUG-197 — The last suppressed item lost its restore button — FIXED
+
+When the Cloak of Displacement was the only combat effect, taking damage
+removed its bonus and the empty-state message replaced its controls.
+Combat now checks whether anything rendered before collapsing the panel.
+`CharacterSheetItemRecoveryFlight.test.js` covers suppression, restoring
+displacement and the genuinely empty panel after unequipping the cloak.
+
 ### CS-BUG-196 — A delayed concentration decision could end a replacement cast — FIXED
 
 Closing during animation returned before the failed roll took effect. The
