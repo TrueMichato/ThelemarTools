@@ -9,8 +9,9 @@ import {chromium} from "playwright";
 import {observeErrors} from "./errors.mjs";
 import {digest} from "./results.mjs";
 import {REPO_ROOT, startLocalServer} from "./server.mjs";
-import {DEVICES, localFixtures, roster, TARGET} from "./sheet-fixtures.mjs";
-import {CATALOGS, stats} from "./sheet-results.mjs";
+import {casterRoster, DEVICES, localFixtures, roster, TARGET} from "./sheet-fixtures.mjs";
+import {CATALOGS, PUBLIC_CATALOGS, stats} from "./sheet-results.mjs";
+import {checkCatalog, installMirror, siteFixtures} from "./site-fixtures.mjs";
 
 const {values: opts} = parseArgs({options: {
 	out: {type: "string"},
@@ -21,6 +22,7 @@ const {values: opts} = parseArgs({options: {
 	sessions: {type: "string", default: "3"},
 	rows: {type: "string", default: "40"},
 	flow: {type: "string", default: "all"},
+	catalog: {type: "string"},
 	profile: {type: "boolean"},
 }});
 const cycles = Number(opts.cycles);
@@ -28,11 +30,15 @@ const sessions = Number(opts.sessions);
 const rows = Number(opts.rows);
 assert.ok(opts.out && Object.hasOwn(DEVICES, opts.device) && ["chrome", "chromium"].includes(opts.channel), "Specify --out FILE, --device desktop|narrow and --channel chrome|chromium");
 assert.ok([cycles, sessions, rows].every(n => Number.isSafeInteger(n) && n > 0) && rows >= 3, "Use positive cycles and sessions and at least three inventory rows");
-assert.ok(["all", "gear", "pickers"].includes(opts.flow), "Use --flow all|gear|pickers");
-const actors = roster("complex");
+const isSequence = ["play", "respec"].includes(opts.flow);
+assert.ok(isSequence || ["all", "gear", "pickers"].includes(opts.flow), "Use --flow all|gear|pickers|play|respec");
+assert.ok(!opts.catalog || isSequence, "Use --catalog with play or respec");
+assert.ok(!isSequence || rows >= 4, "Sequence needs a shield, ring, weapon and powered item");
+const books = opts.catalog ? siteFixtures(opts.catalog) : null;
+const actors = isSequence ? casterRoster() : roster("complex");
 actors[0].name = actors[1].name;
 const report = {
-	version: "sheet-actions-v1",
+	version: isSequence ? "sheet-sequence-v1" : "sheet-actions-v1",
 	revision: execFileSync("git", ["rev-parse", "HEAD"], {cwd: REPO_ROOT, encoding: "utf8"}).trim(),
 	startedAt: new Date().toISOString(),
 	platform: `${process.platform}/${process.arch}`,
@@ -40,7 +46,8 @@ const report = {
 	device: opts.device,
 	viewport: DEVICES[opts.device],
 	cpuThrottle: 1,
-	storage: "fresh context, routed font, worker blocked, synthetic B1P",
+	storage: `fresh context, routed font, worker blocked, ${books ? "mirrored public catalog" : "synthetic B1P"}`,
+	catalogDigest: books?.digest,
 	cycles,
 	sessions,
 	rows,
@@ -52,21 +59,32 @@ const report = {
 };
 
 // Use the catalog's real normalization, but only for setup, never for the timed edit.
-function setup ({target, rows, profile, catalogKeys}) {
+function setup ({target, rows, profile, catalogKeys, isSequence, isPublic}) {
 	const cs = window.charSheet;
 	const state = cs.getState();
 	const brew = BrewUtil2.getLocalBrewLoadStatus();
-	if (brew.processing !== "merged" || brew.failed.length || !brew.loaded.some(entry => entry.sources.includes("B1P"))) throw new Error("Missing fixture pack");
+	if (!isPublic && (brew.processing !== "merged" || brew.failed.length || !brew.loaded.some(entry => entry.sources.includes("B1P")))) throw new Error("Missing fixture pack");
 	const catalog = Object.fromEntries(catalogKeys.map(key => [key, cs[key].length]));
 	const ids = {};
 	for (const [key, name, source] of [["shield", "Shield", "PHB"], ["ring", "Ring of Protection", "DMG"], ["weapon", "Longsword", "PHB"]]) {
 		const item = cs._itemsData.find(i => i.name === name && i.source === source);
 		if (!item) throw new Error(`Missing ${name}`);
 		state.addItem({...CharacterSheetItemUtils.getNormalizedCatalogItem({item, state}), equipped: key === "ring"});
-		ids[key] = state.getItems().at(-1).id;
+		const added = state.getItems().at(-1);
+		if (added.name !== name || added.source !== source) throw new Error(`Wrong equipment: ${name}|${source}`);
+		ids[key] = added.id;
+	}
+	if (isSequence) {
+		const boots = cs._itemsData.find(i => i.name === "Boots of Speed" && i.source === "DMG");
+		state.addItem(CharacterSheetItemUtils.getNormalizedCatalogItem({item: boots, state}), 1, true, true);
+		if (!state.getItemPowers().some(power => power.itemId === state.getItems().at(-1).id && power.isToggle)) throw new Error("Missing equipment power");
+		for (const ref of state.getLevelHistoryEntry(1).choices.spellbookSpells) {
+			state.addSpell({...ref, sourceClass: "Wizard", sourceClassSource: "PHB", sourceFeature: "Spellbook"}, true);
+			if (!state.getSpellsKnown().some(s => s.name === ref.name && s.source === ref.source)) throw new Error(`Missing ${ref.name}|${ref.source}`);
+		}
 	}
 	const gear = cs._itemsData.filter(i => i.source === "PHB" && i.type === "G" && i.name);
-	for (let i = 3; i < rows; i++) {
+	for (let i = isSequence ? 4 : 3; i < rows; i++) {
 		const item = gear[(i - 3) % gear.length];
 		state.addItem(CharacterSheetItemUtils.getNormalizedCatalogItem({item, state}));
 	}
@@ -79,7 +97,11 @@ function setup ({target, rows, profile, catalogKeys}) {
 		for (const [label, obj, methods] of [
 			["sheet", cs, ["_renderCharacter", "_saveCurrentCharacter", "_writeActiveCharacterMirror", "_renderAttacks", "_renderResources", "_renderActiveStates", "switchToTab"]],
 			["inventory", cs._inventory, ["_syncArmorState", "_rehydrateInventoryItemEffects", "_updateItemBonuses", "_renderItemList", "_renderItemRow", "_renderEquippedItems", "render"]],
-			["respec", cs._respec._engine, ["syncCleanDraft", "begin", "getValidation"]],
+			["respec", cs._respec._engine, ["syncCleanDraft", "begin", "getValidation", "_getDecisionIssueIndex", "_getDecisionFingerprint", "getChangeReview", "_captureContext"]],
+			["progression", CharacterSheetProgression, ["buildManifest", "_getClassSpellPools"]],
+			["draft", CharacterSheetState.prototype, ["createDetachedCopy", "loadFromJson", "setSpellData", "setClassFeatureCatalog"]],
+			["catalog", cs, ["getFilteredSpellData"]],
+			["timeline", cs._respec, ["_renderBaseCard", "_renderLevelEntry"]],
 			["state", state, ["getItems", "getFeatureCalculations", "getItemPowers", "getEfaArtificerTinkerOptions", "_getEfaTinkersMagicCatalogOptions", "toJson", "syncEquippedAcState", "setItemEquipped", "setItemAttuned"]],
 			...["_combat", "_spells", "_features", "_respec"].map(name => [name, cs[name], ["render"]]),
 		]) {
@@ -120,9 +142,23 @@ function arm (goal) {
 		const visible = el => el?.getClientRects().length && !el.disabled;
 		const ready = () => {
 			if (cs._currentCharacterId !== probe.target || cs.getState().getId() !== probe.target) return false;
+			if (goal.flank != null) {
+				const button = document.querySelector("#charsheet-combat-flanking");
+				return visible(button) && button.classList.contains("active") === goal.flank && cs._combat._flankingEnabled === goal.flank;
+			}
+			if (goal.editor) {
+				const input = document.querySelector(".ve-ui-modal__inner [data-starting-ability=int]");
+				return visible(input) && !input.closest(".ve-ui-modal__inner").getAnimations().some(it => it.playState === "running");
+			}
 			if (goal.tab) {
+				if (goal.shield) {
+					const engine = cs._respec._engine;
+					if (!engine.isDraftActive || engine.isDirty || engine.state.getId() !== probe.target
+						|| engine.state.getTotalLevel() !== 14 || engine.state.getItemRaw(goal.shield)?.equipped !== goal.active
+						|| !engine.manifest?.decisions.length || !document.querySelector("#charsheet-respec-draft-status")?.textContent) return false;
+				}
 				return visible(document.querySelector(`#charsheet-tab-${goal.tab}.ve-active ${goal.control}`))
-				&& !!document.querySelector(`#charsheet-tabs .ve-active a[href="#charsheet-tab-${goal.tab}"]`);
+					&& !!document.querySelector(`#charsheet-tabs .ve-active a[href="#charsheet-tab-${goal.tab}"]`);
 			}
 			if (goal.picker === "shared") {
 				const section = document.querySelector("#action-known-spells");
@@ -162,9 +198,11 @@ function arm (goal) {
 }
 
 async function measure (page, reader, session) {
-	const {ids, ac, save, count, catalog} = await page.evaluate(setup, {target: TARGET, rows, profile: opts.profile, catalogKeys: Object.keys(CATALOGS)});
+	if (books) checkCatalog(await page.evaluate(() => BrewUtil2.getLocalBrewLoadStatus()), books.sources);
+	const {ids, ac, save, count, catalog} = await page.evaluate(setup, {target: TARGET, rows, profile: opts.profile, catalogKeys: Object.keys(CATALOGS), isSequence, isPublic: !!books});
 	assert.equal(count, rows);
-	assert.deepEqual(catalog, {...CATALOGS, _classes: CATALOGS._classes + 1, _classFeatures: CATALOGS._classFeatures + 1});
+	if (books) assert.deepEqual(catalog, PUBLIC_CATALOGS, "Incomplete or changed public Sheet catalogs");
+	else assert.deepEqual(catalog, {...CATALOGS, _classes: CATALOGS._classes + 1, _classFeatures: CATALOGS._classFeatures + 1});
 	const cdp = await page.context().newCDPSession(page);
 	const memory = [];
 	const snapshot = async () => {
@@ -183,25 +221,30 @@ async function measure (page, reader, session) {
 		samples.push(sample);
 		return sample;
 	};
-	const tab = async name => {
+	const tab = async (name, extra = {}) => {
 		const href = `#charsheet-tab-${name}`;
 		let el = page.locator(`#charsheet-tabs a[href="${href}"]`);
-		if (!await el.isVisible()) {
+		const more = !await el.isVisible();
+		const showMore = async () => {
 			await click(page.locator(".charsheet-mobile__tab-more > a"));
 			el = page.locator(`[data-href="${href}"]`);
-		}
+		};
+		if (more && !isSequence) await showMore();
 		const control = {
 			inventory: "#charsheet-btn-add-item",
 			combat: "[data-charsheet-dmg-role=amount]",
 			spells: "#charsheet-btn-add-spell",
 			overview: "#charsheet-ipt-hp-current",
 			features: "#charsheet-class-features",
-			respec: "#charsheet-level-timeline > *",
+			respec: isSequence ? "[data-respec-starting-abilities]" : "#charsheet-level-timeline > *",
 		}[name];
-		await run(`tab:${name}`, {tab: name, control}, () => click(el));
+		return run(`tab:${name}`, {tab: name, control, ...extra}, async () => {
+			if (more && isSequence) await showMore();
+			await click(el);
+		});
 	};
 	const timeOrigin = await page.evaluate(() => performance.timeOrigin);
-	const change = async (key, active, delta) => {
+	const change = async (key, active, delta, next) => {
 		const id = ids[key];
 		const field = key === "ring" ? "attuned" : "equipped";
 		const button = field === "attuned" ? ".charsheet__item-attune" : ".charsheet__item-equip";
@@ -209,7 +252,10 @@ async function measure (page, reader, session) {
 		const el = page.locator(`#charsheet-inventory-list [data-item-id="${id}"] ${button}`);
 		const name = `${key}:${active ? "on" : "off"}`;
 		const [sample, saved] = await Promise.all([
-			run(name, goal, () => click(el)),
+			run(name, goal, () => click(el)).then(async sample => {
+				if (next) await next(sample);
+				return sample;
+			}),
 			reader.evaluate(async ({target, goal}) => {
 				const limit = performance.now() + 10000;
 				do {
@@ -238,6 +284,37 @@ async function measure (page, reader, session) {
 	await tab("inventory");
 	await snapshot();
 	for (let i = 0; opts.flow !== "pickers" && i < cycles; i++) {
+		if (isSequence) {
+			const active = i % 2 === 0;
+			await change("shield", active, active ? 2 : 0, async gear => {
+				await tab("combat");
+				const action = await run("combat:flanking", {flank: active}, () => click(page.locator("#charsheet-combat-flanking")));
+				let last = action;
+				if (opts.flow === "respec") {
+					const pane = await tab("respec", {shield: ids.shield, active});
+					last = await run("respec:edit", {editor: true}, () => click(page.locator("[data-respec-starting-abilities]")));
+					const outcome = await page.evaluate(() => {
+						const engine = charSheet._respec._engine;
+						const {blockingErrors, carriedForwardIssues} = engine.getValidation();
+						return {
+							decisions: engine.manifest.decisions.map(row => [row.semanticKey, row.status]),
+							issues: [blockingErrors, carriedForwardIssues].map(list => list.map(issue => [issue.code, issue.semanticKey])),
+							score: document.querySelector("[data-starting-ability=int]").valueAsNumber,
+						};
+					});
+					assert.equal(outcome.score, 18);
+					assert.ok(outcome.issues.flat().length, "The incomplete decision control was not reached");
+					pane.resultDigest = digest(outcome);
+					await page.keyboard.press("Escape");
+					await page.locator("[data-starting-ability=int]").waitFor({state: "hidden"});
+					assert.equal(await page.evaluate(() => charSheet._respec._engine.isDirty), false);
+				}
+				samples.push({name: "sequence", at: gear.at, responseMs: last.at + last.responseMs - gear.at});
+			});
+			await tab("inventory");
+			if (!i || i === cycles - 1) await snapshot();
+			continue;
+		}
 		await change("shield", true, 2);
 		await tab("combat");
 		await tab("inventory");
@@ -254,7 +331,7 @@ async function measure (page, reader, session) {
 		if (!i || i === cycles - 1) await snapshot();
 	}
 	for (const [picker, queries] of [["item", ["longsword", "dagger"]], ["spell", ["fireball", "magic missile"]]]) {
-		if (opts.flow === "gear") break;
+		if (isSequence || opts.flow === "gear") break;
 		if (picker === "spell") await tab("spells");
 		for (let i = 0; i < 2; i++) {
 			await run(`open:${picker}`, {picker}, () => click(page.locator(`#charsheet-btn-add-${picker}`)));
@@ -277,7 +354,7 @@ async function measure (page, reader, session) {
 			await search.waitFor({state: "hidden"});
 		}
 	}
-	if (opts.flow !== "gear") {
+	if (!isSequence && opts.flow !== "gear") {
 		// Mount the real shared Level Up section without timing construction of a whole wizard.
 		await page.evaluate(() => {
 			const section = CharacterSheetSpellPicker.renderKnownSpellPicker({
@@ -330,10 +407,12 @@ async function measure (page, reader, session) {
 }
 
 const browser = await chromium.launch({channel: opts.channel === "chrome" ? "chrome" : undefined, args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--disable-background-networking"]});
-const server = await startLocalServer({before: [localFixtures("present")]});
+const server = await startLocalServer({before: [...books ? [books.serve] : [], localFixtures("present")]});
 try {
 	report.browser = browser.version();
-	console.log(opts.channel, report.browser, opts.device, opts.flow, "Headless, 1x CPU, synthetic Sheet on loopback, no worker or HTTP cache. Click or last input to two frames; not INP. Shared picker is mounted without the full wizard.", opts.profile ? "Instrumented: synchronous phases overlap." : "");
+	console.log(opts.channel, report.browser, opts.device, opts.flow, "Headless, 1x CPU, synthetic Sheet on loopback, no worker or HTTP cache. Click or last input to two frames; not INP.", opts.profile ? "Instrumented: synchronous phases overlap." : "");
+	if (isSequence) console.log("Synthetic Wizard 14, incomplete progression;", books ? "public mirror with local font substitutes;" : "B1P pack;", "sequence includes automation between gestures. Flanking is a local toggle.", opts.flow === "play" ? "No Respec visit." : "Opens starting scores, cancels via Escape.");
+	else if (opts.flow !== "gear") console.log("Shared picker is mounted without the full wizard.");
 	for (let i = 0; i < sessions; i++) {
 		const context = await browser.newContext({...DEVICES[opts.device], serviceWorkers: "block"});
 		try {
@@ -345,8 +424,15 @@ try {
 				if (localforage.driver() !== localforage.INDEXEDDB) throw new Error("IndexedDB unavailable");
 			}, actors);
 			const page = await context.newPage();
+			if (books) await page.addInitScript(installMirror, books.redirects);
 			const errors = observeErrors(page, {isLocal: true});
 			await page.route("https://fonts.googleapis.com/**", route => route.fulfill({contentType: "text/css", body: ""}));
+			if (books) {
+				await page.route("https://raw.githubusercontent.com/**", route => {
+					if (route.request().resourceType() !== "font") return route.continue();
+					return route.fulfill({path: path.join(REPO_ROOT, "fonts/Cinzel-Variable.woff2"), headers: {"Access-Control-Allow-Origin": "*"}});
+				});
+			}
 			await page.goto(`${server.origin}/charactersheet.html?id=${TARGET}`);
 			await page.waitForFunction(id => window.charSheet?._currentCharacterId === id && !document.querySelector("#charsheet-loading-overlay"), TARGET);
 			await measure(page, reader, i);
@@ -357,7 +443,7 @@ try {
 	if (opts.compare) {
 		const baseline = JSON.parse(fs.readFileSync(opts.compare, "utf8"));
 		assert.ok(baseline.finishedAt && !baseline.errors.length);
-		for (const key of ["version", "browser", "channel", "platform", "device", "viewport", "cpuThrottle", "storage", "cycles", "sessions", "rows", "flow", "profile", "fixtureDigest"]) {
+		for (const key of ["version", "browser", "channel", "platform", "device", "viewport", "cpuThrottle", "storage", "cycles", "sessions", "rows", "flow", "profile", "fixtureDigest", "catalogDigest"]) {
 			assert.deepEqual(report[key], baseline[key], `Unmatched ${key}`);
 		}
 		const outcomes = r => r.samples.map(({catalog, samples}) => [catalog, samples.map(s => [s.name, s.query, s.resultDigest, Number.isFinite(s.durableMs)])]);

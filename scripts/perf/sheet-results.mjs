@@ -17,6 +17,22 @@ export const CATALOGS = {
 	_draconicResonancesData: 18,
 };
 
+// Full public mirror used by the sequence workload (not the small B1P fixture).
+export const PUBLIC_CATALOGS = {
+	_classes: 50,
+	_subclasses: 886,
+	_classFeatures: 1178,
+	_subclassFeatures: 3310,
+	_races: 500,
+	_backgrounds: 223,
+	_featsData: 390,
+	_spellsData: 1386,
+	_itemsData: 14584,
+	_optionalFeaturesData: 1451,
+	_itemMaterialsData: 72,
+	_draconicResonancesData: 18,
+};
+
 export function indexedBookErrors (run) {
 	const errors = [];
 	if (run.pack === "missing-parent") {

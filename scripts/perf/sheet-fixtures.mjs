@@ -55,6 +55,26 @@ export function localFixtures (pack) {
 export const TARGET = "perf-target";
 export const OTHER = "perf-other";
 
+export function casterRoster () {
+	const actors = roster("simple");
+	const actor = actors.at(-1);
+	const wizard = {name: "Wizard", source: "PHB"};
+	actor.classes = [{...wizard, level: 14}];
+	actor.abilities = {...actor.abilities, int: 18};
+	actor.hp = {current: 60, max: 84, temp: 0};
+	actor.levelHistory = Array.from({length: 14}, (_, i) => ({
+		class: wizard,
+		level: i + 1,
+		classLevel: i + 1,
+		complete: false,
+		choices: i ? {} : {
+			skills: ["arcana", "history"],
+			spellbookSpells: ["Magic Missile", "Shield", "Detect Magic", "Sleep", "Mage Armor", "Identify"].map(name => ({name, source: "PHB", level: 1})),
+		},
+	}));
+	return actors;
+}
+
 export function roster (fixture) {
 	if (fixture === "empty") return [];
 	const fighter = {name: "Fighter", source: "PHB", level: 1};

@@ -63,6 +63,31 @@ over at least ten warm cycles in both orders. Require gains above one 60 Hz fram
 10% of the baseline and twice the run-to-run noise; repeat ranges over 20% before
 drawing conclusions. Also inspect the worst pause, long tasks and durable results.
 
+### Equipment through the next action: `sheet-sequence-v1`
+
+```bash
+node scripts/perf/measure-sheet-actions.mjs --flow play --cycles 22 --out "$OUT/play.json"
+node scripts/perf/measure-sheet-actions.mjs --flow respec --cycles 22 --catalog "$PUBLIC_MANIFEST" --out "$OUT/edit.json"
+```
+
+Both flows use the same synthetic level-14 Wizard with incomplete history, real
+spellbook choices, powered boots, a namesake and a 40-row inventory. Each cycle
+alternates shield on/off and toggles Flanking via Combat. `play` never opens
+Respec. `respec` also opens it (including More on narrow screens), checks the
+current owner's gear, level, decisions and issues, opens the starting scores and
+cancels via Escape. The sequence runs from the equipment gesture to usable
+Flanking feedback or the settled editor, including automation between gestures.
+The separate storage reader runs concurrently; its polling is not a prerequisite
+for the next gesture. Forced collection and validation are outside the timed
+sequence. Use the same runner and `--compare` on the second revision.
+
+Without `--catalog`, this uses the B1P pack. With it, supply the same pinned
+public manifest as `measure-site.mjs`; `PUBLIC_CATALOGS` checks the known
+complete Sheet counts. A book change requires a separately verified manifest
+and a new matched baseline, not relaxing the catalog check. No real character
+or private book is accepted. Never compare the raw times of the two flows as
+if they represented the same interaction.
+
 ## Character Sheet: `sheet-trusted-hp-v1`
 
 ```bash
