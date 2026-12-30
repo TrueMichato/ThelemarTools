@@ -10,6 +10,16 @@ export class MobileSheetControlsPage extends CharacterFirstVisitPage {
 	get logClose () { return this.log.getByTitle("Close"); }
 	get entries () { return this.log.locator(".charsheet__roll-history-list"); }
 	get respec () { return this.page.locator('a[href="#charsheet-tab-respec"]'); }
+	get moreTabs () { return this.tabs.getByRole("button", {name: /More/}); }
+	get respecTab () { return this.page.locator('button[data-href="#charsheet-tab-respec"]'); }
+	get editStartingScores () { return this.page.locator("[data-respec-starting-abilities]"); }
+	get startingScores () { return this.page.getByRole("dialog", {name: "Starting Ability Scores"}); }
+	get cancelRespec () { return this.page.locator("#charsheet-respec-cancel"); }
+	get draftStatus () { return this.page.locator("#charsheet-respec-draft-status"); }
+	get applyRespec () { return this.page.locator("#charsheet-respec-apply"); }
+	get reviewRespec () { return this.page.locator("#charsheet-respec-review"); }
+	get keepDraft () { return this.page.getByRole("button", {name: "Keep Draft"}); }
+	get discardDraft () { return this.page.getByRole("button", {name: "Discard Draft"}); }
 	get check () { return this.page.locator(".ve-ui-modal__inner").filter({hasText: "Concentration Check"}); }
 
 	async expectFit () {

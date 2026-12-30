@@ -1033,6 +1033,16 @@ Quick Build level-10 spell into a cumulative repertoire decision.
 
 ### Progression and Respec graph
 
+Read the filtered spell list once per `buildManifest`, never across builds.
+Clean issue snapshots compare the full decision contract and ancestry as JSON
+before falling back to the order-insensitive comparison. Do not compare only
+IDs or retain validation across renders: options can change in place.
+Keep the live commit context separate from these issue comparisons.
+`syncCleanDraft()` must not replace a pending mutation or staged edit. A
+different character ID hides the old timeline; a changed context (including
+a switch back to the same ID) allows review but not publication. Rebuild
+from live state after explicit cancellation, never by rebasing a dirty draft.
+
 `charactersheet-progression.js` is the shared progression contract for Builder,
 Level Up, Quick Build, deferred Features choices, and Respec. It emits one
 manifest containing the base node, chronological level nodes, flattened

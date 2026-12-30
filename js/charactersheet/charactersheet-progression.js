@@ -2867,7 +2867,7 @@ class CharacterSheetProgression {
 		return out;
 	}
 
-	static _getClassSpellPools (state, page, history = []) {
+	static _getClassSpellPools (state, page, history = [], spellData = page?.getFilteredSpellData?.() || page?.getSpells?.() || []) {
 		const pools = new Map();
 		const loadedClasses = page?.getClasses?.() || [];
 		const legacyBardPicks = {
@@ -2945,7 +2945,6 @@ class CharacterSheetProgression {
 			});
 		}
 
-		const spellData = page?.getFilteredSpellData?.() || page?.getSpells?.() || [];
 		const getSpellLevel = spell => {
 			if (spell.level != null) return Number(spell.level) || 0;
 			const match = spellData.find(it =>
@@ -3334,9 +3333,12 @@ class CharacterSheetProgression {
 			issues,
 		});
 		decisions.push(...base.decisions);
-		const spellPools = CharacterSheetProgression._getClassSpellPools(state, page, normalizedHistory);
+		// One source-filtered snapshot per discovery. Each decision still owns its copied options.
+		const allSpellOptions = page?.getFilteredSpellData?.() || page?.getSpells?.() || [];
+		const spellPools = CharacterSheetProgression._getClassSpellPools(state, page, normalizedHistory, allSpellOptions);
 		const spellPoolCursors = new Map();
-		const artificerPlanCatalog = CharacterSheetArtificerPlans.parseCatalog({
+		let artificerPlanCatalog;
+		const getArtificerPlanCatalog = () => artificerPlanCatalog ??= CharacterSheetArtificerPlans.parseCatalog({
 			feature: CharacterSheetArtificerPlans.findFeature({classFeatures: page?.getClassFeatures?.() || []}),
 			items: page?.getItems?.() || [],
 		});
@@ -3458,7 +3460,6 @@ class CharacterSheetProgression {
 				subclass,
 				subclassChoice: stateClass?.subclassChoice,
 			});
-			const allSpellOptions = page?.getFilteredSpellData?.() || page?.getSpells?.() || [];
 			const getLegalSpellOptions = (maxSpellLevel, {includeProgressionAdditionalLists = false} = {}) => allSpellOptions.filter(spell => {
 				if (!Number.isFinite(Number(spell.level))) return false;
 				if (maxSpellLevel === 0 ? Number(spell.level) !== 0 : (Number(spell.level) < 1 || Number(spell.level) > maxSpellLevel)) return false;
@@ -3534,7 +3535,7 @@ class CharacterSheetProgression {
 				subclassSource: subclass?.source || null,
 			})) {
 				const options = CharacterSheetArtificerPlans.getEligibleCandidates({
-					catalog: artificerPlanCatalog,
+					catalog: getArtificerPlanCatalog(),
 					classLevel: levelInfo.classLevel,
 					constraints: opportunity.constraints,
 				});
@@ -3554,7 +3555,7 @@ class CharacterSheetProgression {
 						slotId: opportunity.slotId || null,
 						owner: opportunity.owner,
 						constraints: opportunity.constraints || {},
-						catalogVersion: artificerPlanCatalog.version,
+						catalogVersion: getArtificerPlanCatalog().version,
 					},
 				});
 			}
@@ -4308,11 +4309,13 @@ class CharacterSheetProgression {
 				};
 			}
 		}
-		const planValidation = CharacterSheetArtificerPlans.validateDraft({
-			catalog: artificerPlanCatalog,
-			decisions: artificerPlanDecisions.filter(decision => decision.status !== "ambiguous"),
-		});
-		for (const issue of planValidation.issues) {
+		const planIssues = artificerPlanDecisions.length
+			? CharacterSheetArtificerPlans.validateDraft({
+				catalog: getArtificerPlanCatalog(),
+				decisions: artificerPlanDecisions.filter(decision => decision.status !== "ambiguous"),
+			}).issues
+			: [];
+		for (const issue of planIssues) {
 			const original = decisions.find(decision => decision.meta?.opportunityId === issue.opportunityId);
 			if (original) {
 				original.status = "invalid";
@@ -4331,7 +4334,7 @@ class CharacterSheetProgression {
 			CharacterSheetArtificerPlans.isExactOwner(entry) && Number(entry.classLevel) >= 2,
 		);
 		if (hasEfaPlanProgression) {
-			for (const issue of artificerPlanCatalog.issues || []) {
+			for (const issue of getArtificerPlanCatalog().issues || []) {
 				issues.push({
 					level: 0,
 					severity: "error",

@@ -354,6 +354,26 @@ describe("CharacterSheetRespecEngine", () => {
 		expect(engine.state).toBe(dirtyDraft);
 	});
 
+	it("keeps an in-flight edit on its own draft when the live sheet refreshes", async () => {
+		engine.begin();
+		const draft = engine.state;
+		let finish;
+		const pending = engine.stageCandidateMutation(async ({state: candidate}) => {
+			await new Promise(resolve => { finish = resolve; });
+			candidate.updateLevelChoice(1, {skills: ["perception"]});
+		});
+		state.setCurrentHp(3);
+		const refreshed = engine.syncCleanDraft();
+		finish();
+		await pending;
+		expect(refreshed).toBe(false);
+		expect(engine.state).toBe(draft);
+		expect(engine.state.getLevelHistoryEntry(1).choices.skills).toEqual(["perception"]);
+		await expect(engine.apply()).rejects.toThrow("live character changed");
+		expect(page.saveCharacter).not.toHaveBeenCalled();
+		expect(state.getCurrentHp()).toBe(3);
+	});
+
 	it("warns for legacy unknown pending choices and rolls back newly created ones", async () => {
 		state._data.pendingFeatureChoices = [{
 			id: "legacy-pending",

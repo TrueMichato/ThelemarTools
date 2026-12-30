@@ -512,6 +512,24 @@ issue numbers stay stable.
 
 ## Resolved
 
+### CS-BUG-209 — Respec could show another character's choices or replace an in-progress edit — FIXED
+
+An equipment or HP refresh could replace a detached draft before its first
+asynchronous edit finished. Switching characters with a staged edit instead
+left the old controls visible under the new name. Refresh now preserves
+pending edits, hides another character's decisions and asks before discarding
+them. Returning to a stale draft allows review but not Apply. Covered by
+`CharacterSheetRespecEngine.test.js` and `mobile-sheet-controls.spec.ts`.
+
+### CS-BUG-208 — Tapping Cancel could stage a Respec edit on a phone — FIXED
+
+In More → Respec → Edit Starting Ability Scores, tapping Cancel could
+activate Stage Starting Scores instead. The touch ripple set `overflow:
+hidden`, letting the stacked button shrink between touchstart and click.
+`overflow: clip` keeps the ripple contained without changing the button's
+minimum height. `mobile-sheet-controls.spec.ts` checks that Cancel leaves
+no staged changes and reopening shows the original score.
+
 ### CS-BUG-203 — Gilded Transference had no reaction uses — FIXED
 
 On a TGTT-AR Circle of the Gilded Druid, the Ar5 feature arrived at level 3

@@ -21,7 +21,16 @@ The live `CharacterSheetState` is never used as the editing surface. Opening
 Respec copies the raw data into a detached State. All controls target that
 candidate until Apply succeeds. An untouched candidate refreshes if the live
 character changes before editing begins; a dirty candidate is never replaced
-silently.
+silently. A refresh also waits for an in-progress edit. Switching characters
+hides another character's draft, even when both have the same name. Switch
+back to review the choices, or confirm **Cancel Draft** to discard them.
+Changing or reloading the live character invalidates Apply: review the draft
+and start again from the current character rather than overwriting newer edits.
+
+Discovery reads the filtered spell catalog once per manifest, not once per
+character level. Each decision still owns a detached list of its legal
+options. The next build reads the current sources again. The Replicate Magic
+Item catalog is built only when a plan opportunity or its diagnostics need it.
 
 ### Starting ability scores and species
 
@@ -100,9 +109,10 @@ cannot. Explicitly editing an unresolved choice makes it a blocker even if its
 final value happens to equal the original invalid value. Failed transactions
 restore this touched-choice tracking along with the candidate and ledger.
 
-Each fingerprint normalizes the complete option data once and sorts the
-detached options by their JSON keys. Option order is immaterial; duplicates
-and the order of arrays inside each option still count. The draft status and
+An exact match with the original serialized decision and lineage needs no
+sorting. If their JSON differs, compare normalized object keys and sort the
+detached top-level options. Option order is immaterial; duplicates and
+the order of arrays inside each option still count. The draft status and
 base card share one validation result for a single synchronous render. Later
 renders, Review and Apply recheck the draft, including changes made in place.
 

@@ -140,6 +140,22 @@ describe("Respec partial repairs distinguish unchanged problems from unsafe chan
 		expect(() => engine._getDecisionFingerprint({...decision, options: {}}, engine.manifest)).toThrow(TypeError);
 	});
 
+	it("compares a detached issue snapshot even when a clean decision is changed in place", () => {
+		const {engine} = fixture();
+		const skill = engine.manifest.decisions.find(row => row.type === "skills");
+		const semantic = jest.spyOn(engine.constructor, "_getSemanticValue");
+		try {
+			expect(engine.getValidation().canApply).toBe(true);
+			expect(semantic).not.toHaveBeenCalled();
+			skill.options.reverse();
+			expect(engine.getValidation().canApply).toBe(true);
+			skill.options[0] = "stealth";
+			expect(engine.getValidation().blockingErrors).toEqual([expect.objectContaining({decisionId: skill.id})]);
+		} finally {
+			semantic.mockRestore();
+		}
+	});
+
 	it("carries an untouched missing free-origin pair through unrelated repair, Apply/reload/Undo without losing the evidence diagnostic", async () => {
 		const {state, page, respec, engine} = fixture({freeOrigin: true});
 		const baseline = engine.getValidation();

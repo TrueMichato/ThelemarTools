@@ -304,6 +304,27 @@ describe("CharacterSheetProgression manifest", () => {
 		]));
 	});
 
+	it("uses one spell catalog per discovery, with detached choices and fresh source filters on the next build", () => {
+		const page = getPage();
+		const wizard = {name: "Wizard", source: "XPHB"};
+		const state = getState({
+			classes: [{...wizard, level: 2}],
+			history: [1, 2].map(level => ({level, class: wizard, choices: {}})),
+		});
+		let reads = 0;
+		page.getFilteredSpellData = () => [{
+			name: "Shield", source: ++reads === 1 ? "XPHB" : "PHB", level: 1, classes: {fromClassList: [wizard]},
+		}];
+		const choices = () => CharacterSheetProgression.buildManifest({page, state}).decisions
+			.filter(row => row.type === "spellbookSpells").map(row => row.options);
+		const first = choices();
+		expect(first.map(options => options.map(it => it.source))).toEqual([["XPHB"], ["XPHB"]]);
+		first[0][0].source = "changed";
+		expect(first[1][0].source).toBe("XPHB");
+		expect(choices().map(options => options.map(it => it.source))).toEqual([["PHB"], ["PHB"]]);
+		expect(reads).toBe(2);
+	});
+
 	it("defers only wholly untracked legacy spell progressions", () => {
 		const bard = {
 			name: "Bard",

@@ -61,6 +61,16 @@ class CharacterSheetRespec {
 		if (this._engine) {
 			this._engine.syncCleanDraft();
 			this._state = this._engine.state;
+			if (this._engine.isOtherCharacterDraft) {
+				this._timeline.replaceChildren();
+				this._legacyBadge.classList.add("ve-hidden");
+				this._changeReview?.remove();
+				this._changeReview = null;
+				this._draftStatus.classList.add("charsheet__respec-draft-status--invalid");
+				this._draftStatus.textContent = "Another character has an unfinished Respec. Switch back to review it, or choose Cancel Draft to discard it.";
+				this._updateDraftButtons();
+				return;
+			}
 			validation = this._engine.getValidation();
 			this._renderDraftStatus(validation);
 		}
@@ -148,14 +158,30 @@ class CharacterSheetRespec {
 
 	_updateDraftButtons (validation) {
 		this._container?.setAttribute("aria-busy", String(this._isSubmitting));
-		if (this._btnApply) this._btnApply.disabled = this._isSubmitting || !!this._reviewError || !this._engine.isDirty || !validation?.canApply;
+		const blocked = this._isSubmitting || this._engine.isOtherCharacterDraft;
+		const stale = !blocked && this._engine.isDraftStale;
+		if (stale && this._draftStatus) {
+			this._draftStatus.classList.add("charsheet__respec-draft-status--invalid");
+			this._draftStatus.textContent = "The live character changed. Review your staged choices, then choose Cancel Draft to start again with the current character.";
+		}
+		if (this._btnApply) this._btnApply.disabled = blocked || stale || !!this._reviewError || !this._engine.isDirty || !validation?.canApply;
 		if (this._btnCancel) this._btnCancel.disabled = this._isSubmitting || !this._engine.isDirty;
-		if (this._btnReview) this._btnReview.disabled = this._isSubmitting || (!this._engine.isDirty && !validation?.errors.length);
-		if (this._btnUndo) this._btnUndo.disabled = this._isSubmitting || !this._engine.canUndo;
+		if (this._btnReview) this._btnReview.disabled = blocked || (!this._engine.isDirty && !validation?.errors.length);
+		if (this._btnUndo) this._btnUndo.disabled = blocked || !this._engine.canUndo;
 	}
 
-	_onCancelDraft () {
+	async _onCancelDraft () {
 		if (this._isSubmitting || !this._engine?.isDraftActive) return;
+		if (this._engine.isMutationPending) return JqueryUtil.doToast({type: "warning", content: "Wait for the current Respec edit to finish."});
+		if (this._engine.isOtherCharacterDraft) {
+			const isCurrent = this._engine.getDraftGuard();
+			const discard = await InputUiUtil.pGetUserBoolean({
+				title: "Discard the other character's Respec draft?",
+				textYes: "Discard Draft",
+				textNo: "Keep Draft",
+			});
+			if (!discard || !isCurrent() || !this._engine.isOtherCharacterDraft) return;
+		}
 		this._engine.cancel();
 		this._state = this._liveState;
 		this.render();
@@ -163,7 +189,7 @@ class CharacterSheetRespec {
 	}
 
 	async _onApplyDraft () {
-		if (this._isSubmitting || this._reviewError || !this._engine?.isDirty) return;
+		if (this._isSubmitting || this._reviewError || !this._engine?.isDirty || this._engine.isOtherCharacterDraft) return;
 		this._isSubmitting = true;
 		this._updateDraftButtons();
 		try {
@@ -220,7 +246,7 @@ class CharacterSheetRespec {
 	}
 
 	async _showDraftReview () {
-		if (!this._engine) return;
+		if (!this._engine || this._engine.isOtherCharacterDraft) return;
 		const validation = this._engine.getValidation();
 		const changes = this._engine.getDecisionChanges();
 		const review = this._reviewError ? null : this._engine.getChangeReview();

@@ -6,6 +6,22 @@ for (const [width, height] of [[320, 720], [390, 844]]) {
 	test.describe(`standard Sheet at ${width}px`, () => {
 		test.use({viewport: {width, height}, hasTouch: true, isMobile: true});
 
+		test("tapping Cancel in the Respec score editor never stages the adjacent action", async ({page}) => {
+			const sheet = new MobileSheetControlsPage(page);
+			await sheet.open();
+			await sheet.seedLibrary();
+			await sheet.moreTabs.tap();
+			await sheet.respecTab.tap();
+			await sheet.editStartingScores.tap();
+			await sheet.importer.settle(sheet.startingScores);
+			await sheet.startingScores.getByRole("spinbutton", {name: "Strength starting score"}).fill("12");
+			await sheet.startingScores.getByRole("button", {name: "Cancel", exact: true}).tap();
+			await expect(sheet.startingScores).toBeHidden();
+			await expect(sheet.cancelRespec).toBeDisabled();
+			await sheet.editStartingScores.tap();
+			await expect(sheet.startingScores.getByRole("spinbutton", {name: "Strength starting score"})).toHaveValue("10");
+		});
+
 		test("the enlarged header, log and settings survive a round trip through desktop", async ({page, browserName}) => {
 			const sheet = new MobileSheetControlsPage(page);
 			await sheet.open();
@@ -68,6 +84,36 @@ for (const [width, height] of [[320, 720], [390, 844]]) {
 		});
 	});
 }
+
+test("a namesake cannot edit the previous character's Respec draft", async ({page}) => {
+	const sheet = new MobileSheetControlsPage(page);
+	await sheet.open();
+	const [first, second] = await sheet.seedLibrary();
+	await sheet.respec.click();
+	await sheet.editStartingScores.click();
+	await sheet.startingScores.getByRole("spinbutton", {name: "Strength starting score"}).fill("12");
+	await sheet.startingScores.getByRole("button", {name: "Stage Starting Scores"}).click();
+	await expect(sheet.cancelRespec).toBeEnabled();
+	await sheet.selector.selectOption(second.id);
+	await expect(sheet.draftStatus).toContainText("Another character");
+	await expect(sheet.editStartingScores).toBeHidden();
+	await expect(sheet.reviewRespec).toBeDisabled();
+	await expect(sheet.applyRespec).toBeDisabled();
+	await sheet.cancelRespec.click();
+	await sheet.keepDraft.click();
+	await sheet.selector.selectOption(first.id);
+	await expect(sheet.draftStatus).toContainText("The live character changed");
+	await expect(sheet.applyRespec).toBeDisabled();
+	await sheet.editStartingScores.click();
+	await expect(sheet.startingScores.getByRole("spinbutton", {name: "Strength starting score"})).toHaveValue("12");
+	await sheet.startingScores.getByRole("button", {name: "Cancel", exact: true}).click();
+	await sheet.selector.selectOption(second.id);
+	await sheet.cancelRespec.click();
+	await sheet.discardDraft.click();
+	await expect(sheet.cancelRespec).toBeDisabled();
+	await sheet.editStartingScores.click();
+	await expect(sheet.startingScores.getByRole("spinbutton", {name: "Strength starting score"})).toHaveValue("10");
+});
 
 test("desktop keyboard opens and dismisses the log without leaving offscreen controls in focus", async ({page}) => {
 	await page.emulateMedia({reducedMotion: "reduce"});

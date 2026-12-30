@@ -26,6 +26,9 @@ class CharacterSheetRespecEngine {
 	get manifest () { return this._manifest; }
 	get isDraftActive () { return !!this._candidateState; }
 	get isDirty () { return this._isDirty; }
+	get isMutationPending () { return this._pendingMutations > 0; }
+	get isOtherCharacterDraft () { return this.isDraftActive && this._originalSnapshot.id !== this._liveState.getId(); }
+	get isDraftStale () { return this.isDirty && !this._draftContext.isCurrent(); }
 	get canUndo () { return !this._isDirty && !!this._undoSnapshot?.after.isCurrent(); }
 	get undoUnavailableReason () {
 		return this._undoSnapshot && !this._isDirty && !this.canUndo
@@ -132,10 +135,10 @@ class CharacterSheetRespecEngine {
 			const expected = expectedManifest.decisions.find(decision => decision.semanticKey === key);
 			const current = this._manifest.decisions.find(decision => decision.semanticKey === key);
 			if (!expected || !current) continue;
-			const fingerprint = this._getDecisionFingerprint(current, this._manifest);
-			if (fingerprint !== this._getDecisionFingerprint(expected, expectedManifest)) continue;
+			const snapshot = this._getDecisionSnapshot(current, this._manifest);
+			if (!this._matchesDecisionSnapshot(snapshot, expected, expectedManifest)) continue;
 			this._touchedDecisionKeys.delete(key);
-			this._baselineDecisionIssues.set(key, fingerprint);
+			this._baselineDecisionIssues.set(key, snapshot);
 		}
 	}
 
@@ -144,7 +147,7 @@ class CharacterSheetRespecEngine {
 			this.begin();
 			return true;
 		}
-		if (this._isDirty) return false;
+		if (this._isDirty || this.isMutationPending || this._isSubmitting) return false;
 		if (this._draftContext.isCurrent()) return false;
 		this.begin();
 		return true;
@@ -432,7 +435,7 @@ class CharacterSheetRespecEngine {
 			.map(([key, item]) => [key, this._getSemanticValue(item)]));
 	}
 
-	_getDecisionFingerprint (decision, manifest) {
+	_getDecisionContract (decision, manifest) {
 		const contract = (row, {isAncestor = false} = {}) => {
 			const provenance = {...row.provenance};
 			delete provenance.characterLevel;
@@ -447,7 +450,7 @@ class CharacterSheetRespecEngine {
 				// Unselected feat eligibility is not an acquired parent's contract.
 				if (uid && matched.length === 1) options = matched;
 			}
-			const normalized = CharacterSheetRespecEngine._getSemanticValue({
+			return {
 				semanticKey: row.semanticKey,
 				type: row.type,
 				scope: row.scope,
@@ -465,14 +468,7 @@ class CharacterSheetRespecEngine {
 				meta: row.meta,
 				receipt: row.receipt,
 				options,
-			});
-			// Sort only the detached top-level options. A single option can contain an entire spell.
-			if (normalized.options.length > 1) {
-				const sortKeys = new Map();
-				for (const option of normalized.options) sortKeys.set(option, JSON.stringify(option));
-				normalized.options.sort((a, b) => sortKeys.get(a).localeCompare(sortKeys.get(b)));
-			}
-			return normalized;
+			};
 		};
 		const byKey = new Map((manifest?.decisions || []).map(row => [row.semanticKey, row]));
 		const lineage = [];
@@ -486,7 +482,38 @@ class CharacterSheetRespecEngine {
 			lineage.push(contract(parent, {isAncestor: true}));
 			parentKey = parent.parentSemanticKey;
 		}
-		return JSON.stringify({decision: contract(decision), lineage});
+		return {decision: contract(decision), lineage};
+	}
+
+	static _canonicalDecisionFingerprint (contract) {
+		const normalized = this._getSemanticValue(contract);
+		for (const row of [normalized.decision, ...normalized.lineage]) {
+			// Option order is immaterial, unlike the order of grants inside an option.
+			if (row.options.length < 2) continue;
+			const sortKeys = new Map();
+			for (const option of row.options) sortKeys.set(option, JSON.stringify(option));
+			row.options.sort((a, b) => sortKeys.get(a).localeCompare(sortKeys.get(b)));
+		}
+		return JSON.stringify(normalized);
+	}
+
+	_getDecisionFingerprint (decision, manifest) {
+		const contract = this._getDecisionContract(decision, manifest);
+		return contract && CharacterSheetRespecEngine._canonicalDecisionFingerprint(contract);
+	}
+
+	_getDecisionSnapshot (decision, manifest) {
+		const contract = this._getDecisionContract(decision, manifest);
+		return contract && JSON.stringify(contract);
+	}
+
+	_matchesDecisionSnapshot (baseline, decision, manifest) {
+		if (!baseline) return false;
+		// An identical JSON snapshot needs no recursive normalization of entire spell catalogs.
+		// Never rely on row identity: even a clean draft's options can change in place.
+		const current = this._getDecisionContract(decision, manifest);
+		return !!current && (JSON.stringify(current) === baseline
+			|| CharacterSheetRespecEngine._canonicalDecisionFingerprint(current) === CharacterSheetRespecEngine._canonicalDecisionFingerprint(JSON.parse(baseline)));
 	}
 
 	_getDecisionIssueIndex (manifest) {
@@ -499,7 +526,7 @@ class CharacterSheetRespecEngine {
 				if (key) index.set(key, null);
 				continue;
 			}
-			index.set(key, this._getDecisionFingerprint(decision, manifest));
+			index.set(key, this._getDecisionSnapshot(decision, manifest));
 		}
 		return index;
 	}
@@ -540,7 +567,7 @@ class CharacterSheetRespecEngine {
 		const beforeByKey = new Map((before?.decisions || []).map(decision => [decision.semanticKey, decision]));
 		for (const decision of after?.decisions || []) {
 			const previous = beforeByKey.get(decision.semanticKey);
-			if (!previous || this._getDecisionFingerprint(previous, before) !== this._getDecisionFingerprint(decision, after)) {
+			if (!previous || !this._matchesDecisionSnapshot(this._getDecisionSnapshot(previous, before), decision, after)) {
 				this._touchedDecisionKeys.add(decision.semanticKey);
 			}
 			beforeByKey.delete(decision.semanticKey);
@@ -1390,7 +1417,7 @@ class CharacterSheetRespecEngine {
 			const carriedForward = this._isUnchangedMissingFreeOriginEvidence(issue) || (decisionIssues.has(issue) && !!decision && ["decision-missing", "decision-invalid", "decision-ambiguous"].includes(issue.code)
 				&& !!baseline
 				&& !this._touchedDecisionKeys.has(decision.semanticKey)
-				&& baseline === this._getDecisionFingerprint(decision, this._manifest));
+				&& this._matchesDecisionSnapshot(baseline, decision, this._manifest));
 			return {...issue, carriedForward};
 		});
 		const blockingErrors = errors.filter(issue => !issue.carriedForward);

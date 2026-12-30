@@ -1744,7 +1744,8 @@
 	/* Touch feedback ripple */
 	.charsheet-mobile--touch-active {
 		position: relative;
-		overflow: hidden;
+		/* Unlike hidden, clip preserves the flex minimum and keeps the tap on the same button. */
+		overflow: clip;
 	}
 
 	.charsheet-mobile--touch-active::after {
