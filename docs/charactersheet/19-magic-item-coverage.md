@@ -2,30 +2,37 @@
 
 The audit expands repository and homebrew magic variants into the concrete items players see, deduplicates by `name|source`, and classifies mechanics using the production item normalizer plus known downstream structured consumers.
 
-## Full backup snapshot
+## Baseline backup triage
 
-The full snapshot includes repository items, base items, concrete magic-variant expansions, and all item content in the 52 homebrew documents from the supplied site backup.
+The December 30 audit used application revision `88731222b19062b3226352e20c65a7fc0d8327ee`, with the audit-tool corrections described below, before the Warning/Eagle compatibility changes. It read all 70 installed homebrew documents in the supplied backup, alongside repository items, base items, and concrete magic-variant candidates.
+
+These are **static detection counts, not percentages of fully implemented items**. One recognized bonus cannot prove that the rest of an item's rules work. Saved inventory copies also need separate checks: their cached effects can differ from a newly added catalog item.
 
 | Legacy headline | Concrete entities | Share |
 | --- | ---: | ---: |
-| Fully functional | 5,540 | 46.3% |
-| Surfaced only | 6,419 | 53.7% |
-| Unsupported | 0 | 0.0% |
-| **Total** | **11,959** | **100%** |
+| Mechanic detected (`fullyFunctional`, legacy identifier) | 6,646 | 45.5% |
+| Surfaced only | 7,949 | 54.5% |
+| No detectable mechanics or rules | 1 | 0.0% |
+| **Total candidates** | **14,596** | **100%** |
 
-The stricter operational audit remains below the previous optimistic 6,100-item count. This is intentional: field presence no longer proves functionality. Items with bare charges, unresolved choices, reference-only powers, or a working passive plus an unresolved active clause remain surfaced.
+Zero-valued bonus defaults and empty arrays/objects no longer count as structured mechanics. Negative bonuses and genuine zero-valued advantage effects still count. Bare charges, unresolved choices, reference-only powers, and a working passive plus an unresolved active clause remain surfaced.
 
 | Operational status | Items | Share |
 | --- | ---: | ---: |
-| `structuredOperational` | 4,932 | 41.2% |
+| `structuredOperational` | 5,925 | 40.6% |
 | `curatedOperational` | 5 | 0.0% |
-| `proseOperational` | 603 | 5.0% |
-| `partiallyOperational` | 1,824 | 15.3% |
-| `choiceRequired` | 1,218 | 10.2% |
-| `resourceOnly` | 225 | 1.9% |
-| `referenceOnly` | 771 | 6.4% |
-| `bespoke` | 2,381 | 19.9% |
-| `invalidShape` | 0 | 0.0% |
+| `proseOperational` | 716 | 4.9% |
+| `partiallyOperational` | 2,169 | 14.9% |
+| `choiceRequired` | 1,362 | 9.3% |
+| `resourceOnly` | 308 | 2.1% |
+| `referenceOnly` | 990 | 6.8% |
+| `bespoke` | 3,054 | 20.9% |
+| `unresolvedInheritance` | 66 | 0.5% |
+| `invalidShape` | 1 | 0.0% |
+
+The lightweight loader does not merge `_copy` inheritance. Such rows are now explicitly unresolved, not evidence that the site or sheet rejects the item; inherited variant templates can also be absent from concrete expansion. This limits the candidate denominator. The standalone command imports the real Parser/utilities, so activated powers can be normalized without depending on Jest's browser-global setup.
+
+The inventory review also confirmed both directions of classifier error: container weight handling, healing potions, and mental protections have consumers outside this classifier, while a generic bonus cannot certify a cloak's suppression rules or a pearl's slot recovery. Use the report to select runtime checks, not to label every flagged item broken or every detected item complete.
 
 ## Classification contract
 
@@ -37,9 +44,10 @@ The stricter operational audit remains below the previous optimistic 6,100-item 
 - **`resourceOnly`:** charges exist without an operational power, or their maximum requires resolution.
 - **`referenceOnly`:** the sheet surfaces a power but cannot safely execute its mechanics.
 - **`bespoke`:** rules text is visible but no safe operational mechanic is available.
+- **`unresolvedInheritance`:** the input still has `_copy`; catalog resolution is required before judging its mechanics.
 - **`invalidShape`:** an unknown attached-spell shape or an entity with neither mechanics nor rules text.
 
-The legacy headline remains for historical comparison. `structuredOperational`, `curatedOperational`, and `proseOperational` count as fully functional. Partial, choice, resource, reference, and bespoke outcomes count as surfaced.
+The legacy `fullyFunctional` identifier remains for compatibility, but the report labels it **Mechanic detected**. It combines `structuredOperational`, `curatedOperational`, and `proseOperational`; it does not certify complete rules coverage. Partial, choice, resource, reference, bespoke, and unresolved-inheritance outcomes count as surfaced.
 
 `spellScrollLevel` items now have a deterministic configuration path: adding one from the inventory catalog requires selecting an exact-level spell, persists that selection on the item, and normalizes it into a charged Enspelled power or a finite scroll power. Unconfigured corpus templates remain `choiceRequired`, so this capability does not inflate the headline before a concrete spell is selected.
 
