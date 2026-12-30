@@ -216,10 +216,7 @@ class CharacterSheetMobile {
 
 		// Clear header toggle data
 		const secondaryRow = document.getElementById("charsheet-header-secondary");
-		if (secondaryRow) {
-			delete secondaryRow.dataset.mobileToggle;
-			secondaryRow.classList.remove("charsheet-mobile--expanded");
-		}
+		if (secondaryRow) delete secondaryRow.dataset.mobileToggle;
 		document.getElementById("charsheet-header")?.classList.remove("charsheet-mobile__header--expanded");
 
 		this._mobileInitialized = false;
@@ -1725,23 +1722,13 @@ class CharacterSheetMobile {
 		if (secondaryRow.dataset.mobileToggle) return;
 		secondaryRow.dataset.mobileToggle = "true";
 
-		// Hook into the existing More button — the desktop handler toggles
-		// charsheet__header-row--collapsed. We listen for that class change and
-		// sync our mobile-specific expanded class.
-		// Use a state guard to prevent infinite loop (our toggle triggers another mutation).
-		let lastKnownCollapsed = secondaryRow.classList.contains("charsheet__header-row--collapsed");
-		this._headerObserver = new MutationObserver(() => {
-			const isDesktopCollapsed = secondaryRow.classList.contains("charsheet__header-row--collapsed");
-			if (isDesktopCollapsed === lastKnownCollapsed) return;
-			lastKnownCollapsed = isDesktopCollapsed;
-			secondaryRow.classList.toggle("charsheet-mobile--expanded", !isDesktopCollapsed);
-			// The same toggle also unfolds the management controls that mobile
-			// hides from the primary row (XP, Level Up, Multiclass, Quick Build,
-			// Roll Log, Alt View, Note). Reusing it keeps one control in charge
-			// of "show me the management chrome" instead of adding a second.
-			document.getElementById("charsheet-header")
-				?.classList.toggle("charsheet-mobile__header--expanded", !isDesktopCollapsed);
-		});
+		// The page may already have restored More, or expanded it on desktop.
+		const sync = () => {
+			const expanded = !secondaryRow.classList.contains("charsheet__header-row--collapsed");
+			document.getElementById("charsheet-header")?.classList.toggle("charsheet-mobile__header--expanded", expanded);
+		};
+		sync();
+		this._headerObserver = new MutationObserver(sync);
 		this._headerObserver.observe(secondaryRow, {attributes: true, attributeFilter: ["class"]});
 	}
 

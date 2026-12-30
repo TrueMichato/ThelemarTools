@@ -52,6 +52,23 @@ active-character mirror supplies an option absent from the initial list.
 Choosing **New draft** clears the selection and starts a separate character.
 Switching saves the previous character first unless it is an untouched draft.
 
+### Standard Sheet on a phone
+
+**Characters** opens the local library. The wrench (**More**) in the header
+reveals the management tools, including **Roll Log** and **Settings**. It is
+separate from **More** in the bottom tab bar, which lists additional tabs.
+The header keeps its open or closed state when moving between desktop and
+phone. At larger text sizes the tools wrap; scroll down, not sideways.
+
+**Roll Log** marks unread rolls as seen. The list scrolls independently;
+**Close** or Escape inside the log returns focus to its button. Roll history
+belongs to this tab and clears on reload.
+
+On Overview, edit current or temporary HP directly, or enter an amount and
+choose **Damage**. If a concentration check opens, its editable DC and all
+three choices stay in the dialog. The choices wrap below the explanation on
+narrow screens.
+
 ### Data Caches
 
 The page maintains caches for quick access to 5etools data:
