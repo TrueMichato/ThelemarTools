@@ -1226,12 +1226,12 @@
 		z-index: var(--cs-z-sticky);
 	}
 
-	.charsheet__concentration-result + .ve-flex-h-right {
+	.charsheet__concentration-actions {
 		flex-wrap: wrap;
 		gap: var(--cs-space-sm);
 	}
 
-	.charsheet__concentration-result + .ve-flex-h-right .ve-btn {
+	.charsheet__concentration-actions .ve-btn {
 		min-height: 44px;
 	}
 
