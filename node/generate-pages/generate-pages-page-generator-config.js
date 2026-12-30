@@ -45,7 +45,7 @@ class _PageGeneratorStandalone extends PageGeneratorGeneric {
 	_getAssetModules () {
 		return [
 			this._page.replace(/\.html$/, ".js"), ...super._getAssetModules(), ...PARTY_RESTORE_MODULES,
-			"utils-brew/utils-brew-base.js", "utils-brew/utils-brew-public-cache.js", "utils-brew/utils-brew-ui-local.js", "utils-font.js",
+			"utils-brew/utils-brew-public-cache.js", "utils-brew/utils-brew-ui-local.js", "utils-font.js",
 		];
 	}
 

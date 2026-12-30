@@ -7,6 +7,8 @@ import {BrewLocalLoadNotice} from "./utils-brew-ui-local.js";
 import {BrewPublicCache} from "./utils-brew-public-cache.js";
 import {ManageBrewDiagnosticsUtil} from "./utils-brew-ui-manage-diagnostics.js";
 
+const SITE_BOOK_QUERY = new URL(import.meta.url).search.match(/^\?tracker-\d+$/)?.[0] || "";
+
 export class BrewUtil2Base {
 	_STORAGE_KEY_LEGACY;
 	_STORAGE_KEY_LEGACY_META;
@@ -423,7 +425,10 @@ export class BrewUtil2Base {
 	async _pLoadLocalBrewEntry (url, {isRetry = false, books = null} = {}) {
 		const filename = UrlUtil.getFilename(url);
 		try {
-			const json = books ? await books.pBook(url) : await DataUtil.loadRawJSON(url, {isSilent: true, isBustCache: isRetry});
+			// Refresh the bundled rules with the app, without changing book identity or remote URLs.
+			const requestUrl = SITE_BOOK_QUERY && url === `${Renderer.get().baseUrl}homebrew/TravelersGuidetoThelemar.json`
+				? `${url}${SITE_BOOK_QUERY}` : url;
+			const json = books ? await books.pBook(url) : await DataUtil.loadRawJSON(requestUrl, {isSilent: true, isBustCache: isRetry});
 			const sources = json?._meta?.sources;
 			if (!Array.isArray(sources) || !sources.length || !sources.every(it => typeof it?.json === "string" && it.json.trim())) {
 				throw new Error("Missing or invalid book source IDs.");

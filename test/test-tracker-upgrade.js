@@ -141,7 +141,10 @@ async function checkFreshResources (page, files, responses) {
 test("warm upgrade: reference pages load one current search index and item projection", async t => {
 	const page = await browser.newPage({serviceWorkers: "block"});
 	t.after(() => page.close());
-	const files = ["utils.js", "omnidexer.js", "omnisearch.js", "omnisearch/omnisearch-backing.js", "itembuilder/itembuilder-core.js"].map(name => `${base}js/${name}`);
+	const files = [
+		"utils.js", "omnidexer.js", "omnisearch.js", "omnisearch/omnisearch-backing.js", "utils-brew/utils-brew-base.js",
+		"itembuilder/itembuilder-core.js", "items.js", "listpage.js",
+	].map(name => `${base}js/${name}`);
 	release = "old";
 	const primed = captureUpgradeResponses(page);
 	await page.goto(`${base}items.html`);
@@ -158,6 +161,32 @@ test("warm upgrade: reference pages load one current search index and item proje
 	await expect(page.locator(".ve-itm__wrp-list--mundane a").first()).toBeVisible();
 	await page.locator("#lst__search").pressSequentially("longsword");
 	await expect(page.locator(".ve-itm__wrp-list--mundane a[href*='longsword']").first()).toBeVisible();
+});
+
+test("warm upgrade: a local rule book refreshes without changing its installed identity", async t => {
+	const page = await browser.newPage({serviceWorkers: "block"});
+	t.after(() => page.close());
+	const file = "homebrew/TravelersGuidetoThelemar.json";
+	release = "old";
+	await page.goto(`${base}favicon.svg`);
+	if (existsSync(`${root}/old/${file}`)) {
+		const original = await page.evaluate(async url => {
+			const response = await fetch(url);
+			await response.arrayBuffer();
+			return response.headers.get("cache-control");
+		}, `${base}${file}`);
+		assert.match(original, /max-age=600/);
+	}
+	release = "new";
+	const responses = captureUpgradeResponses(page);
+	await page.goto(`${base}charactersheet.html?book-upgrade`);
+	await page.waitForFunction(() => !!window.charSheet);
+	const identity = await page.evaluate(async file => {
+		const entry = await BrewUtil2._pLoadLocalBrewEntry(file);
+		return [entry.url, entry.filename, entry.brew?.head.url];
+	}, file);
+	assert.deepEqual(identity, [file, "TravelersGuidetoThelemar.json", file]);
+	await checkFreshResources(page, [`${base}${file}`], responses);
 });
 
 test("warm upgrade: the Sheet opens with matching state, Play and export modules", async t => {
@@ -308,7 +337,8 @@ if (process.argv.includes("--worker")) {
 			}
 		}
 		assets.add(`${base}data/crafting.json${revision}`);
-		const differentRevision = ["js/navigation.js", "data/crafting.json"].map(file => `${base}${file}?tracker-999999`);
+		assets.add(`${base}homebrew/TravelersGuidetoThelemar.json${revision}`);
+		const differentRevision = ["js/navigation.js", "data/crafting.json", "homebrew/TravelersGuidetoThelemar.json"].map(file => `${base}${file}?tracker-999999`);
 		const misses = await page.evaluate(async urls => {
 			const results = await Promise.allSettled(urls.map(async url => (await fetch(url, {cache: "no-store"})).ok));
 			return urls.filter((url, i) => results[i].status !== "fulfilled" || !results[i].value);

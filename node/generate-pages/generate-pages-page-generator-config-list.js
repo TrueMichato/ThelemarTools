@@ -285,8 +285,10 @@ class _PageGeneratorListItems extends PageGeneratorListBase {
 	}
 
 	_getData () {
+		const data = super._getData();
 		return {
-			...super._getData(),
+			...data,
+			scriptsModules: data.scriptsModules.map(file => file === "items.js" ? `${file}${data.siteQuery}` : file),
 			identPartialListListcontainer: "listListcontainerItems",
 			identPartialListSublistContainer: "listSublistContainerItems",
 		};

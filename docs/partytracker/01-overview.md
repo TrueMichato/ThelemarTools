@@ -55,21 +55,21 @@ The Sheet's resource and rest controls, history and spell-material readers must 
 
 Keep the Sheet's Level Up, Quick Build (direct and imported), progression and review modules together with the guarded Page writer. Include the inspection module in the Item Pack map without eagerly importing the converter. The hand-written [Crafting page and Sheet](../crafting/03-generator.md) also pin the renderer, hover loader and catalog together. Keep the shared brew loader, public book cache, load notice and font helper on the same revision, including explicit font script tags. Only the Sheet opts into saving public books. A warm application shell is not proof that the books have been saved.
 
-The common page generator also versions the search scripts, backing module and `utils.js` on reference pages. Update `charactersheet.html`, `crafting.html`, `combatmethods.html` and `itemupgrades.html` by hand. Keep the Sheet's picker helper in its import map. Only the Items, Makebrew and DM Screen pages need Item Builder's core mapping.
+The common page generator also versions the search scripts, backing module, `utils.js`, brew loader, list script and Items entry. Update `charactersheet.html`, `crafting.html`, `combatmethods.html` and `itemupgrades.html` by hand. Keep the Sheet's picker helper in its import map. Only the Items, Makebrew and DM Screen pages need Item Builder's core mapping. The loader requests the bundled Thelemar book with its own revision but keeps the unversioned book identity. New local book content invalidates the Sheet's previous public-book set; retry missing sources online before reopening affected characters.
 
-To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-10`). The check compares the Sheet, Items and Item Pack responses against the files under `new/`, not just their revision strings. For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
+To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-11`). The check compares the Sheet, Items, bundled Thelemar book and Item Pack responses against the files under `new/`, not just their revision strings. For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
 
 ```sh
 trees=$(mktemp -d)
 mkdir "$trees/old"
-git archive 5b35aee7bb0c80cc43461879e90ad1a7d6e9b7f6 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
+git archive 7b393c33b97597d64345d3878d2ea3c4dad892c4 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
 ln -s "$PWD" "$trees/new"
 node test/test-tracker-upgrade.js "$trees"
 ```
 
 The check serves `old/` then `new/` on one fresh loopback port under `/ThelemarTools/` with ETags and a 600-second cache. It checks for a real cache hit, takes new HTML on same-page visits, and uses neither Playwright routing nor a service worker. The local server supplies an empty optional homebrew index. It covers Home, the Sheet, a selectively cached Encounter model, the coupled party refresh modules and both trackers after each of four old pages, including calculated and estimated imports, a blocked clear and a successful retry. Encounter priming uses the **old** page's import map so a cached versioned dependency is actually exercised. The two trees can also be extracted release archives.
 
-For builds with a service worker, run `npm run build:sw:prod` in the new tree and add `--worker` to the test command. A separate browser context installs that build and goes offline. Workbox precaches bare paths; only a matching JS or CSS revision may use those bytes. The check exercises versioned URLs from all eight pages and requires a different revision to miss. This does not test a hosted deployment or guarantee all optional data is available offline.
+For builds with a service worker, run `npm run build:sw:prod` in the new tree and add `--worker` to the test command. A separate browser context installs that build and goes offline. Workbox precaches bare paths; only matching revisions of JS, CSS, the crafting catalog and the bundled Thelemar book may use those bytes. The check exercises versioned URLs from ten pages and requires a different revision to miss. This does not test a hosted deployment or guarantee all optional data is available offline.
 
 ## Shell (`partytracker-shell.js`)
 

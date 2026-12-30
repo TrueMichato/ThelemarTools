@@ -114,7 +114,7 @@ export class PageGeneratorGeneric extends PageGeneratorBase {
 	_assetModules = [];
 
 	_getAssetModules () {
-		return ["omnisearch/omnisearch-backing.js", ...this._assetModules];
+		return ["omnisearch/omnisearch-backing.js", "utils-brew/utils-brew-base.js", ...this._assetModules];
 	}
 
 	_getData () {
@@ -188,7 +188,7 @@ export class PageGeneratorListBase extends PageGeneratorGeneric {
 			],
 
 			scripts: [
-				"listpage.js",
+				`listpage.js${data.siteQuery}`,
 				...(this._isMultisource ? ["multisource.js"] : []),
 				"filter-common.js",
 				`filter-${this._scriptIdentList}.js`,
@@ -314,7 +314,7 @@ export class PageGeneratorTablepageBase extends PageGeneratorListBase {
 			...data,
 
 			scripts: [
-				"listpage.js",
+				`listpage.js${data.siteQuery}`,
 			],
 
 			identPartialListListcontainer: "listListcontainerTablepage",
