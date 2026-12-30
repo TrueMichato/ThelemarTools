@@ -5,6 +5,7 @@ import {fillSpellPickers} from "./spellPickerFill";
 export interface SpeciesChoices {
 	abilities: string[];
 	language: string;
+	spellAbility?: string;
 }
 
 /**
@@ -260,11 +261,16 @@ export class BuilderWizardPage {
 			await choice.check();
 			await expect(choice).toBeChecked();
 			await expect(languages.locator("input:checked")).toHaveCount(1);
+			if (choices.spellAbility) {
+				const casting = this.racePreview.locator(".charsheet__builder-spell-ability-choice select:visible");
+				await casting.selectOption(choices.spellAbility);
+				await expect(casting).toHaveValue(choices.spellAbility);
+			}
 		}
 		const sections = [
 			".charsheet__builder-racial-skill-selection",
 			".charsheet__builder-racial-tool-selection",
-			...choices ? [] : [".charsheet__builder-racial-lang-selection"],
+			...(choices ? [] : [".charsheet__builder-racial-lang-selection"]),
 		];
 		for (const sectionSel of sections) {
 			const sectionLocs = this.page.locator(sectionSel);

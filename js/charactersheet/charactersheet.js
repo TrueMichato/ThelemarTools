@@ -1390,6 +1390,7 @@ class CharacterSheetPage {
 		}
 		target.classList.add("ve-active", "in");
 		target.style.display = "";
+		if (tabId === "#charsheet-tab-respec") this._respec?.refreshLiveStatus?.();
 
 		if (isPersist) this._persistActiveTab(tabId);
 		return true;
@@ -6857,6 +6858,7 @@ class CharacterSheetPage {
 		});
 
 		this._renderDamageIntakes();
+		this._respec?.refreshLiveStatus?.();
 	}
 
 	/**

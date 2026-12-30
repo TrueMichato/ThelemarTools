@@ -24,7 +24,8 @@ for edge cases.
 - `selectAllRacialChoices(choices?)` — auto-fills skill, tool and language checkboxes.
   For a preset with `speciesChoices: {abilities: ["cha", "dex"], language: "Lexalian"}`,
   selects the visible ability dropdowns in order and the exact language instead of
-  guessing the first checkbox. Without that opt-in it does not assign ability picks.
+  guessing the first checkbox. Add `spellAbility: "wis"` to select a species spellcasting
+  ability independently. Without that opt-in it does not assign ability picks.
 - `selectClass(name)` / `selectClassExact(name, sourceAbbv)`.
 - `selectSubclass(name)` — for classes with L1 subclass picks (Cleric,
   Sorcerer, Warlock).
