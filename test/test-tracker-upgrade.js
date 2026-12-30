@@ -116,7 +116,13 @@ async function checkEncounter (t, legacy) {
 	if (!legacy) await checkFreshResources(page, [model, ...dependencies]);
 }
 
-async function checkFreshResources (page, files) {
+function captureUpgradeResponses (page) {
+	const responses = new Map();
+	page.on("response", response => responses.set(response.url(), response));
+	return responses;
+}
+
+async function checkFreshResources (page, files, responses) {
 	const resources = await page.evaluate(() => performance.getEntriesByType("resource").map(r => [r.name, r.transferSize]));
 	const revision = await page.evaluate(() => new URL(document.querySelector("script[src*='js/navigation.js'], script[src*='js/itempack.js']").src).search);
 	assert.ok(revision, "Expected versioned standalone scripts");
@@ -124,6 +130,11 @@ async function checkFreshResources (page, files) {
 		const matches = resources.filter(([url]) => url.split("?")[0] === file);
 		assert.deepEqual(matches.map(([url]) => url), [`${file}${revision}`], file);
 		assert.ok(matches[0][1] > 0, `Expected fresh ${file}`);
+		if (responses) {
+			const response = responses.get(`${file}${revision}`);
+			assert.ok(response?.ok(), `Missing response for ${file}`);
+			assert.ok((await response.body()).equals(readFileSync(`${root}/new/${file.slice(base.length)}`)), `Wrong bytes for ${file}`);
+		}
 	}
 }
 
@@ -151,18 +162,20 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 	]);
 	await page.goto("about:blank");
 	release = "new";
+	const responses = captureUpgradeResponses(page);
 	await page.goto(`${sheet}?upgrade`);
 	await page.getByRole("button", {name: "Start with a blank sheet"}).click();
 	await expect(page.locator("#charsheet-ipt-name")).toBeFocused();
 	assert.equal(await page.evaluate(() => typeof BrewUtil2.getPublicBookCacheStatus), "function", "Expected the public book cache API after upgrade");
 	await checkFreshResources(page, [
-		...files, `${base}js/charactersheet/charactersheet-d20.js`, `${base}js/shared/check-explanation.js`,
+		...files, `${base}css/charactersheet.css`, `${base}css/charactersheet-mobile.css`,
+		`${base}js/charactersheet/charactersheet-d20.js`, `${base}js/shared/check-explanation.js`,
 		`${base}js/charactersheet/charactersheet-progression-review.js`,
 		`${base}js/utils-brew/utils-brew-base.js`, `${base}js/utils-brew/utils-brew-public-cache.js`,
 		`${base}js/utils-brew/utils-brew-ui-local.js`, `${base}js/utils-font.js`,
 		`${base}js/render.js`, `${base}js/utils-dataloader.js`, `${base}js/utils-dataloader/utils-dataloader-dataloader.js`,
 		`${base}js/itembuilder/itembuilder-composition-rules.js`, `${base}js/itembuilder/itembuilder-upgrade-rules.js`,
-	]);
+	], responses);
 	assert.equal(await page.evaluate(() => typeof window.charSheet.pCommitCharacterCandidate), "function");
 	assert.equal(await page.evaluate(() => performance.getEntriesByType("resource").some(r => r.name.includes("/data/crafting.json"))), false);
 	assert.ok(await page.evaluate(async () => (await window.charSheet.pGetCraftingCatalog())?.recipes.length));
@@ -211,6 +224,7 @@ test("warm upgrade: opening an item file loads the matching editor and lazy conv
 		await page.goto("about:blank");
 	} else t.diagnostic("The previous release predates Item Pack Workspace; testing a first visit.");
 	release = "new";
+	const responses = captureUpgradeResponses(page);
 	await page.goto(`${editor}?upgrade`);
 	await expect(page.locator("#workspace")).toBeEnabled();
 	assert.equal(await page.evaluate(() => performance.getEntriesByType("resource").some(r => r.name.includes("itempack-engine.js"))), false);
@@ -230,7 +244,7 @@ test("warm upgrade: opening an item file loads the matching editor and lazy conv
 		"css/itempack.css", "js/itempack.js", "js/itembuilder/itembuilder-identity.js",
 		"js/itembuilder/itembuilder-composition-rules.js", "js/itembuilder/itembuilder-upgrade-rules.js", "js/itempack/itempack-composition.js",
 		"js/itempack/itempack-editor.js", "js/itempack/itempack-preview.js", "js/itempack/itempack-inspection.js", "js/itempack/itempack-engine.js",
-	].map(file => `${base}${file}`));
+	].map(file => `${base}${file}`), responses);
 });
 
 if (process.argv.includes("--worker")) {

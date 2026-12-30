@@ -55,12 +55,12 @@ The Sheet's resource and rest controls, history and spell-material readers must 
 
 Keep the Sheet's Level Up, Quick Build (direct and imported), progression and review modules together with the guarded Page writer. Include the inspection module in the Item Pack map without eagerly importing the converter. The hand-written [Crafting page and Sheet](../crafting/03-generator.md) also pin the renderer, hover loader and catalog together. Keep the shared brew loader, public book cache, load notice and font helper on the same revision, including explicit font script tags. Only the Sheet opts into saving public books. A warm application shell is not proof that the books have been saved.
 
-To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-8`). For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
+To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-9`). The check compares the Sheet and Item Pack script and style responses against the files under `new/`, not just their revision strings. For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
 
 ```sh
 trees=$(mktemp -d)
 mkdir "$trees/old"
-git archive 100aa2624a9954ed970a30051581504ec5f3c958 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
+git archive 88731222b19062b3226352e20c65a7fc0d8327ee -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
 ln -s "$PWD" "$trees/new"
 node test/test-tracker-upgrade.js "$trees"
 ```
