@@ -217,6 +217,17 @@ async function visit (page, cdp, name, method) {
 					item.ix === globalThis.Hist.lastLoadedId && `#${item.data.hashCurr ?? item.data.hash ?? item.values.hash}` === href)));
 		}, {href, oldDetail, name});
 		content.selected = href;
+		if (name === "items") {
+			await page.waitForFunction(href => {
+				const item = dbg_page._dataList[Hist.lastLoadedId];
+				const header = document.querySelector("#pagecontent th.ve-stats__th-name");
+				const title = header?.querySelector(".ve-stats__h-name");
+				return item && dbg_page._lastRender?.entity === item && title?.getClientRects().length
+					&& title.innerText.trim() === (item._displayName || item.name)
+					&& header.dataset.source === item.source && `#${header.dataset.hash}` === href
+					&& document.querySelector(".ve-itm__btn-add-character")?.getClientRects().length;
+			}, href);
+		}
 	} else {
 		await page.locator("[data-mobile-first-run-action='blank']").click();
 		const field = page.locator("#charsheet-ipt-hp-temp");
