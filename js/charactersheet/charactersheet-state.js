@@ -4953,6 +4953,9 @@ class CharacterSheetState {
 		for (const inventoryRow of this._data?.inventory || []) {
 			CharacterSheetState._normalizeInventoryItemBonuses(inventoryRow?.item);
 			CharacterSheetState._ensureItemDamageRiderIds(inventoryRow?.item);
+			if (CharacterSheetState.getItemCuratedMechanics(inventoryRow?.item).powers.length) {
+				inventoryRow.item.itemPowers = this._normalizeItemPowers(inventoryRow.item);
+			}
 		}
 	}
 
@@ -15663,6 +15666,7 @@ class CharacterSheetState {
 		}
 		if (damage <= 0) return false;
 
+		this._suppressItemCombatEffectsOnDamage();
 		const startingHp = this._data.hp.current;
 		const maxHp = this.getMaxHp();
 		const rawDamage = damage;
@@ -19306,7 +19310,7 @@ class CharacterSheetState {
 	}
 
 	getItemDefenses () {
-		return this._data.itemDefenses || {
+		const defenses = this._data.itemDefenses || {
 			resist: [],
 			immune: [],
 			vulnerable: [],
@@ -19315,6 +19319,81 @@ class CharacterSheetState {
 			spellImmunities: [],
 			regeneration: [],
 		};
+		return {...defenses, combatEffects: this.getItemCombatEffects()};
+	}
+
+	/**
+	 * Live item combat effects, including passive suppression that cannot be cached at equip time.
+	 * @param {Array<object>} [items] Flattened inventory rows.
+	 * @returns {Array<object>}
+	 */
+	getItemCombatEffectStatuses (items = this.getItems()) {
+		return items.flatMap(item => {
+			const row = {item, equipped: item.equipped, attuned: item.attuned, quantity: item.quantity};
+			return (item.effects || []).filter(effect => typeof effect?.type === "string" && effect.type.startsWith("combat:")
+				&& this._isItemEffectsActive(row, effect)).flatMap(effect => {
+				const [, type, ...targetParts] = effect.type.split(":");
+				if (!type || (type !== "note" && !targetParts.join(":"))) return [];
+				const runtime = item.combatEffectStates?.[effect.type] || {};
+				const reasons = [];
+				if (runtime.manuallySuppressed) reasons.push(effect.suppressionLabel || "Suppressed by an external effect");
+				if (effect.suppressOnDamageUntilTurnStart && runtime.damageSuppressed) reasons.push("Damage taken; returns at the start of your next turn");
+				if (effect.suppressWhileIncapacitated && (this.isIncapacitated() || this._isGenuinelyUnconscious())) reasons.push("Incapacitated");
+				for (const condition of effect.suppressionConditions || []) {
+					if (this.hasCondition(condition)) reasons.push(condition);
+				}
+				if (effect.suppressWhenImmobile && ["walk", "fly", "swim", "climb", "burrow"].every(speed => this.getSpeedByType(speed) <= 0)) reasons.push("Speed is 0");
+				const source = item.name || "Magic Item";
+				return [{
+					type,
+					target: type === "note" ? effect.note || effect.name || targetParts.join(":") || source : targetParts.join(":"),
+					source,
+					name: effect.name || source,
+					itemId: item.id,
+					effectType: effect.type,
+					active: !reasons.length,
+					reasons,
+					damageSuppressed: !!runtime.damageSuppressed,
+					manuallySuppressed: !!runtime.manuallySuppressed,
+					suppressionLabel: effect.suppressionLabel,
+				}];
+			});
+		});
+	}
+
+	getItemCombatEffects (items = this.getItems()) {
+		return this.getItemCombatEffectStatuses(items).filter(effect => effect.active)
+			.map(({type, target, source, name}) => ({type, target, source, name}));
+	}
+
+	setItemCombatEffectSuppressed (itemId, effectType, suppressed) {
+		const row = this._findInventoryRow(itemId);
+		if (!row?.item?.effects?.some(effect => effect.type === effectType && effect.suppressionLabel)) return false;
+		row.item.combatEffectStates ||= {};
+		const runtime = row.item.combatEffectStates[effectType] ||= {};
+		runtime.manuallySuppressed = !!suppressed;
+		return true;
+	}
+
+	_suppressItemCombatEffectsOnDamage () {
+		for (const row of this._data.inventory) {
+			for (const effect of row.item?.effects || []) {
+				if (!effect.suppressOnDamageUntilTurnStart || !this._isItemEffectsActive(row, effect)) continue;
+				row.item.combatEffectStates ||= {};
+				const runtime = row.item.combatEffectStates[effect.type] ||= {};
+				runtime.damageSuppressed = true;
+			}
+		}
+	}
+
+	resetItemCombatEffectsAtTurnStart () {
+		for (const row of this._data.inventory) {
+			for (const effect of row.item?.effects || []) {
+				if (effect.suppressOnDamageUntilTurnStart && row.item.combatEffectStates?.[effect.type]) {
+					row.item.combatEffectStates[effect.type].damageSuppressed = false;
+				}
+			}
+		}
 	}
 
 	/**
@@ -20499,10 +20578,18 @@ class CharacterSheetState {
 	 * and exhaustion, so a destination's own bonuses share those effects exactly once.
 	 */
 	_getSpeedCalculation (type, {walkCalculation = null} = {}) {
-		const itemSpeedBonus = this._data.itemBonuses?.speedBonus || {};
-		const itemSpeedStatic = this._data.itemBonuses?.speedStatic || {};
-		const itemSpeedEqual = this._data.itemBonuses?.speedEqual || {};
-		const itemSpeedMultiply = this._data.itemBonuses?.speedMultiply || {};
+		const itemSpeed = {
+			bonus: {...this._data.itemBonuses?.speedBonus},
+			static: {...this._data.itemBonuses?.speedStatic},
+			equal: {...this._data.itemBonuses?.speedEqual},
+			multiply: {...this._data.itemBonuses?.speedMultiply},
+		};
+		for (const item of this.getItems()) {
+			const power = item.itemPowers?.find(it => it.effectType === "modifySpeed");
+			if (!(power?.timeBank || power?.durationMinutes) || !this.isItemSpeedPowerActive(item, power)) continue;
+			CharacterSheetState.mergeItemSpeedModifications(itemSpeed, item.modifySpeed || power.modifySpeed);
+		}
+		const {bonus: itemSpeedBonus, static: itemSpeedStatic, equal: itemSpeedEqual, multiply: itemSpeedMultiply} = itemSpeed;
 		const ignoresSpeedReductions = this.hasSpeedReductionImmunityFromStates();
 		const conditionMultiplier = ignoresSpeedReductions ? Math.max(1, this.getSpeedMultiplierFromConditions()) : this.getSpeedMultiplierFromConditions();
 		const activeEffects = this.getActiveStateEffects();
@@ -21946,7 +22033,9 @@ class CharacterSheetState {
 			return this._companionPolicyFailure("actor-slot-recovery-forbidden", "This duplicate cannot regain Pact slots.");
 		}
 		if (this._data.spellcasting.pactSlots) {
-			this._data.spellcasting.pactSlots.current = Math.max(0, Math.min(current, this._data.spellcasting.pactSlots.max));
+			const pact = this._data.spellcasting.pactSlots;
+			pact.current = Math.max(0, Math.min(current, pact.max));
+			if (pact.recoveredAsLower) pact.recoveredAsLower = Math.min(pact.recoveredAsLower, pact.max - pact.current);
 		}
 	}
 
@@ -21998,6 +22087,7 @@ class CharacterSheetState {
 			this._data.efaArtificerTinker.drainSlotAvailable = false;
 		}
 		slot.current = next;
+		if (slot.recoveredAsLower) slot.recoveredAsLower = Math.min(slot.recoveredAsLower, Math.max(0, slot.max - next));
 		this._ordinarySpellSlotMutationRevisions ||= {};
 		if (next !== previous) {
 			this._ordinarySpellSlotMutationRevisions[level] = (this._ordinarySpellSlotMutationRevisions[level] || 0) + 1;
@@ -22280,7 +22370,7 @@ class CharacterSheetState {
 			const existing = this._data.spellcasting.spellSlots[level];
 			// A caster keeps a (possibly empty) entry for every level so the grid stays stable;
 			// a non-caster only materialises a level that some bonus actually grants.
-			const shouldExist = casterLevel > 0 || targetMax > 0;
+			const shouldExist = casterLevel > 0 || targetMax > 0 || (existing?.current || 0) > (existing?.max || 0);
 			if (!shouldExist) {
 				if (existing) delete this._data.spellcasting.spellSlots[level];
 				continue;
@@ -40730,6 +40820,7 @@ class CharacterSheetState {
 				priorMinute,
 				newMinute,
 			});
+			const itemPowers = this._advanceItemPowerTime();
 			return {
 				ok: true,
 				code: "game-time-advanced",
@@ -40739,7 +40830,7 @@ class CharacterSheetState {
 				reason: normalizedReason,
 				identity: normalizedIdentity,
 				receiptId,
-				updated: [...companionLifecycle.updated, ...generatedLifecycle.updated],
+				updated: [...companionLifecycle.updated, ...generatedLifecycle.updated, ...itemPowers],
 				removed: generatedLifecycle.removed,
 			};
 		} catch (error) {
@@ -44389,9 +44480,145 @@ class CharacterSheetState {
 			value,
 			name,
 		}),
+		initiativeAdvantage: ({name, conditional}) => ({
+			type: "initiative",
+			value: 0,
+			advantage: true,
+			activation: "carried",
+			name,
+			...(conditional ? {conditional} : {}),
+		}),
+		conditionImmunity: ({condition, name, unlessIncapacitated}) => ({
+			type: `conditionImmunity:${condition}`,
+			activation: "carried",
+			name,
+			unlessIncapacitated,
+		}),
+		combatDisadvantage: ({target, name, suppressOnDamageUntilTurnStart, suppressWhenImmobile, suppressWhileIncapacitated, suppressionConditions, suppressionLabel}) => ({
+			type: `combat:disadvantage:${target}`,
+			name,
+			...(suppressOnDamageUntilTurnStart ? {suppressOnDamageUntilTurnStart} : {}),
+			...(suppressWhenImmobile ? {suppressWhenImmobile} : {}),
+			...(suppressWhileIncapacitated ? {suppressWhileIncapacitated} : {}),
+			...(suppressionConditions ? {suppressionConditions} : {}),
+			...(suppressionLabel ? {suppressionLabel} : {}),
+		}),
 	});
 
 	static ITEM_MECHANIC_REGISTRY = Object.freeze([
+		{
+			names: ["Sentinel Shield"],
+			sources: ["DMG", "XDMG"],
+			effects: [{template: "skillAdvantage", skill: "perception", name: "Sentinel"}],
+		},
+		{
+			names: ["Spellguard Shield"],
+			sources: ["DMG", "XDMG"],
+			effects: [{template: "combatDisadvantage", target: "spellAttacksAgainst", name: "Spellguard"}],
+		},
+		{
+			names: ["Cloak of Displacement"],
+			sources: ["DMG"],
+			effects: [{
+				template: "combatDisadvantage",
+				target: "attacksAgainst",
+				name: "Displacement",
+				suppressOnDamageUntilTurnStart: true,
+				suppressWhenImmobile: true,
+				suppressWhileIncapacitated: true,
+				suppressionConditions: ["Restrained"],
+				suppressionLabel: "Unable to move (external effect)",
+			}],
+		},
+		{
+			names: ["Cloak of Displacement"],
+			sources: ["XDMG"],
+			effects: [{
+				template: "combatDisadvantage",
+				target: "attacksAgainst",
+				name: "Displacement",
+				suppressOnDamageUntilTurnStart: true,
+				suppressWhenImmobile: true,
+				suppressionLabel: "Speed is 0 (external effect)",
+			}],
+		},
+		{
+			names: ["Pearl of Power"],
+			sources: ["DMG"],
+			powers: [{
+				id: "ability:pearl-of-power:daily",
+				name: "Recover Spell Slot",
+				kind: "ability",
+				actionType: "action",
+				effectType: "slotRecovery",
+				slotRecovery: {maxLevel: 3, convertHigher: true},
+				requiresEquipped: false,
+				usesMax: 1,
+				usesKey: "daily:derived:pearl-of-power:dmg",
+				usageType: "dawn",
+				invokeLabel: "Recover slot",
+				isReferenceOnly: false,
+				replacesPowerIds: ["reference:pearl-of-power:other", "reference:pearl-of-power:action"],
+				description: "While the attuned pearl is on your person, use an action to recover one expended spell slot. A level 4+ slot becomes a level 3 slot. Once until the next dawn.",
+			}],
+		},
+		{
+			names: ["Pearl of Power"],
+			sources: ["XDMG"],
+			powers: [{
+				id: "ability:pearl-of-power:daily",
+				name: "Recover Spell Slot",
+				kind: "ability",
+				actionType: "action",
+				actionLabel: "Magic action",
+				effectType: "slotRecovery",
+				slotRecovery: {maxLevel: 3},
+				requiresEquipped: false,
+				usesMax: 1,
+				usesKey: "daily:derived:pearl-of-power:xdmg",
+				usageType: "dawn",
+				invokeLabel: "Recover slot",
+				isReferenceOnly: false,
+				replacesPowerIds: ["reference:pearl-of-power:other", "reference:pearl-of-power:action"],
+				description: "While the attuned pearl is on your person, take a Magic action to recover one expended spell slot of level 3 or lower. Once until the next dawn.",
+			}],
+		},
+		{
+			names: ["Winged Boots"],
+			sources: ["DMG"],
+			powers: [{
+				id: "flight:winged-boots",
+				name: "Winged Flight",
+				kind: "toggle",
+				actionType: "other",
+				isToggle: true,
+				effectType: "modifySpeed",
+				modifySpeed: {equal: {fly: "walk"}},
+				timeBank: {maxMinutes: 240, minimumMinutes: 1, recoveryMinutes: 120, recoveryIntervalMinutes: 720},
+				isReferenceOnly: false,
+				description: "Fly at your walking speed from a 240-minute bank. Each flight costs at least 1 minute. Regain 120 minutes for every 720 minutes unused, up to 240. If airborne when flight expires, descend 30 feet per round until landing (resolve position manually).",
+			}],
+		},
+		{
+			names: ["Winged Boots"],
+			sources: ["XDMG"],
+			powers: [{
+				id: "flight:winged-boots",
+				name: "Winged Flight",
+				kind: "ability",
+				actionType: "action",
+				actionLabel: "Magic action",
+				effectType: "modifySpeed",
+				modifySpeed: {static: {fly: 30}},
+				durationMinutes: 60,
+				chargesCost: 1,
+				rechargeOnRest: false,
+				isReferenceOnly: false,
+				invokeLabel: "Activate flight",
+				replacesPowerIds: ["reference:winged-boots:other", "reference:winged-boots:action"],
+				description: "Take a Magic action and spend 1 charge to gain a 30-foot Fly Speed for 60 minutes. Regain 1d4 charges at declared dawn, not merely on a rest. If airborne when flight expires, descend 30 feet per round until landing (resolve position manually).",
+			}],
+		},
 		{
 			names: ["Goggles of Night"],
 			sources: ["DMG", "XDMG"],
@@ -44412,6 +44639,26 @@ class CharacterSheetState {
 			sources: ["XDMG"],
 			effects: [{template: "skillBonus", skill: "sleightofhand", value: 5, name: "Thievery"}],
 		},
+		{
+			names: ["Eyes of the Eagle"],
+			sources: ["DMG", "XDMG"],
+			effects: [{template: "skillAdvantage", skill: "perception", name: "Eagle Sight", conditional: "when relying on sight"}],
+		},
+		{
+			names: ["Weapon of Warning"],
+			weaponNameSuffix: " of Warning",
+			sources: ["DMG"],
+			effects: [
+				{template: "initiativeAdvantage", name: "Warning"},
+				{template: "conditionImmunity", condition: "surprised", name: "Warning", unlessIncapacitated: true},
+			],
+		},
+		{
+			names: ["Weapon of Warning"],
+			weaponNameSuffix: " of Warning",
+			sources: ["XDMG"],
+			effects: [{template: "initiativeAdvantage", name: "Supernatural Readiness", conditional: "while this weapon is within your reach"}],
+		},
 	]);
 
 	/**
@@ -44425,7 +44672,11 @@ class CharacterSheetState {
 		const name = String(item.name).toLowerCase();
 		const source = String(item.source).toLowerCase();
 		for (const definition of CharacterSheetState.ITEM_MECHANIC_REGISTRY) {
-			if (!definition.names.some(it => it.toLowerCase() === name)) continue;
+			const identity = String(item._variantName || name).toLowerCase();
+			const isNamedMatch = definition.names.some(it => it.toLowerCase() === identity);
+			const isWeaponFamilyMatch = !item._variantName && definition.weaponNameSuffix
+				&& CharacterSheetItemUtils.isWeapon(item) && name.endsWith(definition.weaponNameSuffix.toLowerCase());
+			if (!isNamedMatch && !isWeaponFamilyMatch) continue;
 			if (definition.sources?.length && !definition.sources.some(it => it.toLowerCase() === source)) continue;
 			for (const effect of definition.effects || []) {
 				const factory = CharacterSheetState.ITEM_MECHANIC_TEMPLATES[effect.template];
@@ -44989,6 +45240,7 @@ class CharacterSheetState {
 	 */
 	_normalizeItemPowers (item) {
 		if (!item) return [];
+		const curatedPowers = CharacterSheetState.getItemCuratedMechanics(item).powers;
 		const powers = [];
 		const addPower = power => {
 			if (!power?.name) return;
@@ -45261,7 +45513,7 @@ class CharacterSheetState {
 
 		const explicit = [
 			...(Array.isArray(item.itemPowers) ? item.itemPowers : []),
-			...CharacterSheetState.getItemCuratedMechanics(item).powers,
+			...curatedPowers,
 		];
 		for (const [ix, light] of (item.light || []).entries()) {
 			addPower({
@@ -45281,7 +45533,9 @@ class CharacterSheetState {
 			});
 		}
 		const explicitReferenceIds = new Set();
+		const replacedPowerIds = new Set(curatedPowers.flatMap(power => power.replacesPowerIds || []));
 		for (const power of explicit) {
+			if (replacedPowerIds.has(power.id)) continue;
 			const id = addPower(power);
 			if (power.isReferenceOnly === true && id) explicitReferenceIds.add(id);
 		}
@@ -45291,7 +45545,7 @@ class CharacterSheetState {
 		for (const power of nonSpell) {
 			if ((power.chargesCost || power.usesMax || power.isDestructive) && !explicitReferenceIds.has(power.id)) power.isReferenceOnly = false;
 		}
-		return powers;
+		return powers.filter(power => !replacedPowerIds.has(power.id));
 	}
 
 	/**
@@ -45489,30 +45743,37 @@ class CharacterSheetState {
 				if (power.activationFingerprint && usableFingerprints.has(`${item.id}|${power.activationFingerprint}`)) continue;
 				const requiresEquipped = power.requiresEquipped !== false;
 				const isActive = (!requiresEquipped || !!item.equipped) && (!item.requiresAttunement || !!item.attuned);
-				const isTogglingOff = !!power.isToggle && !!item.itemPowerStates?.[power.id]?.active;
+				const timing = power.timeBank || power.durationMinutes ? this._getItemPowerTiming(item, power) : null;
+				const isPowerActive = timing ? timing.isActive : !!item.itemPowerStates?.[power.id]?.active;
+				const isTogglingOff = !!power.isToggle && isPowerActive;
 				if (activeOnly && !isActive) continue;
 				const chargesCurrent = item.chargesCurrent ?? item.charges ?? 0;
 				const usesCurrent = power.usesMax
 					? item.itemPowerUses?.[power.usesKey] ?? power.usesMax
 					: null;
 				const resource = power.resourceName ? this.getResource(power.resourceName) : null;
+				const recoveryOptions = power.slotRecovery ? this._getItemSlotRecoveryOptions(power) : null;
 				const unavailableReason = power.isReferenceOnly
 					? "Rules reference only; resolve this effect manually."
 					: requiresEquipped && !item.equipped
 						? "Equip this item to use its powers."
 						: item.requiresAttunement && !item.attuned
 							? "Attune to this item to use its powers."
-							: !isTogglingOff && power.chargesCost > chargesCurrent
-								? `Requires ${power.chargesCost} charge${power.chargesCost === 1 ? "" : "s"}; ${chargesCurrent} remaining.`
-								: !isTogglingOff && power.usesMax && usesCurrent <= 0
-									? `${power.name} has no uses remaining.`
-									: !isTogglingOff && power.usageType === "resource" && !power.resourceName
-										? "This power has no resource name configured."
-										: !isTogglingOff && power.resourceName && !resource
-											? `Resource "${power.resourceName}" is unavailable.`
-											: !isTogglingOff && resource && resource.current < (power.resourceCost ?? 1)
-												? `Requires ${power.resourceCost ?? 1} ${power.resourceName}; ${resource.current} remaining.`
-												: null;
+							: !isTogglingOff && power.timeBank && timing.minutesRemaining <= 0
+								? "No flight time remaining. Declare unused game time to restore the bank."
+								: recoveryOptions && !recoveryOptions.length
+									? "No eligible expended spell slot can be recovered."
+									: !isTogglingOff && power.chargesCost > chargesCurrent
+										? `Requires ${power.chargesCost} charge${power.chargesCost === 1 ? "" : "s"}; ${chargesCurrent} remaining.`
+										: !isTogglingOff && power.usesMax && usesCurrent <= 0
+											? `${power.name} has no uses remaining.`
+											: !isTogglingOff && power.usageType === "resource" && !power.resourceName
+												? "This power has no resource name configured."
+												: !isTogglingOff && power.resourceName && !resource
+													? `Resource "${power.resourceName}" is unavailable.`
+													: !isTogglingOff && resource && resource.current < (power.resourceCost ?? 1)
+														? `Requires ${power.resourceCost ?? 1} ${power.resourceName}; ${resource.current} remaining.`
+														: null;
 				out.push({
 					...power,
 					itemId: item.id,
@@ -45524,7 +45785,9 @@ class CharacterSheetState {
 					usesCurrent,
 					resourceCurrent: resource?.current ?? null,
 					resourceMax: resource?.max ?? null,
-					isActive: isTogglingOff,
+					isActive: isPowerActive,
+					...(timing ? {minutesRemaining: timing.minutesRemaining, flightMinutesRemaining: timing.flightMinutesRemaining} : {}),
+					...(recoveryOptions ? {recoveryOptions} : {}),
 					recharge: item.recharge || null,
 					isAvailable: !unavailableReason,
 					unavailableReason,
@@ -45681,6 +45944,90 @@ class CharacterSheetState {
 		return this.getItemPowers().find(power => power.itemId === itemId && power.id === powerId) || null;
 	}
 
+	_getItemSlotRecoveryOptions (power) {
+		if (!power.slotRecovery || this._isCompanionSlotRecoveryBlocked()) return [];
+		const {maxLevel, convertHigher} = power.slotRecovery;
+		const options = Object.entries(this.getSpellSlots()).map(([level, slot]) => ({pool: "ordinary", level: Number(level), ...slot}));
+		const pact = this.getPactSlots();
+		if (pact.max > 0) options.push({pool: "pact", ...pact});
+		return options.filter(slot => slot.level >= 1 && slot.level <= 9 && slot.current + (slot.recoveredAsLower || 0) < slot.max
+			&& (slot.level <= maxLevel || convertHigher))
+			.map(slot => ({
+				...slot,
+				recoveredLevel: Math.min(slot.level, maxLevel),
+				recoveredPool: slot.level > maxLevel ? "ordinary" : slot.pool,
+			}));
+	}
+
+	_getItemPowerTiming (item, power, {stop = false} = {}) {
+		const minute = this.getGameTimeMinutes();
+		const saved = item.itemPowerStates?.[power.id] || {};
+		if (!power.timeBank) {
+			const expiresMinute = Number.isSafeInteger(saved.expiresMinute) ? saved.expiresMinute : 0;
+			const isActive = !!saved.active && expiresMinute > minute && !stop;
+			const minutesRemaining = isActive ? expiresMinute - minute : 0;
+			return {isActive, minutesRemaining, flightMinutesRemaining: minutesRemaining, state: {...saved, active: isActive}};
+		}
+		const bank = power.timeBank;
+		const storedMinutes = saved.minutesRemaining ?? bank.maxMinutes;
+		let remaining = Number.isSafeInteger(storedMinutes) ? Math.max(0, Math.min(bank.maxMinutes, storedMinutes)) : 0;
+		let unusedSinceMinute = saved.unusedSinceMinute;
+		const startedMinute = saved.startedMinute;
+		const elapsed = Number.isSafeInteger(startedMinute) && startedMinute <= minute ? minute - startedMinute : null;
+		if (saved.active && elapsed != null) {
+			const flightMinutesRemaining = Math.max(0, remaining - elapsed);
+			if (!stop && flightMinutesRemaining > 0) {
+				return {
+					isActive: true,
+					minutesRemaining: Math.max(0, remaining - Math.max(bank.minimumMinutes, elapsed)),
+					flightMinutesRemaining,
+					state: {...saved},
+				};
+			}
+			unusedSinceMinute = stop && flightMinutesRemaining > 0 ? minute : startedMinute + remaining;
+			remaining = Math.max(0, remaining - Math.max(bank.minimumMinutes, elapsed));
+		}
+		if (Number.isSafeInteger(unusedSinceMinute) && unusedSinceMinute <= minute) {
+			const intervals = Math.floor((minute - unusedSinceMinute) / bank.recoveryIntervalMinutes);
+			remaining = Math.min(bank.maxMinutes, remaining + intervals * bank.recoveryMinutes);
+			unusedSinceMinute += intervals * bank.recoveryIntervalMinutes;
+		}
+		return {
+			isActive: false,
+			minutesRemaining: remaining,
+			flightMinutesRemaining: 0,
+			state: {active: false, minutesRemaining: remaining, unusedSinceMinute: unusedSinceMinute ?? minute},
+		};
+	}
+
+	isItemSpeedPowerActive (item, power) {
+		if (!item.equipped || (item.requiresAttunement && !item.attuned) || power.isReferenceOnly) return false;
+		if (power.timeBank || power.durationMinutes) return this._getItemPowerTiming(item, power).isActive;
+		return !!item.itemPowerStates?.[power.id]?.active;
+	}
+
+	static mergeItemSpeedModifications (target, modifiers) {
+		for (const [type, value] of Object.entries(modifiers?.bonus || {})) target.bonus[type] = (target.bonus[type] || 0) + value;
+		for (const [type, value] of Object.entries(modifiers?.static || {})) target.static[type] = Math.max(target.static[type] || 0, value);
+		Object.assign(target.equal, modifiers?.equal);
+		for (const [type, value] of Object.entries(modifiers?.multiply || {})) target.multiply[type] = Math.max(target.multiply[type] || 1, value);
+	}
+
+	_advanceItemPowerTime () {
+		const updated = [];
+		for (const row of this._data.inventory || []) {
+			for (const power of row.item?.itemPowers || []) {
+				const saved = row.item.itemPowerStates?.[power.id];
+				if (!saved || (!power.timeBank && !power.durationMinutes)) continue;
+				const timing = this._getItemPowerTiming(row.item, power);
+				if (JSON.stringify(saved) === JSON.stringify(timing.state)) continue;
+				row.item.itemPowerStates[power.id] = timing.state;
+				updated.push({itemId: row.id, powerId: power.id, expired: !!saved.active && !timing.isActive});
+			}
+		}
+		return updated;
+	}
+
 	/**
 	 * Display-only projection of active item speed powers. Speed applies the first
 	 * speed power on an equipped, attuned-if-required item; the status must follow
@@ -45688,9 +46035,9 @@ class CharacterSheetState {
 	 */
 	getActiveSpeedItemPowers () {
 		return this.getItems().flatMap(item => {
-			if (!item.equipped || (item.requiresAttunement && !item.attuned) || !item.modifySpeed) return [];
 			const power = item.itemPowers?.find(it => it.effectType === "modifySpeed");
-			if (!power?.id || !power.isToggle || power.isReferenceOnly || !item.itemPowerStates?.[power.id]?.active) return [];
+			if (!item.equipped || (item.requiresAttunement && !item.attuned) || !(item.modifySpeed || power?.modifySpeed)) return [];
+			if (!power?.id || !this.isItemSpeedPowerActive(item, power)) return [];
 			return [{
 				itemId: item.id,
 				itemName: item.name,
@@ -45705,7 +46052,7 @@ class CharacterSheetState {
 	 * Atomically validate and consume an item power's resource.
 	 * Spell/result resolution remains with the calling UI, but charge mutation has one owner.
 	 */
-	invokeItemPower (itemId, powerId, {confirmed = false, chargesCost = null, efaArmorer = null} = {}) {
+	invokeItemPower (itemId, powerId, {confirmed = false, chargesCost = null, efaArmorer = null, slotRecovery = null} = {}) {
 		const power = this.getItemPower(itemId, powerId);
 		if (!power) return {ok: false, reason: "Item power not found."};
 		if (!power.isAvailable) return {ok: false, reason: power.unavailableReason};
@@ -45734,6 +46081,13 @@ class CharacterSheetState {
 		if (power.isDestructive && !confirmed && !isDeactivating) return {ok: false, needsConfirmation: true, power};
 		const entry = this._findInventoryRow(itemId);
 		if (!entry?.item) return {ok: false, reason: "Item not found."};
+		let recoveredSlot = null;
+		if (power.slotRecovery) {
+			recoveredSlot = power.recoveryOptions.find(slot => slot.pool === slotRecovery?.pool && slot.level === slotRecovery?.level);
+			if (!recoveredSlot || slotRecovery?.onPerson !== true) {
+				return {ok: false, reason: "Choose an eligible expended spell slot and confirm the pearl is on your person."};
+			}
+		}
 		const selectedChargesCost = isDeactivating ? 0 : chargesCost == null ? power.chargesCost : Number(chargesCost);
 		if (!isDeactivating && chargesCost != null && (!Number.isInteger(selectedChargesCost) || selectedChargesCost < (power.chargesCost || 0))) {
 			return {ok: false, reason: `Choose at least ${power.chargesCost || 0} charges for ${power.name}.`};
@@ -45750,12 +46104,37 @@ class CharacterSheetState {
 		if (!isDeactivating && power.resourceName && !this.useResourceCharge(power.resourceName, power.resourceCost ?? 1)) {
 			return {ok: false, reason: `Not enough ${power.resourceName} for ${power.name}.`};
 		}
+		if (recoveredSlot) {
+			const {recoveredPool, recoveredLevel} = recoveredSlot;
+			if (recoveredSlot.level > recoveredLevel) {
+				const sourceSlot = recoveredSlot.pool === "pact"
+					? this._data.spellcasting.pactSlots
+					: this._data.spellcasting.spellSlots[recoveredSlot.level];
+				sourceSlot.recoveredAsLower = (sourceSlot.recoveredAsLower || 0) + 1;
+			}
+			if (recoveredPool === "pact") this.setPactSlotsCurrent(this.getPactSlots().current + 1);
+			else {
+				this._data.spellcasting.spellSlots[recoveredLevel] ||= {current: 0, max: 0};
+				this.setSpellSlotCurrent(recoveredLevel, this.getSpellSlotsCurrent(recoveredLevel) + 1, {isAllowAboveMax: true});
+			}
+		}
 		if (selectedChargesCost) entry.item.chargesCurrent = currentCharges - selectedChargesCost;
 		if (!isDeactivating && power.usesMax) {
 			entry.item.itemPowerUses ||= {};
 			entry.item.itemPowerUses[power.usesKey] = usesCurrent - 1;
 		}
-		if (power.isToggle) {
+		if (power.timeBank || power.durationMinutes) {
+			entry.item.itemPowerStates ||= {};
+			const timing = this._getItemPowerTiming(entry.item, power, {stop: isDeactivating});
+			entry.item.itemPowerStates[power.id] = isDeactivating
+				? timing.state
+				: {
+					active: true,
+					...(power.timeBank
+						? {minutesRemaining: timing.minutesRemaining, startedMinute: this.getGameTimeMinutes()}
+						: {expiresMinute: this.getGameTimeMinutes() + power.durationMinutes}),
+				};
+		} else if (power.isToggle) {
 			entry.item.itemPowerStates ||= {};
 			entry.item.itemPowerStates[power.id] = {active: !isDeactivating};
 		}
@@ -45767,7 +46146,11 @@ class CharacterSheetState {
 			usesCurrent: power.usesMax ? entry.item.itemPowerUses?.[power.usesKey] ?? power.usesMax : null,
 			resourceCurrent: power.resourceName ? this.getResource(power.resourceName)?.current ?? null : null,
 			chargesCost: selectedChargesCost,
-			isActive: power.isToggle ? !isDeactivating : power.isActive,
+			isActive: power.isToggle || power.durationMinutes ? !isDeactivating : power.isActive,
+			...(recoveredSlot ? {
+				recoveredSlot,
+				message: `Recovered one level ${recoveredSlot.recoveredLevel} ${recoveredSlot.recoveredPool === "pact" ? "Pact " : ""}spell slot${recoveredSlot.level > recoveredSlot.recoveredLevel ? ` from an expended level ${recoveredSlot.level} slot` : ""}.`,
+			} : {}),
 			destroyed: !!power.isDestructive && !isDeactivating,
 		};
 		if (power.isDestructive && !isDeactivating) this.removeItem(itemId);
@@ -45781,8 +46164,9 @@ class CharacterSheetState {
 			if (!item?.itemPowers?.length) continue;
 			for (const power of item.itemPowers) {
 				if (!power.usesMax || !power.usesKey) continue;
-				const shouldRestore = power.usageType === "rest"
-					|| (power.usageType === "daily" && restType === "long");
+				const shouldRestore = (power.usageType === "rest" && ["short", "long"].includes(restType))
+					|| (power.usageType === "daily" && restType === "long")
+					|| (power.usageType === "dawn" && restType === "dawn");
 				if (!shouldRestore) continue;
 				if (!item.itemPowerUses) item.itemPowerUses = {};
 				if ((item.itemPowerUses[power.usesKey] ?? power.usesMax) < power.usesMax) restored++;
@@ -46583,11 +46967,9 @@ class CharacterSheetState {
 			// waiver immediately; a new stone can start a waiver for a host already held.
 			this.reconcileIounHosts();
 
-			// Register any custom-item effects (Bug #8) if the item is active on add
+			// Reconcile both equipped and explicitly carried item effects.
 			const _addedWrapper = this._data.inventory[this._data.inventory.length - 1];
-			if (this._isItemEffectsActive(_addedWrapper)) {
-				this._registerItemEffects(_addedWrapper);
-			}
+			this._registerItemEffects(_addedWrapper);
 
 			if (equipped) this.syncEquippedAcState();
 
@@ -47272,7 +47654,7 @@ class CharacterSheetState {
 		// id / quantity / equipped / starred / note are intentionally left untouched on the wrapper
 
 		// Re-register the NEW payload's effects if the item is currently active.
-		if (this._isItemEffectsActive(wrapper)) this._registerItemEffects(wrapper);
+		this._registerItemEffects(wrapper);
 
 		this._recalculateItemBonuses();
 		if (wrapper.equipped) this.syncEquippedAcState();
@@ -47299,8 +47681,9 @@ class CharacterSheetState {
 		const states = inventoryRow?.item?.itemPowerStates;
 		if (!states) return;
 		for (const power of inventoryRow.item.itemPowers || []) {
-			if (power.isToggle && power.effectType === "modifySpeed" && states[power.id]?.active) {
-				states[power.id].active = false;
+			if (power.effectType === "modifySpeed" && states[power.id]?.active) {
+				if (power.timeBank || power.durationMinutes) states[power.id] = this._getItemPowerTiming(inventoryRow.item, power, {stop: true}).state;
+				else if (power.isToggle) states[power.id].active = false;
 			}
 		}
 	}
@@ -47314,14 +47697,13 @@ class CharacterSheetState {
 			if (!equipped && item.item?._summonedSpell?.status === "held") item.item._summonedSpell.status = "released";
 			if (!equipped) this._deactivateItemSpeedPowers(item);
 			const isActive = this._isItemProficienciesActive(item);
-			// Apply or remove proficiencies + item effects if activation state changed
+			// Proficiencies are equipped-only; each effect checks its own activation gate.
 			if (!wasActive && isActive) {
 				this._applyItemProficiencies(itemId);
-				this._registerItemEffects(item);
 			} else if (wasActive && !isActive) {
 				this._removeItemProficiencies(itemId);
-				this._unregisterItemEffects(itemId);
 			}
+			this._registerItemEffects(item);
 			// Refresh derived armor/shield-upgrade conditional modifiers (equip state changed).
 			this.syncEquippedAcState();
 			this._recalculateEquipmentModifiers();
@@ -47354,7 +47736,7 @@ class CharacterSheetState {
 			invItem.equipped = true;
 
 			// Apply item effects now that it is equipped (if attunement gate also satisfied)
-			if (this._isItemEffectsActive(invItem)) this._registerItemEffects(invItem);
+			this._registerItemEffects(invItem);
 			// Refresh derived armor/shield-upgrade conditional modifiers.
 			this.syncEquippedAcState();
 			this._recalculateEquipmentModifiers();
@@ -47387,8 +47769,8 @@ class CharacterSheetState {
 			// it out of its setting — otherwise the host keeps its +1 for a dormant stone.
 			const host = this.getIounHostOfStone(itemId);
 			if (host) this.unsetIounStone(host.id, itemId);
-			// Remove any effects the item was contributing while equipped
-			this._unregisterItemEffects(itemId);
+			// Remove equipped-only effects while retaining explicit carried effects.
+			this._registerItemEffects(item);
 			// Refresh derived armor/shield-upgrade conditional modifiers (now unequipped).
 			this.syncEquippedAcState();
 			this._recalculateEquipmentModifiers();
@@ -47408,11 +47790,10 @@ class CharacterSheetState {
 			// Apply or remove proficiencies + item effects if activation state changed
 			if (!wasActive && isActive) {
 				this._applyItemProficiencies(itemId);
-				this._registerItemEffects(item);
 			} else if (wasActive && !isActive) {
 				this._removeItemProficiencies(itemId);
-				this._unregisterItemEffects(itemId);
 			}
+			this._registerItemEffects(item);
 			this._data.hp.current = Math.min(this._data.hp.current, this.getMaxHp());
 			this._recalculateItemBonuses();
 			// Bonding or unbonding a stone can start or end a host's attunement waiver, and an
@@ -47562,9 +47943,20 @@ class CharacterSheetState {
 	 */
 	static itemRechargesOnRest (item, restType) {
 		if (!item?.charges || !item?.recharge) return false;
+		if ([...(item.itemPowers || []), ...CharacterSheetState.getItemCuratedMechanics(item).powers].some(power => power.rechargeOnRest === false)) return false;
 		if (restType === "long") return ["restLong", "dawn", "dusk", "midnight"].includes(item.recharge);
 		if (restType === "short") return item.recharge === "restShort";
 		return false;
+	}
+
+	/**
+	 * Declare dawn explicitly; a rest or elapsed duration does not imply sunrise.
+	 */
+	onDawn () {
+		return {
+			itemRecharges: this._rechargeItems("dawn"),
+			itemPowerUsesRestored: this.restoreItemPowerUses("dawn"),
+		};
 	}
 
 	/**
@@ -59134,6 +59526,7 @@ class CharacterSheetState {
 	 * @returns {Array<{type: string, amount?: number, source: string}>} the effects applied, for UI feedback
 	 */
 	applyTurnStartEffects () {
+		this.resetItemCombatEffectsAtTurnStart();
 		const effects = this.getTurnStartEffects();
 		const applied = [];
 		// An armed-but-unspent bonus lapses once its "before the end of your next
@@ -60228,7 +60621,7 @@ class CharacterSheetState {
 
 	static _getTrueNameWeaponTier (item) {
 		if (String(item?.source || "").toLowerCase() !== "illriggerrevised") return null;
-		if (!["M", "R", "weapon"].includes(item.type) && !item.weaponCategory) return null;
+		if (!["M", "R", "weapon"].includes(item.type?.split("|")[0]) && !item.weaponCategory) return null;
 		const match = item._variantName
 			? /^(?:\+([123]) )?True Name$/i.exec(item._variantName)
 			: /^(?:\+([123]) )?True Name(?: |$)/i.exec(item.name || "");
@@ -69027,8 +69420,16 @@ class CharacterSheetState {
 		const base = [...this._data.conditionImmunities];
 		const stateConditionImmunities = this._getConditionImmunitiesFromStates();
 		const itemConditionImmunities = (this._data.itemDefenses?.conditionImmune || []).map(d => d.type);
-		const combined = new Set([...base, ...stateConditionImmunities, ...itemConditionImmunities]);
+		const combined = new Set([...base, ...stateConditionImmunities, ...itemConditionImmunities, ...this._getConditionalItemConditionImmunities()]);
 		return [...combined];
+	}
+
+	_getConditionalItemConditionImmunities () {
+		if (this.isIncapacitated() || this._isGenuinelyUnconscious()) return [];
+		return (this._data.inventory || []).flatMap(row => (row.item?.effects || [])
+			.filter(effect => effect.type?.startsWith("conditionImmunity:")
+				&& effect.unlessIncapacitated && this._isItemEffectsActive(row, effect))
+			.map(effect => effect.type.slice("conditionImmunity:".length)));
 	}
 
 	/**
@@ -69384,7 +69785,8 @@ class CharacterSheetState {
 		// gating (e.g. Intransigent: charmed immunity only while you are conscious).
 		const hasBaseImmunity = this._isStaticConditionImmunityActive(condName);
 
-		return hasBaseImmunity || this.hasConditionImmunityFromStates(condName);
+		return hasBaseImmunity || this.hasConditionImmunityFromStates(condName)
+			|| this._getConditionalItemConditionImmunities().includes(condName);
 	}
 
 	/**
@@ -70458,6 +70860,8 @@ class CharacterSheetState {
 			return true;
 		}
 		if (effectType.startsWith("conditionImmunity:")) {
+			// Live conditional immunities must not become permanent defensive-array grants.
+			if (effect.unlessIncapacitated) return true;
 			const condition = effectType.replace("conditionImmunity:", "");
 			this.addConditionImmunity(condition);
 			this._trackGrantedDefensiveTrait("conditionImmunities", condition, ctx.sourceFeatureId);
@@ -70850,11 +71254,11 @@ class CharacterSheetState {
 	 * @private
 	 */
 	_isItemProficienciesActive (item) {
-		if (!item?.equipped) return false;
+		if (!item?.equipped || Number(item.quantity ?? 1) <= 0) return false;
 		const efaWeaponId = item?._efaArmorerWeaponId || item?.item?._efaArmorerWeaponId;
 		if (efaWeaponId && !this._isEfaArmorerModelWeaponActive(item)) return false;
 		// requiresAttunement can be on item wrapper or nested item data
-		const requiresAttunement = item.requiresAttunement || item.item?.requiresAttunement;
+		const requiresAttunement = item.requiresAttunement ?? item.item?.requiresAttunement ?? item.item?.reqAttune;
 		if (requiresAttunement && !item.attuned) return false;
 		return true;
 	}
@@ -70992,12 +71396,19 @@ class CharacterSheetState {
 
 	/**
 	 * Whether an item's `effects[]` should currently be applied.
-	 * Equipped AND (does not require attunement OR is attuned) — same gate as item proficiencies.
+	 * Equipped by default; explicitly carried effects do not require wielding.
+	 * Both gates honor quantity and raw or normalized attunement metadata.
 	 * @param {object} invItem - The inventory wrapper (has `.item`, `.equipped`, `.attuned`).
+	 * @param {object|null} effect - Optional per-effect activation metadata.
 	 * @returns {boolean}
 	 * @private
 	 */
-	_isItemEffectsActive (invItem) {
+	_isItemEffectsActive (invItem, effect = null) {
+		if (effect?.activation === "carried") {
+			if (!invItem?.item || Number(invItem.quantity ?? 1) <= 0) return false;
+			const requiresAttunement = invItem.requiresAttunement ?? invItem.item.requiresAttunement ?? invItem.item.reqAttune;
+			return !requiresAttunement || !!invItem.attuned;
+		}
 		return this._isItemProficienciesActive(invItem);
 	}
 
@@ -71343,16 +71754,17 @@ class CharacterSheetState {
 	 * @private
 	 */
 	_registerItemEffects (invItem) {
-		const effects = invItem?.item?.effects;
-		if (!Array.isArray(effects) || !effects.length) return;
+		if (!invItem?.item) return;
 		const itemName = invItem.item?.name || "Item";
 		const sourceId = `item:${invItem.id}`;
 		// Idempotent: clear any prior contribution from THIS item first, so callers that
 		// don't gate on an activation transition (e.g. the equip() alias, or a re-register
 		// after replaceItem) can never double-apply the same item's modifiers.
 		this._unregisterItemEffects(invItem.id);
+		const effects = invItem.item.effects = this._normalizeItemEffects(invItem.item);
 		const hasNote = !!(invItem.item?.entries || invItem.item?.description);
 		for (const effect of effects) {
+			if (!this._isItemEffectsActive(invItem, effect)) continue;
 			// Items support only the source-agnostic catalog families (numeric named-modifiers,
 			// reach, senses, resistances/immunities/etc.). Active-state effect types return false
 			// and are silently skipped (the item modal does not offer them).
@@ -71401,9 +71813,7 @@ class CharacterSheetState {
 			this._unregisterItemEffects(inv.id);
 		}
 		for (const inv of this._data.inventory) {
-			if (this._isItemEffectsActive(inv)) {
-				this._registerItemEffects(inv);
-			}
+			this._registerItemEffects(inv);
 		}
 	}
 

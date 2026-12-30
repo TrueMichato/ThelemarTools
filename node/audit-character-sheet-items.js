@@ -1,15 +1,14 @@
 import fs from "fs";
 import path from "path";
 import {pathToFileURL} from "url";
+import "../js/parser.js";
+import "../js/utils.js";
 
 if (!String.prototype.toTitleCase) {
 	String.prototype.toTitleCase = function () {
 		return this.replace(/\w\S*/g, txt => `${txt.charAt(0).toUpperCase()}${txt.slice(1).toLowerCase()}`);
 	};
 }
-globalThis.Parser ||= {SRC_PHB: "PHB"};
-globalThis.MiscUtil ||= {copyFast: value => structuredClone(value)};
-
 await import("../js/charactersheet/charactersheet-class-utils.js");
 await import("../js/charactersheet/charactersheet-state.js");
 
@@ -56,8 +55,25 @@ function getAttachedSpellKeys (item) {
 	return Object.keys(item.attachedSpells);
 }
 
+function hasMechanicalValue (value) {
+	if (value == null || value === false) return false;
+	if (typeof value === "number") return Number.isFinite(value) && value !== 0;
+	if (typeof value === "string") return !!value.trim() && Number(value) !== 0;
+	if (Array.isArray(value)) return value.some(hasMechanicalValue);
+	if (typeof value === "object") return Object.values(value).some(hasMechanicalValue);
+	return value === true;
+}
+
 export function classifyItem (item) {
 	const fields = [...STRUCTURED_FIELDS].filter(field => item[field] != null);
+	if (item._copy) {
+		return {
+			status: "surfacedOnly",
+			operationalStatus: "unresolvedInheritance",
+			fields,
+			reasons: ["catalog inheritance requires resolution"],
+		};
+	}
 	const unsupportedSpellKeys = getAttachedSpellKeys(item).filter(key => !ATTACHED_SPELL_KEYS.has(key));
 	const text = getEntryText(item.entries);
 	const hasActiveProse = ACTIVATION_RE.test(text);
@@ -73,7 +89,8 @@ export function classifyItem (item) {
 	const curatedMechanics = globalThis.CharacterSheetState.getItemCuratedMechanics(item);
 	const hasCuratedMechanics = curatedMechanics.effects.length || curatedMechanics.powers.length;
 	const schemaProfile = globalThis.CharacterSheetState.getItemSchemaEffectProfile(item);
-	const operationalStructured = schemaProfile.operational.filter(adapter => adapter.countsAsMagicEffect !== false);
+	const operationalStructured = schemaProfile.operational.filter(adapter =>
+		adapter.countsAsMagicEffect !== false && hasMechanicalValue(adapter.value));
 	const operationalDerived = [
 		...effects,
 		...damageRiders,
@@ -347,9 +364,11 @@ function toMarkdown (summary, attachmentPath) {
 		"",
 		`Generated from the in-repo site catalog and concrete magic-variant expansions${attachmentPath ? ", plus all item content in the supplied 5etools site backup" : ", plus TGTT homebrew"}.`,
 		"",
+		"**Static triage, not complete rules verification.** A detected mechanic does not prove that every property works. Zero-valued saved-item defaults do not count as effects. Unresolved `_copy` definitions require catalog resolution; inherited variant templates may be omitted from concrete expansion. Saved inventory state and actual roll consumers need separate checks.",
+		"",
 		"| Status | Items | Share |",
 		"| --- | ---: | ---: |",
-		`| Fully functional | ${summary.status.fullyFunctional} | ${pct(summary.status.fullyFunctional)} |`,
+		`| Mechanic detected (legacy fullyFunctional) | ${summary.status.fullyFunctional} | ${pct(summary.status.fullyFunctional)} |`,
 		`| Surfaced only | ${summary.status.surfacedOnly} | ${pct(summary.status.surfacedOnly)} |`,
 		`| Unsupported | ${summary.status.unsupported} | ${pct(summary.status.unsupported)} |`,
 		`| **Total** | **${summary.total}** | **100%** |`,
@@ -396,10 +415,10 @@ function toMarkdown (summary, attachmentPath) {
 		"",
 		"## Classification contract",
 		"",
-		"- **Fully functional:** production normalization or a downstream structured consumer provides operational mechanics, with no unresolved choice, active clause, or reference-only power detected.",
+		"- **Mechanic detected (legacy fullyFunctional):** production normalization or a known structured consumer recognizes at least one mechanic, with no unresolved choice, active clause, or reference-only power detected. This is not a claim that every rule is implemented.",
 		"- **Surfaced only:** includes partial automation, unresolved choices, bare resources, reference-only powers, and bespoke rules text.",
 		"- **Unsupported:** the entity has an invalid attached-spell shape or neither mechanics nor rules text.",
-		"- Operational sub-statuses distinguish `structuredOperational`, `curatedOperational`, `proseOperational`, `partiallyOperational`, `choiceRequired`, `resourceOnly`, `referenceOnly`, `bespoke`, and `invalidShape`.",
+		"- Operational sub-statuses distinguish `structuredOperational`, `curatedOperational`, `proseOperational`, `partiallyOperational`, `choiceRequired`, `resourceOnly`, `referenceOnly`, `bespoke`, `unresolvedInheritance`, and `invalidShape`.",
 		"",
 		"Run `node node/audit-character-sheet-items.js [5etools-site-backup.json]` to refresh this report.",
 	);
