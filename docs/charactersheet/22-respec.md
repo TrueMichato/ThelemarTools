@@ -68,6 +68,20 @@ Independent background/class/manual overlap and unreceipted legacy languages
 remain preserved. Cancel discards the inner draft; Change Species stages it
 in Respec; only the outer Apply changes the live character.
 
+For species `anyStandard` slots, discovery uses the same **Standard** group
+as the sheet's language picker. With Thelemar priority, Lexalian qualifies;
+Old Common does not. A recorded PHB standard language stays legal in its
+original slot, not as a new option in unrelated slots. Explicit lists,
+fixed languages and the number of picks are unchanged.
+
+For a single unnamed, innate-only `additionalSpells` block with an ability
+choice, Builder offers **Innate Spellcasting Ability** on the species step.
+The choice is separate from ability score increases. It applies when the
+spell unlocks (for example, Wind Caller at level 3) and is recorded as a
+configuration, not a score bonus. A missing choice is not inferred from the
+class or from the first option. Respec edits the recorded ability and
+matching species spells without changing independent copies.
+
 ### Structured acquisition choices
 
 Class choice discovery also uses the existing structured acquisition parser,

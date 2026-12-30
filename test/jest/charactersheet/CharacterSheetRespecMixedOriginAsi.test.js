@@ -105,6 +105,68 @@ function openRespec (state, page) {
 	return respec;
 }
 
+describe("Species origin evidence", () => {
+	it("records an explicit innate-only ability without defaulting a blank choice or changing other grants", () => {
+		const builder = Object.create(CharacterSheetBuilder.prototype);
+		builder.resetSelections();
+		builder._selectedRace = getRace("Firbolg", "MPMM");
+		builder._page = {getSpells: () => ["Detect Magic", "Disguise Self"].map(name => ({name, source: "PHB", level: 1}))};
+		const resolve = () => {
+			builder._state = new CharacterSheetState();
+			builder._applyRacialSpells();
+			return builder._state.getInnateSpells().map(spell => spell.spellcastingAbility);
+		};
+		const select = findAll(builder._renderRacialSpellChoices(builder._selectedRace), node => node.tag === "select")[0];
+		expect(resolve()).toEqual([undefined, undefined]);
+		select.value = "wis";
+		select._handlers.change();
+		expect(resolve()).toEqual(["wis", "wis"]);
+		select.value = "";
+		select._handlers.change();
+		expect(resolve()).toEqual([undefined, undefined]);
+
+		builder._selectedRace.additionalSpells[0].known = {"1": ["light#c"]};
+		expect(builder._renderRacialSpellChoices(builder._selectedRace)).toBeNull();
+		expect(resolve()).toEqual([undefined, undefined]);
+	});
+
+	it("uses the current standard group for each slot without invalidating recorded PHB choices", () => {
+		const {state, page} = build();
+		const standard = ["Common", "Lexalian", "Olympian"];
+		page.getLanguageOptionsGrouped = () => ({standard, homebrew: ["Old Common"], exotic: ["Draconic"]});
+		state.setRace({
+			name: "Linguist",
+			source: "TST",
+			languageProficiencies: [
+				{common: true, anyStandard: 2},
+				{anyStandard: 1},
+				{choose: {from: ["elvish", "dwarvish"], count: 1}},
+			],
+		});
+		state.setBaseRaceUserChoices({selectedLanguages: {0: ["Lexalian", "Gnomish"], 1: ["Old Common"], 2: ["Lexalian"]}});
+		for (const name of ["Common", "Lexalian", "Gnomish", "Old Common"]) state.addLanguage(name);
+		const respec = openRespec(state, page);
+		const languages = () => respec._engine.manifest.base.decisions.filter(row => row.type === "nestedLanguage" && row.provenance.ownerType === "race");
+		const [pair, invalid, restricted] = languages();
+		expect(pair).toMatchObject({status: "resolved", count: 2, selection: ["Lexalian", "Gnomish"]});
+		expect(pair.options).toContain("Gnomish");
+		expect(invalid).toMatchObject({status: "invalid", count: 1, selection: ["Old Common"]});
+		expect(invalid.options).not.toContain("Gnomish");
+		expect(invalid.options).not.toContain("Old Common");
+		expect(restricted).toMatchObject({status: "invalid", options: ["elvish", "dwarvish"]});
+		expect(respec._state.getLanguages()).toContain("Common");
+		standard.splice(1, 1);
+		expect(pair.options).toContain("Lexalian");
+		respec._engine.refreshManifest();
+		expect(languages()[0].status).toBe("invalid");
+		standard.length = 0;
+		respec._engine.refreshManifest();
+		expect(respec._engine.manifest.issues).toContainEqual(expect.objectContaining({
+			code: "missing-choice-catalog", sourcePath: "race.languageProficiencies[1].anyStandard",
+		}));
+	});
+});
+
 function getRepairButton (card) {
 	const find = element => {
 		if (element?.dataset?.respecBackgroundAbilityRepair) return element;

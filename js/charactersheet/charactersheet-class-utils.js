@@ -9260,6 +9260,20 @@ class CharacterSheetClassUtils {
 		return {};
 	}
 
+	// A single innate-only block has no level-one known-spell picker to collect its ability.
+	static getStandaloneInnateAbilityChoices (race) {
+		const block = race?.additionalSpells?.length === 1 ? race.additionalSpells[0] : null;
+		if (!block?.innate || block.name || block.known || block.prepared || block.expanded) return null;
+		const choices = block.ability?.choose;
+		return Array.isArray(choices) && choices.length > 1 && choices.every(ability => Parser.ABIL_ABVS.includes(ability))
+			? choices : null;
+	}
+
+	static getStandaloneInnateAbility (race, selections) {
+		const selected = selections?.[0];
+		return selected && this.getStandaloneInnateAbilityChoices(race)?.includes(selected) ? selected : null;
+	}
+
 	/**
 	 * Check for and add racial spells at the current character level.
 	 * @param {*} state - CharacterSheetState instance
@@ -9790,6 +9804,7 @@ class CharacterSheetClassUtils {
 	static _processRacialInnateSpells (/** @type {*} */ state, /** @type {*} */ spellList, /** @type {*} */ allSpells, /** @type {*} */ sourceName, /** @type {*} */ uses, /** @type {*} */ recharge) {
 		if (!Array.isArray(spellList)) return;
 
+		const spellcastingAbility = CharacterSheetClassUtils.getStandaloneInnateAbility(state.getRace(), state.getBaseRaceUserChoices?.().selectedRacialSpellAbilities);
 		spellList.forEach((/** @type {*} */ spellRef) => {
 			const spellData = CharacterSheetClassUtils._resolveSpellReference(spellRef, allSpells);
 			if (/** @type {*} */ spellData) {
@@ -9807,6 +9822,7 @@ class CharacterSheetClassUtils {
 					uses: atWill ? null : uses,
 					recharge,
 					sourceFeature: sourceName,
+					spellcastingAbility,
 				});
 			}
 		});

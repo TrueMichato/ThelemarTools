@@ -34,15 +34,42 @@ test.describe("Respec workspace", () => {
 			name: "Cantrip repair Bard",
 			background: "Soldier",
 			bgSource: "PHB",
+			speciesChoices: {abilities: ["cha", "dex"], language: "Lexalian", spellAbility: "wis"},
 			startingSpellPicks: {
 				spells: ["Cure Wounds", "Dissonant Whispers", "Faerie Fire", "Healing Word"]
 					.map(name => ({name, source: "XPHB"})),
 				cantrips: ["Mage Hand", "Vicious Mockery"].map(name => ({name, source: "XPHB"})),
 			},
 		});
+		const expectOrigin = async (hasWindCaller: boolean) => {
+			const live = await charSheet.getRespecLiveJson();
+			expect(live).toMatchObject({
+				race: {name: "Aarakocra", source: "MPMM"},
+				background: {name: "Soldier", source: "PHB"},
+				abilityBonuses: {cha: 2, dex: 1, wis: 0},
+				languages: expect.arrayContaining(["Common", "Lexalian"]),
+				characterBase: {
+					decisions: expect.arrayContaining([
+						expect.objectContaining({label: "Species Ability Distribution", status: "resolved", selection: expect.objectContaining({weights: [2, 1]})}),
+						expect.objectContaining({label: "Species Ability +2", status: "resolved", selection: "cha"}),
+						expect.objectContaining({label: "Species Ability +1", status: "resolved", selection: "dex"}),
+						expect.objectContaining({type: "nestedLanguage", status: "resolved", selection: ["Lexalian"]}),
+						expect.objectContaining({label: "Spellcasting Ability", status: "resolved", selection: "wis"}),
+					]),
+				},
+			});
+			const grant = {spellcasting: {innateSpells: expect.arrayContaining([
+				expect.objectContaining({name: "Gust of Wind", sourceFeature: "Aarakocra", spellcastingAbility: "wis"}),
+			])}};
+			if (hasWindCaller) expect(live).toMatchObject(grant);
+			else expect(live).not.toMatchObject(grant);
+		};
+		await expectOrigin(false);
 		await levelUpTo(page, 4, {subclassName: "College of Valor", subclassSource: "TGTT-2024"});
+		await expectOrigin(true);
 		const {first, displaced} = await charSheet.prepareSavedBardCantripRepairFixture();
 		await charSheet.reloadCharacterSheet();
+		await expectOrigin(true);
 		await charSheet.openRespec();
 		expect(await charSheet.getRespecBlockingDecisions()).toEqual([]);
 		const blocked = await charSheet.getRespecUnresolvedDecisions();
@@ -74,6 +101,7 @@ test.describe("Respec workspace", () => {
 		expect(staged.owners[`${first.name}|${first.source}`.toLowerCase()]).toHaveLength(1);
 		await charSheet.applyRespecDraft();
 		await charSheet.reloadCharacterSheet();
+		await expectOrigin(true);
 		await charSheet.openRespec();
 		const saved = await charSheet.getBardCantripRepairSnapshot();
 		expect(saved.errors).toEqual([]);

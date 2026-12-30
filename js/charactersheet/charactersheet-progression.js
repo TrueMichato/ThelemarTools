@@ -1758,6 +1758,7 @@ class CharacterSheetProgression {
 					});
 				});
 			});
+			let standardLanguages;
 			descriptors.forEach((descriptor, slot) => {
 				if (!originAbilityIsOwned && descriptor.kind === "ability"
 					&& String(descriptor.sourcePath || "").startsWith(`${originType}.ability[`)) return;
@@ -1766,19 +1767,10 @@ class CharacterSheetProgression {
 						&& descriptor.kind === "ability"
 						&& String(descriptor.sourcePath || "").startsWith(`${originType}.ability[`)
 				) return;
-				if (descriptor.required
-						&& !descriptor.options?.length
-						&& descriptor.rules?.optionSource?.kind !== "filter") {
-					issues.push({
-						level: 0,
-						severity: "error",
-						code: "missing-choice-catalog",
-						message: `No legal origin choice catalog is available for ${descriptor.label} on ${entity.name || "unknown entity"} (${descriptor.sourcePath}).`,
-						sourcePath: descriptor.sourcePath,
-						ownerUid: originUid,
-					});
-				}
-				const type = CharacterSheetProgression.getDecisionTypeForDescriptor(descriptor);
+				const isInnateAbility = descriptor.sourcePath === "race.additionalSpells[0].ability"
+					&& CharacterSheetClassUtils.getStandaloneInnateAbilityChoices(entity) != null;
+				const type = isInnateAbility ? "nestedConfiguration" : CharacterSheetProgression.getDecisionTypeForDescriptor(descriptor);
+				if (isInnateAbility) descriptor.rules = {...descriptor.rules, spellcastingAbilityChoice: true, spellMode: "innate"};
 				const key = CharacterSheetProgression.getOriginSemanticKey({
 					originType,
 					originUid,
@@ -1810,15 +1802,36 @@ class CharacterSheetProgression {
 					&& storedDecision?.selection && !Array.isArray(storedDecision.selection)
 					&& typeof storedDecision.selection === "object"
 					&& Object.keys(storedDecision.selection).every(key => /^\d+$/.test(key));
-				const selectedFallback = hasOwnerQualifiedRaceAbilityChoices || hasCompleteRaceAbilityChoices
-					? selected
-					: (hasGroupedRaceSelection
-						? CharacterSheetProgression._getRaceProficiencySelection(descriptor, {selectedLanguages: storedDecision.selection})
-						: storedDecision?.selection) ?? originSelection ?? selected ??
-					choices?.[`selected${descriptor.kind[0].toUpperCase()}${descriptor.kind.slice(1)}s`] ??
-					(descriptor.kind === "ability" && descriptor.sourcePath.includes("additionalSpells")
-						? descriptor.options?.[0]
-						: null);
+				const recordedSelection = hasGroupedRaceSelection
+					? CharacterSheetProgression._getRaceProficiencySelection(descriptor, {selectedLanguages: storedDecision.selection})
+					: storedDecision?.selection;
+				const selectedFallback = isInnateAbility
+					? selected ?? recordedSelection ?? null
+					: hasOwnerQualifiedRaceAbilityChoices || hasCompleteRaceAbilityChoices
+						? selected
+						: recordedSelection ?? originSelection ?? selected ??
+							choices?.[`selected${descriptor.kind[0].toUpperCase()}${descriptor.kind.slice(1)}s`] ??
+							(descriptor.kind === "ability" && descriptor.sourcePath.includes("additionalSpells") ? descriptor.options?.[0] : null);
+				if (descriptor.kind === "language" && /^race\.languageProficiencies\[\d+\]\.anyStandard$/.test(descriptor.sourcePath)
+					&& page?.getLanguageOptionsGrouped) {
+					standardLanguages ??= page.getLanguageOptionsGrouped().standard || [];
+					// Keep previously legal PHB picks in their own slot, not every other species picker.
+					const recorded = new Set([selectedFallback].flat().map(CharacterSheetProgression._normalize));
+					const legacy = descriptor.options.filter(name =>
+						!standardLanguages.includes(name) && recorded.has(CharacterSheetProgression._normalize(name)));
+					descriptor.options = [...standardLanguages, ...legacy];
+					descriptor.rules.optionSource.values = descriptor.options;
+				}
+				if (descriptor.required && !descriptor.options?.length && descriptor.rules?.optionSource?.kind !== "filter") {
+					issues.push({
+						level: 0,
+						severity: "error",
+						code: "missing-choice-catalog",
+						message: `No legal origin choice catalog is available for ${descriptor.label} on ${entity.name || "unknown entity"} (${descriptor.sourcePath}).`,
+						sourcePath: descriptor.sourcePath,
+						ownerUid: originUid,
+					});
+				}
 				const isDistinctRaceAbilityChoice = descriptor.kind !== "ability"
 					|| originType !== "race"
 					|| !Array.isArray(selectedFallback)
