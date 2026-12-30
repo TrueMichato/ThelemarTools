@@ -6474,7 +6474,6 @@ class CharacterSheetState {
 		for (const state of [...(this._data.activeStates || [])]) {
 			if (state.effectOwnerId !== actorId || (concentrationOnly && !state.concentration)) continue;
 			if (concentrationSpellNames && !concentrationSpellNames.includes(state.spellName || state.name)) continue;
-			for (const condition of state.grantsConditions || []) this.removeCondition(condition);
 			this.removeActiveState(state.id);
 		}
 		this._data.companions = (this._data.companions || []).filter(companion =>
@@ -52152,17 +52151,18 @@ class CharacterSheetState {
 		};
 	}
 
+	_matchesCondition (condition, {name, source}) {
+		const normalized = this._normalizeCondition(condition);
+		return normalized.name.toLowerCase() === name.toLowerCase() && normalized.source === source;
+	}
+
 	/**
 	 * Remove a condition and its effects
 	 * @param {string|object} condition - The condition name or {name, source} object
 	 */
 	removeCondition (condition) {
 		const condObj = this._normalizeCondition(condition);
-		this._data.conditions = this._data.conditions.filter(c => {
-			const cObj = this._normalizeCondition(c);
-			return !(cObj.name.toLowerCase() === condObj.name.toLowerCase()
-				&& cObj.source === condObj.source);
-		});
+		this._data.conditions = this._data.conditions.filter(c => !this._matchesCondition(c, condObj));
 		this._removeConditionEffects(condObj.name, condObj.source);
 	}
 
@@ -52181,9 +52181,7 @@ class CharacterSheetState {
 		// Remove old condition effects
 		for (const condition of this._data.conditions) {
 			const oldObj = this._normalizeCondition(condition);
-			const stillExists = newConditions.some(nc =>
-				nc.name.toLowerCase() === oldObj.name.toLowerCase() && nc.source === oldObj.source,
-			);
+			const stillExists = newConditions.some(nc => this._matchesCondition(nc, oldObj));
 			if (!stillExists) {
 				this._removeConditionEffects(oldObj.name, oldObj.source);
 			}
@@ -52191,10 +52189,7 @@ class CharacterSheetState {
 		// Add new condition effects
 		const addedConditions = [];
 		for (const condObj of newConditions) {
-			const wasPresent = this._data.conditions.some(c => {
-				const cObj = this._normalizeCondition(c);
-				return cObj.name.toLowerCase() === condObj.name.toLowerCase() && cObj.source === condObj.source;
-			});
+			const wasPresent = this.hasConditionExact(condObj.name, condObj.source);
 			if (!wasPresent) {
 				this._applyConditionEffects(condObj.name, condObj.source);
 				addedConditions.push(condObj);
@@ -52230,10 +52225,7 @@ class CharacterSheetState {
 	 * @returns {boolean}
 	 */
 	hasConditionExact (conditionName, source) {
-		return this._data.conditions.some(c => {
-			const cObj = this._normalizeCondition(c);
-			return cObj.name.toLowerCase() === conditionName.toLowerCase() && cObj.source === source;
-		});
+		return this._data.conditions.some(c => this._matchesCondition(c, {name: conditionName, source}));
 	}
 
 	/**
@@ -52312,6 +52304,14 @@ class CharacterSheetState {
 	 * @param {string} source - The condition source
 	 */
 	_removeConditionEffects (conditionName, source) {
+		// Removing the chip (including Clear/Set) ends the old grants' claim.
+		// A later manual addition of the same name and source is independent.
+		for (const state of this._data.activeStates) {
+			const managed = this._getManagedConditions(state);
+			if (!managed.length) continue;
+			const retained = managed.filter(c => !this._matchesCondition(c, {name: conditionName, source}));
+			if (retained.length !== managed.length) state._managedConditions = retained;
+		}
 		// Find and remove the active state for this condition (match both name and source)
 		const condKey = conditionName.toLowerCase().replace(/\s+/g, "_");
 		const sourceKey = source?.toLowerCase() || "";
@@ -81548,6 +81548,7 @@ class CharacterSheetState {
 			// For concentration
 			spellName: options.spellName || null,
 			spellLevel: options.spellLevel || null,
+			...(options.spellSource ? {spellSource: options.spellSource} : {}),
 			concentration: options.concentration || false,
 			// For spell effects
 			isSpellEffect: options.isSpellEffect || false,
@@ -81885,78 +81886,43 @@ class CharacterSheetState {
 		return [...out];
 	}
 
-	/**
-	 * Apply any conditions an active state grants on activation (e.g. Shell
-	 * Defense → Prone). Only conditions this activation ACTUALLY added (i.e.
-	 * `addCondition` returned true — the condition wasn't already present) are
-	 * recorded on the state instance's `_managedConditions`, so deactivation
-	 * never strips a condition the character already had by other means (e.g.
-	 * being knocked prone). `_managedConditions` rides on the active-state object
-	 * and therefore round-trips through `toJson`/`loadFromJson`.
-	 * @param {object} stateInstance - The active-state instance being activated.
-	 * @param {object} stateType - The ACTIVE_STATE_TYPES definition (may carry addsConditions).
-	 * @private
-	 */
-	_applyStateAddedConditions (stateInstance, stateType) {
-		if (!stateInstance) return;
-		// GENERIC (self-imposed drawbacks): a CUSTOM state — one detected by the generic
-		// toggle analysis rather than curated in ACTIVE_STATE_TYPES — has no stateType and
-		// therefore could never carry `addsConditions`. Homebrew toggles routinely impose a
-		// condition on their OWN user for the duration ("While using this ability, you are
-		// under the blinded condition" — Time Domain's Eyes of the Future Past). Let the
-		// state instance carry its own `addsConditions` (parsed from the feature text by
-		// `parseSelfImposedConditions`) so every such toggle applies — and, via
-		// `_managedConditions`, cleanly removes — its drawback with no per-feature wiring.
-		const declared = (Array.isArray(stateType?.addsConditions) && stateType.addsConditions.length)
-			? stateType.addsConditions
-			: stateInstance.addsConditions;
-		if (!Array.isArray(declared) || !declared.length) return;
-		if (!Array.isArray(stateInstance._managedConditions)) stateInstance._managedConditions = [];
-		for (const cond of declared) {
-			const condObj = this._normalizeCondition(cond);
-			// Don't double-track a condition this state already owns (re-activation).
-			const alreadyManaged = stateInstance._managedConditions.some(c =>
-				c.name?.toLowerCase() === condObj.name.toLowerCase() && c.source === condObj.source,
-			);
-			if (alreadyManaged) continue;
-			const added = this.addCondition(condObj);
-			if (added) stateInstance._managedConditions.push(condObj);
+	_getDeclaredConditions (state, stateType = CharacterSheetState.ACTIVE_STATE_TYPES[state.stateTypeId]) {
+		if (stateType?.addsConditions?.length) return stateType.addsConditions;
+		if (Array.isArray(state.addsConditions) && state.addsConditions.length) return state.addsConditions;
+		return Array.isArray(state.grantsConditions) ? state.grantsConditions : [];
+	}
+
+	_getManagedConditions (state) {
+		// Only legacy states lack receipts. An explicit [] means the condition
+		// was already manual, was refused, or was removed by the player.
+		return Array.isArray(state._managedConditions) ? state._managedConditions : this._getDeclaredConditions(state);
+	}
+
+	_hasOtherConditionGrant (state, condition) {
+		return this._data.activeStates.some(other => other !== state && other.active
+			&& this._getManagedConditions(other).some(c => this._matchesCondition(c, condition)));
+	}
+
+	_applyStateAddedConditions (state, stateType) {
+		const declared = this._getDeclaredConditions(state, stateType);
+		if (!declared.length) return;
+		if (!Array.isArray(state._managedConditions)) state._managedConditions = [];
+		for (const grant of declared) {
+			const condition = this._normalizeCondition(grant);
+			if (state._managedConditions.some(c => this._matchesCondition(c, condition))) continue;
+			// Share one mechanical row only with other grants, never claim a manual row.
+			if (this.addCondition(condition) || (this._hasOtherConditionGrant(state, condition) && !this.isImmuneToCondition(condition))) {
+				state._managedConditions.push(condition);
+			}
 		}
 	}
 
-	/**
-	 * Remove the conditions an active state added (see `_applyStateAddedConditions`).
-	 * Removes ONLY the conditions tracked on `_managedConditions`, leaving any
-	 * pre-existing/independently-applied conditions intact, then clears the list.
-	 * @param {object} stateInstance - The active-state instance being deactivated/removed.
-	 * @private
-	 */
-	_removeStateAddedConditions (stateInstance) {
-		if (!stateInstance) return;
-		// Current-version states carry a `_managedConditions` backref recording exactly
-		// which conditions THIS state added (so we never strip a condition the player
-		// applied independently). Remove those and clear the list.
-		if (Array.isArray(stateInstance._managedConditions)) {
-			for (const condObj of stateInstance._managedConditions) {
-				this.removeCondition(condObj);
-			}
-			stateInstance._managedConditions = [];
-			return;
-		}
-		// (R27 #2) Legacy/untracked fallback. A state saved BEFORE managed-condition
-		// tracking existed (e.g. an active Veil of Lies → Invisible grant from an older
-		// build) has NO `_managedConditions` backref, so the block above removed nothing
-		// and the granted condition (Invisible) stayed stuck on the sheet after ending the
-		// state. When no backref was ever recorded, fall back to clearing the conditions
-		// the state TYPE declares it adds (resolved to their active variant by
-		// removeCondition's normalization, so "Invisible" → the TGTT variant when present).
-		const stateType = CharacterSheetState.ACTIVE_STATE_TYPES[stateInstance.stateTypeId];
-		const declared = (Array.isArray(stateType?.addsConditions) && stateType.addsConditions.length)
-			? stateType.addsConditions
-			: stateInstance.addsConditions;
-		if (!Array.isArray(declared) || !declared.length) return;
-		for (const cond of declared) {
-			this.removeCondition(cond);
+	_removeStateAddedConditions (state) {
+		const managed = this._getManagedConditions(state);
+		if (!managed.length) return;
+		state._managedConditions = [];
+		for (const condition of managed) {
+			if (!this._hasOtherConditionGrant(state, this._normalizeCondition(condition))) this.removeCondition(condition);
 		}
 	}
 
@@ -82013,20 +81979,18 @@ class CharacterSheetState {
 		state.roundsRemaining = state.roundsRemaining == null ? null : Math.max(0, state.roundsRemaining);
 		this._removeStateAddedConditions(state);
 
-		if (state.grantsConditions?.length > 0) {
-			for (const condName of state.grantsConditions) this.removeCondition?.(condName);
-		}
-
 		// A lingering effect has already lost concentration. Its last round can
 		// overlap a new cast with the same name, which it must not end.
-		if (state.isSpellEffect && state.concentration !== false && this.getConcentrations().some(c => c.name === state.name || c.spellName === state.name)) {
+		const matchesSpell = c => (c.name === state.name || c.spellName === state.name)
+			&& (!state.grantsConditions?.length || (c.effectOwnerId || null) === (state.effectOwnerId || null));
+		if (state.isSpellEffect && state.concentration !== false && this.getConcentrations().some(matchesSpell)) {
 			const summonedConcentration = this.getConcentrations().find(c =>
 				c.summonedWeapon
 				&& c.spellName === state.name
 				&& c.summonedWeapon.castId === state.metadata?.summonedSpellCastId,
 			);
 			if (summonedConcentration) this._removeSummonedSpellWeapon(summonedConcentration);
-			this._dropConcentrationsWhere(c => c.name === state.name || c.spellName === state.name);
+			this._dropConcentrationsWhere(matchesSpell);
 			this.dismissConcentrationCompanions();
 			if (!this.getConcentrationCount()) {
 				const concState = this._data.activeStates.find(s => s.stateTypeId === "concentration");
@@ -82135,9 +82099,9 @@ class CharacterSheetState {
 			const oldMax = this._data.hp.max || 0;
 			const target = this._data.activeStates[index];
 			const involvesHpMaxIncrease = this._stateContributesHpMaxIncrease(target);
-			// Remove any conditions this state added (e.g. Shell Defense → Prone).
-			this._removeStateAddedConditions(target);
+			// Releasing a grant may splice a condition row earlier in this list.
 			this._data.activeStates.splice(index, 1);
+			if (target.active) this._removeStateAddedConditions(target);
 			// Recompute max in case the removed state contributed hpMaxIncrease.
 			if (involvesHpMaxIncrease) this._syncCurrentHpToMaxDelta(oldMax);
 		}
@@ -82255,11 +82219,12 @@ class CharacterSheetState {
 		this.clearTargetEffects("efa-armorer-thunder-pulse");
 		this.clearTargetEffects("efa-armorer-lightning-launcher-glimmer");
 
-		for (const state of this._data.activeStates) {
+		for (const state of [...this._data.activeStates]) {
 			// Fully deactivate transient "consume on attack" states (e.g. Steady Aim)
 			const typeDef = CharacterSheetState.ACTIVE_STATE_TYPES[state.stateTypeId];
 			if (state.active && (state.consumeOnAttack || typeDef?.consumeOnAttack)) {
 				state.active = false;
+				this._removeStateAddedConditions(state);
 				delete state.customEffects;
 			}
 			if (!state.durationTracking?.preserveRoundsAcrossCombat) state.roundsRemaining = null;
@@ -82302,7 +82267,8 @@ class CharacterSheetState {
 			condition.roundsRemaining == null || condition.roundsRemaining > 0,
 		);
 
-		for (const state of this._data.activeStates) {
+		// Expiry can remove a condition row; don't skip the next state's turn.
+		for (const state of [...this._data.activeStates]) {
 			if (!state.active) continue;
 			if (state.roundsRemaining == null) continue;
 
@@ -86907,12 +86873,11 @@ class CharacterSheetState {
 			this.removeTemporaryAttacksBySpell(concSpellName, {effectOwnerId});
 		}
 
-		// Remove any spell-effect active states that require concentration.
-		// Match by EITHER the concentration flag OR by name (fallback for states
-		// where the concentration flag wasn't set correctly). A power tears down only
-		// its OWN state, since other powers may still be running.
+		// A same-name grant may belong to a companion or to the last round
+		// of a Lingering Spell. Neither belongs to the ending concentration.
 		const concSpellStates = this._data.activeStates.filter(s =>
 			s.isSpellEffect
+			&& (!s.grantsConditions?.length || (s.concentration !== false && (s.effectOwnerId || null) === effectOwnerId))
 			&& (concentration.kind === "power"
 				? s.name === concentration.name
 				: effectOwnerId
@@ -86929,12 +86894,6 @@ class CharacterSheetState {
 				continue;
 			}
 
-			// If the state granted conditions, also remove those conditions
-			if (state.grantsConditions?.length > 0) {
-				for (const condName of state.grantsConditions) {
-					this.removeCondition?.(condName);
-				}
-			}
 			this.removeActiveState(state.id);
 		}
 	}
@@ -86987,9 +86946,8 @@ class CharacterSheetState {
 		const concState = this._data.activeStates.find(s => s.stateTypeId === "concentration");
 		if (concState) this.removeActiveState(concState.id);
 		for (const state of this._data.activeStates.filter(s => s.isSpellEffect && s.concentration)) {
-			if (state.grantsConditions?.length > 0) {
-				for (const condName of state.grantsConditions) this.removeCondition?.(condName);
-			}
+			// A companion's grant on this target ends with its caster, not the target's sweep.
+			if (state.grantsConditions?.length && state.effectOwnerId) continue;
 			this.removeActiveState(state.id);
 		}
 	}

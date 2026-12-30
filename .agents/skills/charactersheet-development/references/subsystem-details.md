@@ -2040,7 +2040,7 @@ new HP after-state or autosave on unconditional prompt completion.
 When Rage (or any state with `breaksConcentration: true`) activates:
 1. Calls `breakConcentration()`
 2. Finds ALL states with `isSpellEffect && concentration`
-3. Removes conditions those states granted (via `grantsConditions`)
+3. Releases those states' managed conditions through `removeActiveState`, keeping independent grants
 4. Disables currently-concentrating custom abilities
 
 ### Concentration Is A List
@@ -2160,18 +2160,25 @@ but remain persisted so their mechanics resume after the immunity ends.
 
 ### Self-Imposed Conditions on Custom Toggles (`addsConditions`)
 
-A state can carry `addsConditions: [...]`, applied on activation and released
-when the state ends (tracked per-state in `_managedConditions`, so ending a
-state never strips a condition the character already had independently).
+A state can carry `addsConditions: [...]` or a spell's `grantsConditions`.
+Pass timed grants to `addActiveState` without calling `addCondition` first.
+`_managedConditions` on each grant records the normalized name and source
+when the grant created the condition or shared another active grant's row.
+An existing manual row stays unclaimed. A removed chip releases all matching
+claims, so re-adding it is independent. Only a missing receipt list uses the
+legacy declaration fallback; `[]` is intentional. Never remove by spell
+condition name before removing the state. Iterate a snapshot during expiry:
+releasing the last grant can splice the condition's own active-state row.
 
-Two sources, resolved in this order by `_applyStateAddedConditions` /
-`_removeStateAddedConditions`:
+Declaration sources, resolved in this order by `_getDeclaredConditions`:
 
 1. `ACTIVE_STATE_TYPES[stateTypeId].addsConditions` — hand-authored state types.
 2. **Fallback:** `stateInstance.addsConditions` — for `stateTypeId: "custom"`,
    which is what every *generically detected* homebrew toggle produces. Custom
    states have no `ACTIVE_STATE_TYPES` entry, so without this fallback they
    could never impose a condition.
+3. `stateInstance.grantsConditions` — names of conditions a spell grants;
+   `spellSource` is the spell's printing, not the condition's source.
 
 For custom states the array is derived from the feature text by
 `CharacterSheetState.parseSelfImposedConditions(text)`: it normalizes

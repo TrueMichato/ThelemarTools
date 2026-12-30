@@ -6505,6 +6505,10 @@ class CharacterSheetSpells {
 					this._page._renderActiveStates?.();
 					this._page._combat?.renderCombatStates?.();
 					this._page._renderHp?.();
+					if (offerApplyToSelf.effects.conditions?.length) {
+						this._page._renderConditions?.();
+						this._page._combat?.renderCombatConditions?.();
+					}
 					if (castConcentration) this._page._updateAllCalculations?.();
 				};
 				const note = `✨ Applied to self: ${applied.join(", ")}`;
@@ -8308,9 +8312,10 @@ class CharacterSheetSpells {
 				: `retained ${targetState.getTempHp()} temp HP (offered ${tempHpAmount})`);
 		}
 
-		// Check if spell grants conditions - if so, apply the condition itself
-		// The condition system already handles the mechanical effects
+		// A timed spell must add its own condition through State so it can
+		// distinguish a shared grant from an independent manual condition.
 		const conditionsToApply = [];
+		let blockedByImmunity = false;
 		if (effects.conditions?.length > 0) {
 			// Determine which conditions can be self-targeted (beneficial conditions)
 			const hostileConditions = ["blinded", "charmed", "deafened", "frightened", "grappled",
@@ -8322,7 +8327,12 @@ class CharacterSheetSpells {
 				// "invisible" is a beneficial condition when cast on self
 				if (!hostileConditions.includes(conditionLower)) {
 					const conditionName = condition.charAt(0).toUpperCase() + condition.slice(1);
-					targetState.addCondition(conditionName);
+					if (targetState.isImmuneToCondition(conditionName)) {
+						blockedByImmunity = true;
+						JqueryUtil.doToast({type: "warning", content: `Immune to ${CharacterSheetClassUtils.escapeHtml(conditionName)}. Condition not applied.`});
+						continue;
+					}
+					if (!effects.duration && !effects.concentration) targetState.addCondition(conditionName);
 					conditionsToApply.push(conditionName);
 					appliedEffects.push(`${conditionName} condition applied`);
 				}
@@ -8336,7 +8346,7 @@ class CharacterSheetSpells {
 				name: spell.name,
 				icon: effects.concentration ? "🔮" : "✨",
 				description: `Grants: ${conditionsToApply.join(", ")}`,
-				sourceFeatureId: `spell_${spell.name}_${Date.now()}`,
+				sourceFeatureId: CharacterSheetState._nextActiveStateId(`spell_${spell.name}`),
 				customEffects: [], // Empty - condition provides the effects
 				isSpellEffect: true,
 				spellSource: spell.source || spellData?.source || Parser.SRC_XPHB,
@@ -8346,7 +8356,7 @@ class CharacterSheetSpells {
 				effectOwnerId: effectOwner?.id || null,
 				effectHolderUid: effectOwner?.holderUid || null,
 			});
-		} else if ((effects.buffs?.length > 0 || effects.registryEffects?.length > 0 || effects.duration) && conditionsToApply.length === 0) {
+		} else if (!blockedByImmunity && (effects.buffs?.length > 0 || effects.registryEffects?.length > 0 || effects.duration) && conditionsToApply.length === 0) {
 			// For buff spells that DON'T grant conditions, apply the parsed buff effects
 			// Prefer registry effects when available (more reliable); fall back to parsed buffs
 			let customEffects;

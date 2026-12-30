@@ -512,6 +512,28 @@ issue numbers stay stable.
 
 ## Resolved
 
+### CS-BUG-199 — Invisible could be missing from Conditions after Apply to Self — FIXED
+
+The Overview spell row showed **Grants: Invisible**, but the condition chip
+was missing until a full render, or stayed after concentration ended.
+Apply to Self and ending concentration now refresh Overview and Combat
+conditions directly. `lore-conditions-ui.spec.ts` checks the visible source
+and attack advantage through the actual controls.
+
+### CS-BUG-198 — Ending one grant erased an independent condition — FIXED
+
+Ending Greater Invisibility removed manual Invisible and its attack advantage.
+The first of two expiring toggles could do the same to the second. Combat's
+End button also removed an earlier +2 AC bonus instead of the selected spell;
+it now ends the selected custom effect by its instance ID. Spells and
+toggles share a single condition row by exact identity and release only
+their own grants. Removing the chip explicitly breaks those links. Expiry
+visits a snapshot so removing a condition cannot skip the next effect's timer.
+`CharacterSheetSpellEffects`, `CharacterSheetConditions`, `CharacterSheetActiveStateTeardown`,
+`CharacterSheetCompanionActor`, `CharacterSheetResourceSynchronization` and
+`CharacterSheetConcentrationConsumers` cover
+rest, reload, immunity, separate casters, lingering recasts and HP-only Undo.
+
 ### CS-BUG-197 — The last suppressed item lost its restore button — FIXED
 
 When the Cloak of Displacement was the only combat effect, taking damage

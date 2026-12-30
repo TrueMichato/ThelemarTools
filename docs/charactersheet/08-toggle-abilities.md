@@ -1319,11 +1319,30 @@ activeStates: [
         isSpellEffect: false,         // From a spell?
         duration: "1 minute",         // Display duration string
         roundsRemaining: 10,          // Rounds left (null = indefinite, decremented by advanceRound)
-        grantsConditions: null,       // Conditions granted by this state
+        grantsConditions: null,       // Spell condition names for display and activation
+        _managedConditions: [],       // Exact {name, source} grants, when tracked
         beastData: null,              // For Wild Shape beast form
     },
 ]
 ```
+
+### When several effects grant one condition
+
+If a spell and a toggle both grant Invisible, the Sheet shows one condition
+and applies its attack advantage once. Ending one grant leaves the condition
+until the last grant ends. A manually applied condition is independent: ending
+the spell does not remove it. Add Condition still excludes an exact duplicate.
+Removing the condition itself clears it immediately. Adding it back manually
+does not give an earlier spell or toggle permission to remove it later.
+
+The spell's book and the condition's book are separate. A bare grant uses
+the usual condition rules (XPHB or the applicable TGTT variant); an explicit
+PHB condition remains a separate row. Immunity prevents a new grant. These
+rules do not change when a spell or toggle is supposed to end.
+
+Older saves without `_managedConditions` cannot distinguish a manual copy
+from a grant of the same condition. They retain the previous fallback to
+the declared condition names. An empty list, in contrast, records no claim.
 
 ### Activating a State
 

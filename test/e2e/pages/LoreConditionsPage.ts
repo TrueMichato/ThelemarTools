@@ -1,5 +1,6 @@
 import {expect, type Locator, type Page} from "@playwright/test";
 import {CharacterSheetPage} from "./CharacterSheetPage";
+import {SpellMaterialsPage} from "./SpellMaterialsPage";
 
 interface ConditionIdentity {name: string; source: string}
 interface LoreConditionsApp {
@@ -11,6 +12,7 @@ interface LoreConditionsApp {
 		setExhaustionRules: (rules: string) => void;
 		setExhaustion: (level: number) => void;
 		getConditions: () => ConditionIdentity[];
+		getAdvantageState: (target: string) => {advantage: boolean; sources: string[]};
 		setCustomModifier: (type: string, value: number) => void;
 	};
 	_renderSkills: () => void;
@@ -173,6 +175,62 @@ export class LoreConditionsPage {
 
 	async conditions () {
 		return this.page.evaluate(() => (Reflect.get(globalThis, "charSheet") as LoreConditionsApp)._state.getConditions());
+	}
+
+	async spellOverlap ({manual}: {manual: boolean}) {
+		await this.page.route(url => !["localhost", "127.0.0.1"].includes(url.hostname), route => route.abort());
+		await this.page.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: []}}));
+		const casting = new SpellMaterialsPage(this.page);
+		const sheet = casting.simulacrum.sheet;
+		await sheet.goto();
+		await this.ready();
+		await sheet.spawnSavedCharacter(JSON.stringify({
+			classes: [{name: "Wizard", source: "XPHB", level: 7}],
+			race: "Human", background: "Sage", seed: "independent-invisibility",
+		}), "Invisible caster");
+		await casting.simulacrum.prepareSpell("Greater Invisibility", "XPHB");
+		if (manual) {
+			await sheet.switchToTab(sheet.tabOverview);
+			await this.open();
+			await this.choose("Invisible", "XPHB");
+			await this.confirm.click();
+			await expect(this.dialog).toHaveCount(0);
+			await this.expectInvisible(true);
+		}
+		await casting.cast("Greater Invisibility");
+		const apply = this.page.getByRole("button", {name: /Apply Greater Invisibility to Self/});
+		await expect(apply).toBeVisible();
+		await sheet.switchToTab(sheet.tabOverview);
+		await this.expectInvisible(manual);
+		await apply.click();
+		const active = this.page.locator("#charsheet-active-states");
+		await expect(active).toContainText("Grants: Invisible");
+		await this.expectInvisible(true);
+		if (!manual) {
+			await active.locator(".charsheet__end-concentration-btn").click();
+			await expect(active).not.toContainText("Greater Invisibility");
+			await this.expectInvisible(false);
+			return;
+		}
+		await active.getByRole("button", {name: "End Spell", exact: true}).click();
+		await expect(active).not.toContainText("Grants: Invisible");
+		await this.expectInvisible(true);
+		await sheet.reloadCharacterSheet();
+		await this.ready();
+		await expect(active).not.toContainText("Grants: Invisible");
+		await this.expectInvisible(true);
+		await this.page.locator("#charsheet-conditions .charsheet__condition-remove").click();
+		await this.expectInvisible(false);
+	}
+
+	private async expectInvisible (active: boolean) {
+		const badge = this.page.locator("#charsheet-conditions .charsheet__condition-badge").filter({hasText: "Invisible"});
+		await expect(badge).toHaveCount(active ? 1 : 0);
+		await expect(this.page.locator('#charsheet-combat-conditions [data-condition-name="Invisible"][data-condition-source="XPHB"]')).toHaveCount(active ? 1 : 0);
+		if (active) await expect(badge.locator(".charsheet__condition-source-badge")).toHaveText("PHB'24");
+		const attack = await this.page.evaluate(() => (Reflect.get(globalThis, "charSheet") as LoreConditionsApp)._state.getAdvantageState("attack"));
+		expect(attack.advantage).toBe(active);
+		expect(attack.sources.filter(name => name === "Invisible")).toHaveLength(active ? 1 : 0);
 	}
 
 	async cancelAndEscape () {

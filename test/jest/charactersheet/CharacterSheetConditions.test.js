@@ -98,6 +98,23 @@ describe("CharacterSheetConditions", () => {
 			expect(blindedCount).toBe(1);
 		});
 
+		it.each(["remove", "clear", "replace"])("does not let old grants erase a manual re-add after %s", action => {
+			state.activateState("veilOfLies");
+			const spellId = state.addActiveState("custom", {
+				sourceFeatureId: "spell_1", name: "Invisibility", isSpellEffect: true, grantsConditions: ["Invisible"],
+			});
+			expect(state.addCondition("Invisible")).toBe(false);
+			if (action === "remove") state.removeCondition("invisible");
+			else if (action === "clear") state.clearConditions();
+			else state.setConditions(["Deafened"]);
+			expect(state.getAdvantageState("attack").advantage).toBe(false);
+			expect(state.addCondition("Invisible")).toBe(true);
+			state.loadFromJson(state.toJson());
+			state.deactivateState("veilOfLies");
+			state.removeActiveState(spellId);
+			expect(state.getAdvantageState("attack").sources).toEqual(["Invisible"]);
+		});
+
 		it("should allow same condition from different sources", () => {
 			state.addCondition({name: "Blinded", source: "XPHB"});
 			state.addCondition({name: "Blinded", source: "PHB"});

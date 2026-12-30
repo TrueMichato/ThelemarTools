@@ -14472,6 +14472,9 @@ class CharacterSheetCombat {
 							this._state.toggleCustomAbility(customAbility.id);
 							// Sync custom abilities panel
 							this._page._customAbilitiesPanel?.render?.();
+						} else if (state.stateTypeId === "custom") {
+							if (!state.active || this._state.getActiveState(state.id) !== state) return;
+							this._state.toggleActiveState(state.id);
 						} else {
 							this._state.deactivateState(state.stateTypeId, {reason: "manual"});
 							// Bridge combat stance deactivation to the stance-specific system
