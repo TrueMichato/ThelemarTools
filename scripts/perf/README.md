@@ -25,6 +25,10 @@ remote fonts/images and missing `/img`. Never use personal data. `index` types a
 primer and ten queries, opens the XPHB Fireball result and searches again in Spells.
 Other destinations use Home menu clicks or `--direct`. Times cover clicks across time
 origins or final input through a two-frame opportunity, not INP or persistence.
+For Items and the blank Sheet, `:usable` is a **separate** measurement from
+the same start through the selected detail or a real +1 temporary HP edit.
+It includes intervening automation and checks. A second document verifies the
+blank character's ID and HP in IndexedDB outside that timing window.
 Use `--interactions` for Items/Spells list controls, `--history enabled|disabled`
 for restoration, and `--profile` separately. On reference pages `--revisit` returns
 to Home in the same context and repeats the menu click in a new document, checking
@@ -61,6 +65,8 @@ Digests cover rendered query rows, not offscreen virtual results. `inputFramesMs
 measures each input to the next animation callback, not native key queuing or INP.
 DOM/listener/heap samples follow forced collection outside actions. Profile phases are
 synchronous, nested and overlapping; never add them or compare to clean samples.
+`selfMs` excludes time in other instrumented synchronous calls, not uninstrumented
+callees or asynchronous work. `state` and `draft` distinguish live and detached reads.
 
 `--compare` rejects mismatched configurations, incomplete baselines or different
 ordered results. Inspect first use separately, then compare session medians and p75
@@ -73,6 +79,7 @@ drawing conclusions. Also inspect the worst pause, long tasks and durable result
 ```bash
 node scripts/perf/measure-sheet-actions.mjs --flow play --cycles 22 --out "$OUT/play.json"
 node scripts/perf/measure-sheet-actions.mjs --flow respec --cycles 22 --catalog "$PUBLIC_MANIFEST" --out "$OUT/edit.json"
+node scripts/perf/measure-sheet-actions.mjs --flow respec --weapon --cycles 22 --catalog "$PUBLIC_MANIFEST" --out "$OUT/weapon.json"
 ```
 
 Both flows use the same synthetic level-14 Wizard with incomplete history, real
@@ -92,6 +99,15 @@ complete Sheet counts. A book change requires a separately verified manifest
 and a new matched baseline, not relaxing the catalog check. No real character
 or private book is accepted. Never compare the raw times of the two flows as
 if they represented the same interaction.
+
+`--weapon` selects the distinct `sheet-weapon-v1` series for either `play`
+or `respec`. The Wizard alternates a Darkmetal longsword, with Boots of Speed
+explicitly equipped and attuned (the original shield fixture only requires
+that the toggle exists). Check the actual attack button and projected 1d10,
+the stored 1d8 and material identity, and a final reload. In `respec` use
+the real Cancel button and verify focus returns; the timed sequence still
+ends at the editable scores. Separate first use for **each** on/off direction.
+This is an invented stress case, not a replay of anyone's character.
 
 ## Character Sheet: `sheet-trusted-hp-v1`
 

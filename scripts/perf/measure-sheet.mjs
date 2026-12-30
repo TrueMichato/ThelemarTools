@@ -10,7 +10,7 @@ import {observeErrors} from "./errors.mjs";
 import {digest} from "./results.mjs";
 import {startLocalServer, REPO_ROOT} from "./server.mjs";
 import {BOOK_RESPONSES, DEVICES, PACK, PARENT_BOOK, TARGET, OTHER, localFixtures, roster} from "./sheet-fixtures.mjs";
-import {installSheetProbe, collectSheetProbe} from "./sheet-probe.mjs";
+import {installSheetProbe, collectSheetProbe, readSavedHp} from "./sheet-probe.mjs";
 import {controlErrors, probeErrors, summarize, verifyRoster} from "./sheet-results.mjs";
 
 const {values: options} = parseArgs({options: {
@@ -128,15 +128,7 @@ async function exercise (page, reader, run, rows) {
 	await page.keyboard.press(start ? "ArrowUp" : "ArrowDown");
 	await page.waitForFunction(() => globalThis.__sheetPerf.acceptedMs != null);
 
-	const {saved, observedAt} = await reader.evaluate(async ({id, hp}) => {
-		const deadline = performance.now() + 5000;
-		do {
-			const saved = await localforage.getItem("charsheet-characters");
-			if (saved?.find(row => row.id === id)?.hp[hp.field] === hp.value) return {saved, observedAt: performance.timeOrigin + performance.now()};
-			await new Promise(resolve => setTimeout(resolve, 10));
-		} while (performance.now() < deadline);
-		throw new Error("HP edit absent from canonical IndexedDB");
-	}, {id, hp});
+	const {saved, observedAt} = await reader.evaluate(readSavedHp, {id, hp});
 	run.durableMs = observedAt - await page.evaluate(() => performance.timeOrigin);
 	if (!verifyRoster(saved, rows, id, hp, run.fixture)) throw new Error("Durable roster mismatch or non-target HP changed");
 	await page.waitForFunction(id => !globalThis.charSheet._readActiveCharacterMirror(id), id);

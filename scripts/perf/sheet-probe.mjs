@@ -104,6 +104,18 @@ export function installSheetProbe ({control, target, other, delayMs}) {
 	});
 }
 
+/** Run in the independent reader document, before reload can trigger recovery. */
+export async function readSavedHp ({id, hp}) {
+	const deadline = performance.now() + 5000;
+	do {
+		const saved = await localforage.getItem("charsheet-characters");
+		if (localforage.driver() !== localforage.INDEXEDDB) throw new Error("IndexedDB unavailable");
+		if (saved?.find(row => row.id === id)?.hp[hp.field] === hp.value) return {saved, observedAt: performance.timeOrigin + performance.now()};
+		await new Promise(resolve => setTimeout(resolve, 10));
+	} while (performance.now() < deadline);
+	throw new Error("HP edit absent from canonical IndexedDB");
+}
+
 export function collectSheetProbe () {
 	const {editId, ...probe} = globalThis.__sheetPerf;
 	const sheet = globalThis.charSheet;

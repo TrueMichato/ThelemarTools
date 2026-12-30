@@ -22,6 +22,7 @@ const {values: opts} = parseArgs({options: {
 	sessions: {type: "string", default: "3"},
 	rows: {type: "string", default: "40"},
 	flow: {type: "string", default: "all"},
+	weapon: {type: "boolean"},
 	catalog: {type: "string"},
 	profile: {type: "boolean"},
 }});
@@ -33,12 +34,13 @@ assert.ok([cycles, sessions, rows].every(n => Number.isSafeInteger(n) && n > 0) 
 const isSequence = ["play", "respec"].includes(opts.flow);
 assert.ok(isSequence || ["all", "gear", "pickers"].includes(opts.flow), "Use --flow all|gear|pickers|play|respec");
 assert.ok(!opts.catalog || isSequence, "Use --catalog with play or respec");
+assert.ok(!opts.weapon || isSequence, "Use --weapon with play or respec");
 assert.ok(!isSequence || rows >= 4, "Sequence needs a shield, ring, weapon and powered item");
 const books = opts.catalog ? siteFixtures(opts.catalog) : null;
 const actors = isSequence ? casterRoster() : roster("complex");
 actors[0].name = actors[1].name;
 const report = {
-	version: isSequence ? "sheet-sequence-v1" : "sheet-actions-v1",
+	version: opts.weapon ? "sheet-weapon-v1" : isSequence ? "sheet-sequence-v1" : "sheet-actions-v1",
 	revision: execFileSync("git", ["rev-parse", "HEAD"], {cwd: REPO_ROOT, encoding: "utf8"}).trim(),
 	startedAt: new Date().toISOString(),
 	platform: `${process.platform}/${process.arch}`,
@@ -59,7 +61,7 @@ const report = {
 };
 
 // Use the catalog's real normalization, but only for setup, never for the timed edit.
-function setup ({target, rows, profile, catalogKeys, isSequence, isPublic}) {
+function setup ({target, rows, profile, catalogKeys, isSequence, isPublic, weapon}) {
 	const cs = window.charSheet;
 	const state = cs.getState();
 	const brew = BrewUtil2.getLocalBrewLoadStatus();
@@ -69,15 +71,25 @@ function setup ({target, rows, profile, catalogKeys, isSequence, isPublic}) {
 	for (const [key, name, source] of [["shield", "Shield", "PHB"], ["ring", "Ring of Protection", "DMG"], ["weapon", "Longsword", "PHB"]]) {
 		const item = cs._itemsData.find(i => i.name === name && i.source === source);
 		if (!item) throw new Error(`Missing ${name}`);
-		state.addItem({...CharacterSheetItemUtils.getNormalizedCatalogItem({item, state}), equipped: key === "ring"});
+		const normalized = CharacterSheetItemUtils.getNormalizedCatalogItem({item, state});
+		if (weapon) normalized.id = `perf-${key}`;
+		state.addItem({...normalized, equipped: key === "ring"});
 		const added = state.getItems().at(-1);
 		if (added.name !== name || added.source !== source) throw new Error(`Wrong equipment: ${name}|${source}`);
 		ids[key] = added.id;
 	}
+	if (weapon) {
+		if (!state.setItemMaterial(ids.weapon, {name: "Darkmetal", source: "TGTT"})
+			|| state.getItemRaw(ids.weapon).dmg1 !== "1d8"
+			|| state.getItems().find(row => row.id === ids.weapon)?.dmg1 !== "1d10") throw new Error("Missing material projection on the fixture weapon");
+	}
 	if (isSequence) {
 		const boots = cs._itemsData.find(i => i.name === "Boots of Speed" && i.source === "DMG");
-		state.addItem(CharacterSheetItemUtils.getNormalizedCatalogItem({item: boots, state}), 1, true, true);
-		if (!state.getItemPowers().some(power => power.itemId === state.getItems().at(-1).id && power.isToggle)) throw new Error("Missing equipment power");
+		const normalized = CharacterSheetItemUtils.getNormalizedCatalogItem({item: boots, state});
+		if (weapon) Object.assign(normalized, {id: "perf-boots", equipped: true, attuned: true});
+		state.addItem(normalized, 1, true, true);
+		const bootsId = state.getItems().at(-1).id;
+		if (!state.getItemPowers().some(power => power.itemId === bootsId && power.isToggle && (!weapon || power.isAvailable))) throw new Error("Missing equipment power");
 		for (const ref of state.getLevelHistoryEntry(1).choices.spellbookSpells) {
 			state.addSpell({...ref, sourceClass: "Wizard", sourceClassSource: "PHB", sourceFeature: "Spellbook"}, true);
 			if (!state.getSpellsKnown().some(s => s.name === ref.name && s.source === ref.source)) throw new Error(`Missing ${ref.name}|${ref.source}`);
@@ -95,24 +107,34 @@ function setup ({target, rows, profile, catalogKeys, isSequence, isPublic}) {
 	}).observe({type: "longtask"});
 	if (profile) {
 		for (const [label, obj, methods] of [
-			["sheet", cs, ["_renderCharacter", "_saveCurrentCharacter", "_writeActiveCharacterMirror", "_renderAttacks", "_renderResources", "_renderActiveStates", "switchToTab"]],
-			["inventory", cs._inventory, ["_syncArmorState", "_rehydrateInventoryItemEffects", "_updateItemBonuses", "_renderItemList", "_renderItemRow", "_renderEquippedItems", "render"]],
+			["sheet", cs, ["_renderCharacter", "getCharacterCommitContext", "_saveCurrentCharacter", "_writeActiveCharacterMirror", "_renderAttacks", "_renderResources", "_renderActiveStates", "switchToTab"]],
+			["inventory", cs._inventory, ["_syncArmorState", "_rehydrateInventoryItemEffects", "_updateItemBonuses", "_parseItemEffectProse", "_getItemEntriesTextForParsing", "_getEffectivePackContents", "_renderItemList", "_renderItemRow", "_renderEquippedItems", "render"]],
 			["respec", cs._respec._engine, ["syncCleanDraft", "begin", "getValidation", "_getDecisionIssueIndex", "_getDecisionFingerprint", "getChangeReview", "_captureContext"]],
-			["progression", CharacterSheetProgression, ["buildManifest", "_getClassSpellPools"]],
-			["draft", CharacterSheetState.prototype, ["createDetachedCopy", "loadFromJson", "setSpellData", "setClassFeatureCatalog"]],
+			["progression", CharacterSheetProgression, ["buildManifest", "_getClassSpellPools", "_copy"]],
+			["draft", CharacterSheetState.prototype, ["createDetachedCopy", "loadFromJson", "setSpellData", "setClassFeatureCatalog", "getItems", "projectItemMaterial", "getFeatureCalculations"]],
 			["catalog", cs, ["getFilteredSpellData"]],
 			["timeline", cs._respec, ["_renderBaseCard", "_renderLevelEntry"]],
-			["state", state, ["getItems", "getFeatureCalculations", "getItemPowers", "getEfaArtificerTinkerOptions", "_getEfaTinkersMagicCatalogOptions", "toJson", "syncEquippedAcState", "setItemEquipped", "setItemAttuned"]],
+			["state", state, ["getItemPowers", "getEfaArtificerTinkerOptions", "_getEfaTinkersMagicCatalogOptions", "toJson", "syncEquippedAcState", "setItemEquipped", "setItemAttuned"]],
+			["state", state, ["getEffectiveWeaponDamage", "getChainedFuryDamageExplanation", "getEffectiveWeaponDamageProfile", "buildAutoAttackFromWeapon"]],
 			...["_combat", "_spells", "_features", "_respec"].map(name => [name, cs[name], ["render"]]),
 		]) {
 			for (const method of methods) {
 				const original = obj[method];
 				if (typeof original !== "function") throw new Error(`No ${label}.${method}`);
 				obj[method] = function (...args) {
-					const phase = probe.phases[`${label}.${method}`] ??= {calls: 0, ms: 0};
+					const owner = label === "draft" && this === state ? "state" : label;
+					const phase = probe.phases[`${owner}.${method}`] ??= {calls: 0, ms: 0, selfMs: 0};
 					phase.calls++;
+					const parent = probe.current;
+					probe.current = phase;
 					const start = performance.now();
-					try { return original.apply(this, args); } finally { phase.ms += performance.now() - start; }
+					try { return original.apply(this, args); } finally {
+						const elapsed = performance.now() - start;
+						phase.ms += elapsed;
+						phase.selfMs += elapsed;
+						if (parent) parent.selfMs -= elapsed;
+						probe.current = parent;
+					}
 				};
 			}
 		}
@@ -142,6 +164,13 @@ function arm (goal) {
 		const visible = el => el?.getClientRects().length && !el.disabled;
 		const ready = () => {
 			if (cs._currentCharacterId !== probe.target || cs.getState().getId() !== probe.target) return false;
+			if (goal.weapon) {
+				const attack = document.querySelector(`[data-attack-id="auto_${goal.weapon}"]`);
+				if (!!attack !== goal.active) return false;
+				if (attack && (!attack.querySelector(".charsheet__attack-details")?.textContent.includes("1d10")
+					|| !attack.querySelector(".charsheet__attack-roll:enabled")
+					|| (goal.tab === "combat" && !visible(attack.querySelector(".charsheet__attack-roll"))))) return false;
+			}
 			if (goal.flank != null) {
 				const button = document.querySelector("#charsheet-combat-flanking");
 				return visible(button) && button.classList.contains("active") === goal.flank && cs._combat._flankingEnabled === goal.flank;
@@ -151,10 +180,10 @@ function arm (goal) {
 				return visible(input) && !input.closest(".ve-ui-modal__inner").getAnimations().some(it => it.playState === "running");
 			}
 			if (goal.tab) {
-				if (goal.shield) {
+				if (goal.gear) {
 					const engine = cs._respec._engine;
 					if (!engine.isDraftActive || engine.isDirty || engine.state.getId() !== probe.target
-						|| engine.state.getTotalLevel() !== 14 || engine.state.getItemRaw(goal.shield)?.equipped !== goal.active
+						|| engine.state.getTotalLevel() !== 14 || engine.state.getItemRaw(goal.gear)?.equipped !== goal.active
 						|| !engine.manifest?.decisions.length || !document.querySelector("#charsheet-respec-draft-status")?.textContent) return false;
 				}
 				return visible(document.querySelector(`#charsheet-tab-${goal.tab}.ve-active ${goal.control}`))
@@ -199,7 +228,7 @@ function arm (goal) {
 
 async function measure (page, reader, session) {
 	if (books) checkCatalog(await page.evaluate(() => BrewUtil2.getLocalBrewLoadStatus()), books.sources);
-	const {ids, ac, save, count, catalog} = await page.evaluate(setup, {target: TARGET, rows, profile: opts.profile, catalogKeys: Object.keys(CATALOGS), isSequence, isPublic: !!books});
+	const {ids, ac, save, count, catalog} = await page.evaluate(setup, {target: TARGET, rows, profile: opts.profile, catalogKeys: Object.keys(CATALOGS), isSequence, isPublic: !!books, weapon: opts.weapon});
 	assert.equal(count, rows);
 	if (books) assert.deepEqual(catalog, PUBLIC_CATALOGS, "Incomplete or changed public Sheet catalogs");
 	else assert.deepEqual(catalog, {...CATALOGS, _classes: CATALOGS._classes + 1, _classFeatures: CATALOGS._classFeatures + 1});
@@ -248,7 +277,7 @@ async function measure (page, reader, session) {
 		const id = ids[key];
 		const field = key === "ring" ? "attuned" : "equipped";
 		const button = field === "attuned" ? ".charsheet__item-attune" : ".charsheet__item-equip";
-		const goal = {id, active, field, button, ac: ac + delta};
+		const goal = {id, active, field, button, ac: ac + delta, weapon: opts.weapon ? id : null};
 		const el = page.locator(`#charsheet-inventory-list [data-item-id="${id}"] ${button}`);
 		const name = `${key}:${active ? "on" : "off"}`;
 		const [sample, saved] = await Promise.all([
@@ -261,7 +290,9 @@ async function measure (page, reader, session) {
 				do {
 					const roster = await localforage.getItem("charsheet-characters");
 					const actor = roster.find(r => r.id === target);
-					if (actor.inventory.find(row => row.id === goal.id)?.[goal.field] === goal.active) {
+					const row = actor.inventory.find(row => row.id === goal.id);
+					if (row?.[goal.field] === goal.active) {
+						if (goal.weapon && (row.item.dmg1 !== "1d8" || row.item.material?.name !== "Darkmetal" || row.item.material.source !== "TGTT")) throw new Error("Stored weapon changed");
 						return {at: performance.timeOrigin + performance.now(), sibling: roster.find(r => r.id !== target)};
 					}
 					await new Promise(resolve => setTimeout(resolve, 20));
@@ -286,12 +317,13 @@ async function measure (page, reader, session) {
 	for (let i = 0; opts.flow !== "pickers" && i < cycles; i++) {
 		if (isSequence) {
 			const active = i % 2 === 0;
-			await change("shield", active, active ? 2 : 0, async gear => {
-				await tab("combat");
+			const key = opts.weapon ? "weapon" : "shield";
+			await change(key, active, !opts.weapon && active ? 2 : 0, async gear => {
+				await tab("combat", opts.weapon ? {weapon: ids.weapon, active} : {});
 				const action = await run("combat:flanking", {flank: active}, () => click(page.locator("#charsheet-combat-flanking")));
 				let last = action;
 				if (opts.flow === "respec") {
-					const pane = await tab("respec", {shield: ids.shield, active});
+					const pane = await tab("respec", {gear: ids[key], active});
 					last = await run("respec:edit", {editor: true}, () => click(page.locator("[data-respec-starting-abilities]")));
 					const outcome = await page.evaluate(() => {
 						const engine = charSheet._respec._engine;
@@ -305,8 +337,10 @@ async function measure (page, reader, session) {
 					assert.equal(outcome.score, 18);
 					assert.ok(outcome.issues.flat().length, "The incomplete decision control was not reached");
 					pane.resultDigest = digest(outcome);
-					await page.keyboard.press("Escape");
+					if (opts.weapon) await click(page.getByRole("button", {name: "Cancel", exact: true}));
+					else await page.keyboard.press("Escape");
 					await page.locator("[data-starting-ability=int]").waitFor({state: "hidden"});
+					if (opts.weapon) await page.waitForFunction(() => document.activeElement.matches("[data-respec-starting-abilities]"));
 					assert.equal(await page.evaluate(() => charSheet._respec._engine.isDirty), false);
 				}
 				samples.push({name: "sequence", at: gear.at, responseMs: last.at + last.responseMs - gear.at});
@@ -397,6 +431,16 @@ async function measure (page, reader, session) {
 	for (const s of samples) {
 		s.longestTaskMs = Math.max(0, ...tasks.filter(([at, ms]) => at < s.at + s.responseMs && at + ms > s.at).map(([, ms]) => ms));
 	}
+	if (opts.weapon) {
+		await page.reload();
+		await page.waitForFunction(id => window.charSheet?._currentCharacterId === id && !document.querySelector("#charsheet-loading-overlay"), TARGET);
+		const restored = await page.evaluate(id => {
+			const state = window.charSheet.getState();
+			return [state.getItemRaw(id)?.equipped, state.getItemRaw(id)?.dmg1, state.getItems().find(row => row.id === id)?.dmg1, !!document.querySelector(`[data-attack-id="auto_${id}"]`)];
+		}, ids.weapon);
+		const equipped = cycles % 2 === 1;
+		assert.deepEqual(restored, [equipped, "1d8", "1d10", equipped]);
+	}
 	report.samples.push({session, catalog, samples, memory});
 	for (const name of new Set(samples.map(s => s.name))) {
 		const values = samples.filter(s => s.name === name);
@@ -411,7 +455,7 @@ const server = await startLocalServer({before: [...books ? [books.serve] : [], l
 try {
 	report.browser = browser.version();
 	console.log(opts.channel, report.browser, opts.device, opts.flow, "Headless, 1x CPU, synthetic Sheet on loopback, no worker or HTTP cache. Click or last input to two frames; not INP.", opts.profile ? "Instrumented: synchronous phases overlap." : "");
-	if (isSequence) console.log("Synthetic Wizard 14, incomplete progression;", books ? "public mirror with local font substitutes;" : "B1P pack;", "sequence includes automation between gestures. Flanking is a local toggle.", opts.flow === "play" ? "No Respec visit." : "Opens starting scores, cancels via Escape.");
+	if (isSequence) console.log(report.version, "Synthetic Wizard 14, incomplete progression;", books ? "public mirror with local font substitutes;" : "B1P pack;", "sequence includes automation between gestures. Flanking is a local toggle.", opts.flow === "play" ? "No Respec visit." : opts.weapon ? "Opens starting scores and checks Cancel and focus." : "Opens starting scores, cancels via Escape.");
 	else if (opts.flow !== "gear") console.log("Shared picker is mounted without the full wizard.");
 	for (let i = 0; i < sessions; i++) {
 		const context = await browser.newContext({...DEVICES[opts.device], serviceWorkers: "block"});

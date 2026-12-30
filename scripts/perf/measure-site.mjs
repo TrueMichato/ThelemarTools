@@ -11,6 +11,8 @@ import {observeErrors} from "./errors.mjs";
 import {measureInteractions} from "./interactions.mjs";
 import {compactLogicalLists, digest} from "./results.mjs";
 import {REPO_ROOT, startLocalServer} from "./server.mjs";
+import {localFixtures} from "./sheet-fixtures.mjs";
+import {readSavedHp} from "./sheet-probe.mjs";
 import {noiseRule, stats} from "./sheet-results.mjs";
 import {checkCatalog, installMirror, siteFixtures} from "./site-fixtures.mjs";
 import {installSiteProbe, readDocument, readSearch} from "./site-probe.mjs";
@@ -40,7 +42,7 @@ assert.ok(!options.history || ["enabled", "disabled"].includes(options.history),
 assert.ok(!options.revisit || (!options.direct && !options.history && pages.every(it => !["index", "charactersheet"].includes(it))), "Use --revisit with reference-page menu loads only");
 const queries = ["fireball", "shield", "dragon", "in:sp fire", "sword", "in:itm", "magic missile", "fireball source:xphb", "longsword", "zznosuchspell", "fireball"];
 const fixture = siteFixtures(options.catalog, {interrupt: options.controls});
-const server = await startLocalServer({before: [fixture.serve]});
+const server = await startLocalServer({before: [fixture.serve, localFixtures("present")]});
 const device = {viewport: options.touch ? {width: 390, height: 844} : {width: 1440, height: 1000}, hasTouch: !!options.touch, deviceScaleFactor: 1, serviceWorkers: "block"};
 const timeoutMs = 30000;
 const browser = await chromium.launch({
@@ -77,6 +79,7 @@ function summarize (samples) {
 	for (const sample of samples) {
 		if (sample.responseMs == null) continue;
 		add(sample.operation, sample.responseMs, sample.longTasks);
+		if (sample.usableMs != null) add(`${sample.operation}:usable`, sample.usableMs, sample.usableLongTasks);
 		for (const scenario of sample.interactions?.scenarios || []) {
 			if (!scenario.skipped) add(`${sample.operation}:${scenario.name}`, scenario.responseMs, scenario.longTaskTotalMs);
 		}
@@ -85,7 +88,7 @@ function summarize (samples) {
 		const values = entries.map(it => it.ms);
 		const noise = noiseRule(values);
 		const {n, median, p75} = stats(values);
-		const isOpening = /^(direct|result|menu|revisit-menu):[^:]+$/.test(operation);
+		const isOpening = /^(direct|result|menu|revisit-menu):[^:]+(:usable)?$/.test(operation);
 		const threshold = noise ? Math.max(isOpening ? 100 : 1000 / 60, 0.1 * median, 2 * noise.noiseMs) : null;
 		const worst = Math.max(...values);
 		const taskMedian = stats(entries.map(it => it.tasks)).median;
@@ -199,6 +202,7 @@ async function visit (page, cdp, name, method) {
 	const document = await page.evaluate(readDocument);
 	if (method !== "direct") assert.ok(document.cacheHits, "No hits in primed HTTP cache");
 	const content = {hash: timing.hash, merged: document.merged};
+	let draftId;
 	if (name !== "charactersheet") {
 		content.logical = await logicalState(page);
 		const row = page.locator("#listcontainer .ve-lst__row a, #list .ve-lst__row a").nth(1);
@@ -215,9 +219,32 @@ async function visit (page, cdp, name, method) {
 		content.selected = href;
 	} else {
 		await page.locator("[data-mobile-first-run-action='blank']").click();
-		await page.locator("#charsheet-ipt-hp-temp").waitFor();
+		const field = page.locator("#charsheet-ipt-hp-temp");
+		await field.click();
+		draftId = await page.evaluate(() => charSheet.getState().getId());
+		assert.ok(draftId && await field.inputValue() === "0", "Expected a pristine blank character");
+		await field.press("ArrowUp");
+		await page.waitForFunction(id => charSheet._currentCharacterId === id && charSheet.getState().getId() === id
+			&& charSheet.getState().getTempHp() === 1 && document.querySelector("[data-charsheet-combat-hp-temp]")?.textContent === "+1 temp", draftId);
+		content.tempHp = 1;
 	}
 	const sample = {operation: `${method}:${name}`, ...timing, heap, document, content};
+	if (name === "items" || name === "charactersheet") {
+		const end = await page.evaluate(() => globalThis.__site.paint());
+		sample.usableMs = timing.responseMs + end - timing.paint;
+		sample.usableLongTasks = await page.evaluate(end => globalThis.__site.tasks
+			.filter(task => task.startTime < end).reduce((ms, task) => ms + task.duration, 0), end);
+	}
+	if (draftId) {
+		const reader = await page.context().newPage();
+		try {
+			await reader.goto(`${server.origin}/perf-store`);
+			await reader.addScriptTag({path: `${REPO_ROOT}/lib/localforage.js`});
+			const {saved} = await reader.evaluate(readSavedHp, {id: draftId, hp: {field: "temp", value: 1}});
+			assert.equal(saved.length, 1, "Unexpected additional character");
+			await page.waitForFunction(id => !charSheet._readActiveCharacterMirror(id), draftId);
+		} finally { await reader.close(); }
+	}
 	if (options.history && method === "menu" && name !== "charactersheet") {
 		// Restored documents fire pageshow again, not load.
 		await page.goBack({waitUntil: "commit"});
@@ -356,7 +383,7 @@ async function session (name) {
 }
 
 try {
-	console.log(report.config.series, browser.version(), report.config.catalog, "loopback; fresh contexts; external fonts/images and missing /img stubbed, workers and DNS blocked. Two-frame proxy, not INP; no saves. CPU profiles only with --profile; list flows only with --interactions.");
+	console.log(report.config.series, browser.version(), report.config.catalog, "loopback; fresh contexts; external fonts/images and missing /img stubbed, workers and DNS blocked. Two-frame proxy, not INP. Usable includes automation to Items detail or a synthetic blank Sheet HP edit; readback outside timing. CPU profiles only with --profile; list flows only with --interactions.");
 	if (!catalog) console.log("Lean control: no installed or public brew. Crafting requires public sources and is excluded by default.");
 	const baseline = compare && JSON.parse(fs.readFileSync(compare));
 	if (baseline) assert.deepEqual(report.config, baseline.config, "Incompatible site workloads");
