@@ -154,6 +154,15 @@ Mounted row count alone is not a loading-complete signal. Measure cold and warm
 loads, search/filter/sort response, and scroll/cache behavior separately; run
 benchmarks sequentially on the same viewport, browser, and source configuration.
 
+`measure-site.mjs` adds a separate `site-trusted-v1` series. A menu run starts
+at the trusted link click on Home, crosses the destination's time origin, and
+waits for logical readiness, a visible row and a paint opportunity. It then
+opens another entry to check selection and the detail view. `--interactions`
+also runs the existing Items and Spells recipes, including both Items panes.
+The navbar workload instead measures the final input through selectable search
+results, including the typing delay. Neither timing replaces the historical
+page-load series below.
+
 ## Measured results
 
 September 2026 local verification used Chromium 149 at 1440 x 1000 with the
