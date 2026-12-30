@@ -116,7 +116,7 @@ export class PageGeneratorGeneric extends PageGeneratorBase {
 
 	_getAssetModules () {
 		return [
-			"omnisearch/omnisearch-backing.js", "utils-brew/utils-brew-base.js",
+			"omnisearch/omnisearch-backing.js", "utils-brew/utils-brew-base.js", "utils-brew/utils-brew-models.js",
 			...this._isItemBuilder ? ["itembuilder/itembuilder-core.js", "charactersheet/charactersheet-materials.js", "itembuilder/itembuilder-composition-rules.js"] : [],
 			...this._assetModules,
 		];
