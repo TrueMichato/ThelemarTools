@@ -5337,6 +5337,11 @@ class CharacterSheetState {
 		const drop = new Set();
 		for (const grp of groups.values()) {
 			if (grp.length < 2) continue;
+			// The same label can belong to a preserved TGTT award and another printing.
+			if (String(grp[0].name).toLowerCase() === "dispel magic" && this._data.classes.some(cls =>
+				cls.subclass && grp[0].sourceFeature === `${cls.subclass.name} Spells`
+				&& CharacterSheetState._TGTT_DISPEL_MAGIC_TIERS[this._getSubclassSpellGrantBaseKey(cls)],
+			)) continue;
 			// Only reconcile grants owned by an identifiable class/subclass "<X> Spells" tag.
 			const grantIs2024 = this._grantEditionIs2024(grp[0].sourceFeature, grp[0].sourceClass);
 			if (grantIs2024 == null) continue;
@@ -11517,8 +11522,9 @@ class CharacterSheetState {
 		}
 
 		const existing = this._data.classes.find(c => c.name === classData.name && c.source === classData.source);
+		const nextSubclass = classData.subclass !== undefined ? classData.subclass : existing?.subclass;
+		const previousSubclassLevels = this.getSubclassSpellGrantLevels({...classData, subclass: nextSubclass});
 		if (existing) {
-			const nextSubclass = classData.subclass !== undefined ? classData.subclass : existing.subclass;
 			this._removeReplacedSubclassSpellGrants(existing, nextSubclass);
 			existing.level = classData.level;
 			// Only update subclass if one is provided, preserve existing subclass otherwise
@@ -11545,7 +11551,7 @@ class CharacterSheetState {
 		// Recalculate spell slots based on class levels
 		this.calculateSpellSlots();
 		// Apply class feature effects (resistances, immunities, proficiencies, etc.)
-		this.applyClassFeatureEffects();
+		this.applyClassFeatureEffects({previousSubclassLevels});
 		this._ensureBattleMasterSuperiorityDice();
 		this.ensureBloodHunterResources();
 		this.ensureTalentResources();
@@ -11567,8 +11573,9 @@ class CharacterSheetState {
 		// Check total level cap
 		if (this.getTotalLevel() >= 20) return false;
 
-		// Increase level
-		classEntry.level = (classEntry.level || 1) + 1;
+		const level = (classEntry.level || 1) + 1;
+		const previousSubclassLevels = this.getSubclassSpellGrantLevels({...classEntry, level});
+		classEntry.level = level;
 		this._syncXpToCurrentLevelFloor();
 
 		this._recalculateMaxHp();
@@ -11576,7 +11583,7 @@ class CharacterSheetState {
 		this.ensureUnarmedStrike();
 		this.calculateSpellSlots();
 		// Re-apply class feature effects for new level
-		this.applyClassFeatureEffects();
+		this.applyClassFeatureEffects({previousSubclassLevels});
 		this._ensureBattleMasterSuperiorityDice();
 		this._syncAdventurersAtlasEligibility();
 		this._reconcileClassSummonsAfterOwnerChange();
@@ -12109,6 +12116,7 @@ class CharacterSheetState {
 	setSubclass (className, subclass) {
 		const classEntry = this._data.classes.find(c => c.name === className);
 		if (classEntry) {
+			const previousSubclassLevels = this.getSubclassSpellGrantLevels({...classEntry, subclass});
 			this._removeReplacedSubclassSpellGrants(classEntry, subclass);
 			const wasDivineSoul = CharacterSheetClassUtils.isDivineSoulSubclass(classEntry.subclass);
 			const willBeDivineSoul = CharacterSheetClassUtils.isDivineSoulSubclass(subclass);
@@ -12128,7 +12136,7 @@ class CharacterSheetState {
 				if (classEntry.divineSoulSpellOverride) delete classEntry.divineSoulSpellOverride;
 			}
 			// Re-apply class feature effects for new subclass
-			this.applyClassFeatureEffects();
+			this.applyClassFeatureEffects({previousSubclassLevels});
 			this._syncAdventurersAtlasEligibility();
 			this._reconcileClassSummonsAfterOwnerChange();
 		}
@@ -23018,14 +23026,61 @@ class CharacterSheetState {
 		return out;
 	}
 
+	/** Capture levels by exact owner. Direct (non-draft) edits must check availability before mutating the actor. */
+	getSubclassSpellGrantLevels (nextClass = null) {
+		const levels = new Map(this._data.classes.filter(cls => cls.subclass).map(cls => [this._getSubclassSpellGrantBaseKey(cls), cls.level]));
+		if (nextClass?.subclass) this._getTgttDispelMagicGrant(nextClass, levels.get(this._getSubclassSpellGrantBaseKey(nextClass)) ?? 0);
+		return levels;
+	}
+
+	static _TGTT_DISPEL_MAGIC_TIERS = {
+		"paladin|tgtt|oath of inquisition|tgtt": {category: "innate", level: 9},
+		"sorcerer|tgtt|clockwork sorcery|tgtt": {category: "prepared", level: 5},
+		"wizard|tgtt|abjurer|tgtt": {category: "prepared", level: 10},
+	};
+
+	static _isTgttDispelMagicRef (ref) {
+		return typeof ref === "string" && /^dispel magic\|(?:tgtt|xphb)$/i.test(ref);
+	}
+
+	// The released UID could resolve to either printing. Only crossing the tier
+	// grants the corrected UID; replay must not adopt even a matching player spell.
+	_getTgttDispelMagicGrant (cls, previousLevel) {
+		const key = this._getSubclassSpellGrantBaseKey(cls);
+		const tier = CharacterSheetState._TGTT_DISPEL_MAGIC_TIERS[key];
+		if (!tier || (cls.level || 0) < tier.level) return null;
+		const saved = this._data.spellcasting.spellsKnown.filter(spell =>
+			spell.name?.toLowerCase() === "dispel magic"
+			&& (Array.isArray(spell.subclassSpellGrantOwners)
+				? spell.subclassSpellGrantOwners.some(owner => owner.key === key)
+				: spell.alwaysPrepared && spell.sourceFeature === `${cls.subclass.name} Spells`),
+		);
+		if (saved.length || previousLevel >= tier.level) {
+			return {...tier, spells: saved.map(spell => ({...spell, isRetainedSubclassGrant: true}))};
+		}
+
+		const parent = this._classCatalog?.find(c => c.name === cls.name && c.source === cls.source);
+		const current = CharacterSheetClassUtils.findSubclassForReconciliation(cls.subclass, parent);
+		const refs = subclass => CharacterSheetState._flattenAdditionalSpellsLevelValue(subclass?.additionalSpells?.[0]?.[tier.category]?.[tier.level]);
+		const ref = refs(current || cls.subclass).find(uid => typeof uid === "string" && uid.toLowerCase() === "dispel magic|xphb");
+		if (!ref && !refs(cls.subclass).some(CharacterSheetState._isTgttDispelMagicRef)) return null;
+		const parsed = this._parseSpellReference(ref);
+		const grant = parsed && this._buildSubclassSpellEntry(parsed, cls.subclass, cls);
+		if (grant?.source?.toLowerCase() !== "xphb" || grant.level == null) {
+			throw new Error("Dispel Magic (XPHB) is unavailable. Reload the current Thelemar and spell data before advancing.");
+		}
+		return {...tier, spells: [grant]};
+	}
+
 	/**
 	 * Get the list of always-prepared spells from a subclass's additionalSpells data.
 	 * This handles domain spells (Cleric), oath spells (Paladin), circle spells (Druid),
 	 * expanded spell lists (Warlock), etc.
 	 * @param {object} cls - The class object from state (with subclass)
+	 * @param {number} [previousLevel] - Prior class level for this owner; defaults to a preview of all awards.
 	 * @returns {Array} Array of {name, source, level, alwaysPrepared} spell objects
 	 */
-	getSubclassAlwaysPreparedSpells (cls) {
+	getSubclassAlwaysPreparedSpells (cls, previousLevel = 0) {
 		if (!cls?.subclass) return [];
 
 		const subclassData = cls.subclass;
@@ -23036,8 +23091,9 @@ class CharacterSheetState {
 		const result = [];
 
 		// Check additionalSpells on the subclass object
+		let dispel = this._getTgttDispelMagicGrant(cls, previousLevel);
 		const additionalSpells = subclassData.additionalSpells;
-		if (!additionalSpells?.length) return [];
+		if (!additionalSpells?.length) return dispel?.spells || [];
 
 		const isDivineSoul = CharacterSheetClassUtils.isDivineSoulSubclass(subclassData);
 		const hasNamedChoice = CharacterSheetClassUtils.hasNamedSubclassChoice(subclassData);
@@ -23059,6 +23115,12 @@ class CharacterSheetState {
 			})()
 			: additionalSpells;
 
+		const useDispelGrant = (ref, category, level) => {
+			if (!dispel || dispel.category !== category || dispel.level !== level || !CharacterSheetState._isTgttDispelMagicRef(ref)) return false;
+			result.push(...dispel.spells);
+			dispel = null;
+			return true;
+		};
 		for (const spellBlock of spellBlocks) {
 			// Process "prepared" entries (level-keyed, always prepared)
 			if (spellBlock.prepared) {
@@ -23067,6 +23129,7 @@ class CharacterSheetState {
 					if (isNaN(reqLevel) || characterLevel < reqLevel) continue;
 
 					for (const spellRef of CharacterSheetState._flattenAdditionalSpellsLevelValue(spells)) {
+						if (useDispelGrant(spellRef, "prepared", reqLevel)) continue;
 						const parsed = this._parseSpellReference(spellRef);
 						if (parsed) {
 							result.push(this._buildSubclassSpellEntry(parsed, subclassData, cls, hasNamedChoice ? {isSubclassChoiceSpell: true} : undefined));
@@ -23114,6 +23177,7 @@ class CharacterSheetState {
 					if (isNaN(reqLevel) || (reqLevel > 0 && characterLevel < reqLevel)) continue;
 
 					for (const spellRef of CharacterSheetState._flattenAdditionalSpellsLevelValue(spells)) {
+						if (useDispelGrant(spellRef, "innate", reqLevel)) continue;
 						const parsed = this._parseSpellReference(spellRef);
 						const isEfaAlchemistOwnedInnateGrant = cls.name === "Artificer"
 							&& cls.source === "EFA"
@@ -23128,6 +23192,9 @@ class CharacterSheetState {
 				}
 			}
 		}
+
+		// A partial snapshot may have retained other tiers but omitted this one.
+		if (dispel) result.push(...dispel.spells);
 
 		// Bug #5: when a feature CHOICE of this subclass (e.g. Arcane Archer Lore's
 		// "prestidigitation OR druidcraft") owns one of these cantrips, the choice is the sole
@@ -23479,11 +23546,12 @@ class CharacterSheetState {
 	 * Call this after class/subclass changes to ensure domain/oath/circle spells are populated.
 	 * @returns {number} Number of spells added
 	 */
-	populateSubclassSpells () {
+	populateSubclassSpells ({previousSubclassLevels = null} = {}) {
 		let totalAdded = 0;
 
 		for (const cls of (this._data.classes || [])) {
-			const spells = this.getSubclassAlwaysPreparedSpells(cls);
+			const previousLevel = previousSubclassLevels ? previousSubclassLevels.get(this._getSubclassSpellGrantBaseKey(cls)) ?? 0 : cls.level;
+			const spells = this.getSubclassAlwaysPreparedSpells(cls, previousLevel);
 			if (CharacterSheetClassUtils.hasNamedSubclassChoice(cls.subclass)) {
 				this._reconcileSubclassChoiceSpellGrants(cls, spells);
 			} else {
@@ -23510,6 +23578,7 @@ class CharacterSheetState {
 			}
 
 			for (const spell of spells) {
+				if (spell.isRetainedSubclassGrant) continue;
 				// Innate cantrips go to cantripsKnown, not spellsKnown
 				if (spell.isCantrip) {
 					const existingCantrip = this._data.spellcasting.cantripsKnown.find(
@@ -39762,7 +39831,7 @@ class CharacterSheetState {
 	 * and applies each effect generically based on its type.
 	 * Should be called when class configuration changes.
 	 */
-	applyClassFeatureEffects () {
+	applyClassFeatureEffects ({previousSubclassLevels = null} = {}) {
 		const shouldReconcileJesterCombatAccess = this._isJesterBard();
 		const {specialtyOwners, sameFixedBonus, withoutOwnedCopy} = this._getTgttBarbarianSpecialtyLegacyBonusContext();
 		const legacyWithoutOwnedCopy = (this._data.namedModifiers || [])
@@ -39774,7 +39843,7 @@ class CharacterSheetState {
 		this._clearClassFeatureEffects();
 
 		// Populate subclass spells (domain spells, patron spells, origin spells, etc.)
-		this.populateSubclassSpells();
+		this.populateSubclassSpells({previousSubclassLevels});
 		this._reconcileRhwReanimatorState();
 		this._reconcileEfaAlchemistInnateSpellGrants();
 		this.reconcileEfaExperimentalElixirs({cause: "class-feature-effects"});
@@ -65080,6 +65149,11 @@ class CharacterSheetState {
 			const spellText = SpellGrantParser.getFeatureSpellText(feature);
 			if (SpellGrantParser.grantsSpells(spellText)) {
 				spells = SpellGrantParser.parseSpellsFromText(spellText, feature.name);
+				// Spell Breaker describes the Abjurer's fixed grant. Its bare tag
+				// isn't an independent PHB award, even if features arrive first.
+				if (feature.name === "Spell Breaker" && CharacterSheetClassUtils.getSourceAwareFeatureOwnerUid(feature) === "Spell Breaker|Wizard|TGTT|Abjurer|TGTT|10|TGTT") {
+					spells = spells.filter(spell => this._spellIdentityKey(spell) !== "dispel magic|phb");
+				}
 			}
 		}
 

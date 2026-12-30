@@ -16766,7 +16766,7 @@
 							"hold person"
 						],
 						"9": [
-							"dispel magic|tgtt",
+							"dispel magic|xphb",
 							"intellect fortress|tce"
 						],
 						"13": [
@@ -17904,7 +17904,7 @@
 							"lesser restoration"
 						],
 						"5": [
-							"dispel magic|tgtt",
+							"dispel magic|xphb",
 							"protection from energy"
 						],
 						"7": [
@@ -18076,7 +18076,7 @@
 					"prepared": {
 						"10": [
 							"counterspell|tgtt",
-							"dispel magic|tgtt"
+							"dispel magic|xphb"
 						]
 					},
 					"known": {

@@ -2602,6 +2602,14 @@ never remove a ledger-backed grant by the display label alone, since same-named
 subclasses exist across sources. The string overload is intentionally limited to
 ledger-less legacy saves, where `sourceFeature` is the only surviving provenance.
 
+Capture `getSubclassSpellGrantLevels()` **before** a level or subclass edit
+and pass `previousSubclassLevels` to the spell/effect pass. Without that
+context the pass is reconciliation, not acquisition. Only TGTT Inquisition 9,
+Clockwork 5 and Abjurer 10 use this distinction for Dispel Magic: first unlock
+uses the current exact XPHB reference, even with an older saved future list.
+Do not stamp a new owner on replay or collapse an earned copy by edition.
+`CharacterSheetTgttDispelMagic.test.js` covers these transitions.
+
 ### Innate Spells
 ```javascript
 {

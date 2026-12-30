@@ -797,6 +797,22 @@ show a capless count. Anything matching no card is summed by
 `getUnattributedSpellCounts()` into an **"Other / Unattributed"** card so legacy
 or mis-stamped data is never lost.
 
+### Thelemar Dispel Magic grants
+
+New Oath of Inquisition Paladins at **Paladin 9**, Clockwork Sorcerers at
+**Sorcerer 5** and Abjurers at **Wizard 10** receive the 2024 Player's
+Handbook (`XPHB`) printing. This includes characters saved before that
+class level. Inquisition still uses its `innate` list; as before, the Sheet
+displays the spell as always prepared, charges a spell slot and does not
+count it against preparation capacity.
+
+Already-earned copies keep their printing and owner, even when another
+edition is also on the sheet. Reopening, resting or advancing further does
+not switch the spell. Removing the grant and later earning it again uses
+the current book. Cancel and Undo preserve the original. If the required
+printing is unavailable at unlock, reload the books and retry instead of
+substituting a different edition.
+
 ### Per-class ability / DC / attack
 
 - `getSpellcastingAbilityForClass(cls)` — EK/AT→`int`, Gambler/Architect→`cha`,

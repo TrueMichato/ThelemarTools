@@ -5232,6 +5232,7 @@ class CharacterSheetQuickBuild {
 	}
 
 	_awardQuickBuild () {
+		const previousSubclassLevels = this._state.getSubclassSpellGrantLevels();
 		const levels = [];
 		const awards = new CharacterSheetLevelUp(this._page, {state: this._state});
 
@@ -5514,7 +5515,7 @@ class CharacterSheetQuickBuild {
 		if (this._selections.spellMasterySpells.length) this._state.setSpellMasterySpells(this._selections.spellMasterySpells);
 		if (this._selections.signatureSpells.length) this._state.setSignatureSpells(this._selections.signatureSpells);
 
-		this._state.applyClassFeatureEffects();
+		this._state.applyClassFeatureEffects({previousSubclassLevels});
 		this._state.calculateSpellSlots();
 		return levels;
 	}

@@ -4937,6 +4937,7 @@ class CharacterSheetLevelUp {
 		}
 
 		// Update class level
+		const previousSubclassLevels = this._state.getSubclassSpellGrantLevels();
 		const classes = this._state.getClasses();
 		const targetClass = classes.find((/** @type {*} */ c) => c.name === classEntry.name && c.source === classEntry.source);
 		if (targetClass) {
@@ -4987,7 +4988,7 @@ class CharacterSheetLevelUp {
 		// (which normally runs `populateSubclassSpells()`) is never triggered here.
 		// Without this call, level-gated subclass spells (e.g. sorcerer origin
 		// spells unlocked at level 3/5/7/9) are not added until the next reload.
-		this._state.populateSubclassSpells();
+		this._state.populateSubclassSpells({previousSubclassLevels});
 
 		// Update unarmed strike (monk martial arts die progression)
 		this._state.ensureUnarmedStrike();

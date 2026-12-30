@@ -5757,6 +5757,7 @@ class CharacterSheetRespec {
 	async _applySubclassChange (level, history, oldSubclass, newSubclass) {
 		// Get current total level for this class
 		const classes = this._state.getClasses();
+		const previousSubclassLevels = this._state.getSubclassSpellGrantLevels();
 		const classEntry = classes.find(c =>
 			c.name === history.class.name
 			&& (!history.class.source || c.source === history.class.source));
@@ -5795,7 +5796,8 @@ class CharacterSheetRespec {
 					source: oldSubclass.source || classEntry?.subclass?.source,
 				},
 			}, {sourceFeature});
-			this._state.removeSubclassSpells(owner);
+			const nextOwner = this._state.getSubclassSpellGrantOwner({...classEntry, subclass: newSubclass}, {sourceFeature: `${newSubclass.name} Spells`});
+			if (owner.key !== nextOwner.key) this._state.removeSubclassSpells(owner);
 		}
 
 		// Update class entry with new subclass
@@ -5883,7 +5885,7 @@ class CharacterSheetRespec {
 		// passive effects (resistances, speed, etc.) take hold. The new subclass
 		// may also change caster progression (e.g. Eldritch Knight), so refresh
 		// spell slots too.
-		this._state.applyClassFeatureEffects();
+		this._state.applyClassFeatureEffects({previousSubclassLevels});
 		this._state.calculateSpellSlots();
 		this._state._syncAdventurersAtlasEligibility?.();
 		this._state.reconcileFeatureCompanionGrants?.({reason: "respecCandidate"});

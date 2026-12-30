@@ -530,6 +530,24 @@ hidden`, letting the stacked button shrink between touchstart and click.
 minimum height. `mobile-sheet-controls.spec.ts` checks that Cancel leaves
 no staged changes and reopening shows the original score.
 
+### CS-BUG-207 — Advancing could switch an earned Dispel Magic printing — FIXED
+
+Level Up could reconcile a saved subclass against a new list and replace
+its old grant, while resumed Quick Build could award the obsolete future
+reference. The Sheet now distinguishes first unlock by class level and
+exact subclass owner from ordinary replay. Old grants, including legacy
+rows, remain untouched. Abjurer's Spell Breaker prose no longer creates
+a second, level-1 PHB spell alongside its structured grant.
+`CharacterSheetTgttDispelMagic.test.js` covers
+both paths, independent spells, removal, Respec and reload.
+
+### CS-BUG-206 — Three Thelemar lists requested a nonexistent spell source — FIXED
+
+Oath of Inquisition 9, Clockwork Sorcery 5 and Abjurer 10 requested
+`dispel magic|tgtt`. The released catalog returned PHB first, or XPHB
+when reversed. The three structured grants now specify XPHB. A new award
+requires that printing; the general spell resolver is unchanged.
+
 ### CS-BUG-205 — A maximized weapon hit left Destructive Wrath armed in the save — FIXED
 
 Arm Destructive Wrath, then roll a plain 2d8 lightning attack. The result
