@@ -118,6 +118,8 @@ The sheet itself.  Most probes go through this.
 - `switchToTab(tab)` — pass one of the locators (`tabFeatures`,
   `tabSpells`, `tabInventory`, etc.) defined as fields.
 - `expectCharacterName(name)` / `expectLevel(level)`.
+- `getRespecUndoStatus()` — compare engine eligibility and reason with the actual
+  toolbar, live HP and the active ID's saved HP without clicking Undo or re-rendering.
 - `hasClassFeatureUid(uid): boolean` — verifies an exact source-qualified
   class-feature identity instead of accepting a same-name feature from another
   source.

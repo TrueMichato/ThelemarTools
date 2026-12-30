@@ -1883,6 +1883,32 @@ export class CharacterSheetPage {
 		return this.page.evaluate(() => (globalThis as any).charSheet._state.toJson());
 	}
 
+	async getRespecUndoStatus () {
+		return this.page.evaluate(async () => {
+			const {charSheet, localforage} = globalThis as typeof globalThis & {
+				charSheet: {
+					_currentCharacterId: string;
+					_state: {getCurrentHp(): number};
+					_respec: {_engine: {canUndo: boolean; undoUnavailableReason: string | null}};
+				};
+				localforage: {getItem(key: string): Promise<Array<{id: string; hp: {current: number}}>>};
+			};
+			const rows = await localforage.getItem("charsheet-characters");
+			const undo = document.querySelector<HTMLButtonElement>("#charsheet-respec-undo");
+			const status = document.querySelector("#charsheet-respec-draft-status");
+			if (!undo || !status) throw new Error("Missing Respec toolbar");
+			const engine = charSheet._respec._engine;
+			return {
+				canUndo: engine.canUndo,
+				disabled: undo.disabled,
+				reason: engine.undoUnavailableReason,
+				status: status.textContent,
+				hp: charSheet._state.getCurrentHp(),
+				savedHp: rows.find(row => row.id === charSheet._currentCharacterId)?.hp.current,
+			};
+		});
+	}
+
 	async getRespecValidationSnapshot () {
 		return this.page.evaluate(() => {
 			const engine = (globalThis as any).charSheet._respec._engine;
