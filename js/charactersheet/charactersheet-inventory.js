@@ -2345,6 +2345,11 @@ class CharacterSheetInventory {
 					this._state.dematerialiseIounHostBonuses?.(editItemId);
 					const mergeBase = this._state.getItemRaw(editItemId);
 					const merged = this._mergeEditedItem(mergeBase, patch);
+					// Detaching a sparse catalog row must not discard the rules seeded into the form.
+					if (!Object.hasOwn(patch, "entries") && !mergeBase.entries?.length) {
+						const entries = this._getEffectiveItemEntries(mergeBase);
+						if (entries?.length) merged.entries = MiscUtil.copyFast(entries);
+					}
 					if (Object.hasOwn(patch, "attachedSpells")) this._reconcileCustomItemSpellPowers(mergeBase, merged);
 					if (Object.hasOwn(patch, "charges") && merged.charges == null) merged.chargesCurrent = null;
 					merged.source = "Custom";
@@ -2768,7 +2773,7 @@ class CharacterSheetInventory {
 		if (item.material?.name) options.material = item.material;
 		if (item.rarity) options.rarity = item.rarity;
 		// Catalog items use `reqAttune`; normalized inventory items use `requiresAttunement`.
-		if (item.requiresAttunement || item.reqAttune) options.requiresAttunement = true;
+		if (item.requiresAttunement ?? item.reqAttune) options.requiresAttunement = true;
 
 		// Description / entries (prefer explicit entries; re-hydrate from catalog if missing)
 		const entries = this._getEffectiveItemEntries(item);
@@ -6512,7 +6517,10 @@ class CharacterSheetInventory {
 			isMinHeight0: true,
 		});
 
-		modalInner.append(e_({outer: `<div>${itemData ? this._renderItemDetails(itemData) : this._renderBasicItemDetails(item)}</div>`}));
+		modalInner.append(e_({outer: `<div>${this._renderItemDetails({
+			...item,
+			entries: this._getEffectiveItemEntries(item) || item.entries,
+		})}</div>`}));
 
 		// Material is appended from the INVENTORY item, not the catalog entry. The catalog
 		// entry is the platonic "Longsword" and never carries a material reference, so this
@@ -7115,6 +7123,9 @@ class CharacterSheetInventory {
 			if (JSON.stringify(power.recoveryOptions) !== JSON.stringify(live.recoveryOptions)) {
 				return "The available spell slots changed. Reopen this power and choose again.";
 			}
+			if (JSON.stringify(power.forcedMovementReduction) !== JSON.stringify(live.forcedMovementReduction)) {
+				return "The movement reduction changed. Reopen this power and choose again.";
+			}
 			return null;
 		};
 	}
@@ -7146,6 +7157,30 @@ class CharacterSheetInventory {
 			return !changed;
 		};
 		if (!canCommit()) return false;
+		let forcedMovement = null;
+		if (power.forcedMovementReduction) {
+			const distanceFeet = await InputUiUtil.pGetUserNumber({
+				title: "Forced movement distance (feet)",
+				fnGetShowModal: opts => CharacterSheetModal.pGetShow(opts),
+				min: 1,
+				inputMode: "decimal",
+			});
+			if (distanceFeet == null || !canCommit()) return false;
+			if (!Number.isFinite(distanceFeet) || distanceFeet <= 0) {
+				JqueryUtil.doToast({type: "warning", content: "Enter the positive distance the effect would move you, in feet."});
+				return false;
+			}
+			const reductionFeet = Math.min(distanceFeet, power.forcedMovementReduction.maxFeet);
+			const confirmed = await InputUiUtil.pGetUserBoolean({
+				title: "Dwarven armor — Reduce forced movement",
+				fnGetShowModal: opts => CharacterSheetModal.pGetShow(opts),
+				htmlDescription: `Is this movement against your will and along the ground? Use your Reaction to prevent ${reductionFeet} feet: ${distanceFeet} → ${distanceFeet - reductionFeet} feet. Resolve the remaining movement on the map; this does not spend your own movement.`,
+				textYes: "Use Reaction — reduce movement",
+				textNo: "Cancel",
+			});
+			if (confirmed !== true || !canCommit()) return false;
+			forcedMovement = {distanceFeet, alongGround: true, againstWill: true};
+		}
 		if (power.slotRecovery) {
 			if (!slotRecovery) {
 				const selected = await InputUiUtil.pGetUserEnum({
@@ -7204,6 +7239,7 @@ class CharacterSheetInventory {
 				...(confirmed ? {confirmed: true} : {}),
 				...(efaArmorer ? {efaArmorer} : {}),
 				...(slotRecovery ? {slotRecovery} : {}),
+				...(forcedMovement ? {forcedMovement} : {}),
 			});
 			if (result?.ok && action && !result.actionConsumed) combatTurn.consume(action);
 			return result;
@@ -7519,7 +7555,7 @@ class CharacterSheetInventory {
 		const isActiveArcaneArmor = arcaneArmorStatus?.active && arcaneArmorStatus.boundItemId === item.id;
 
 		// Type and rarity - filter out special rarity values
-		const typeStr = this._getItemTypeTag(item);
+		const typeStr = this._getItemTypeTag(item) || this._getCustomTypeForItem(item).toTitleCase();
 		const displayRarity = item.rarity && !["none", "unknown", "unknown (magic)", "varies"].includes(item.rarity.toLowerCase());
 		if (typeStr || displayRarity) {
 			html += `<p class="ve-muted">${typeStr}${displayRarity ? `, ${item.rarity.toTitleCase()}` : ""}</p>`;
@@ -7546,7 +7582,11 @@ class CharacterSheetInventory {
 
 		// Armor stats
 		if (item.armor) {
-			html += `<p><strong>AC:</strong> ${item.ac}</p>`;
+			const armorAc = CharacterSheetItemUtils.parseBonus(item.ac) + CharacterSheetItemUtils.parseBonus(item.bonusAc);
+			const armorType = item.armorType || this._state._inferArmorType(item);
+			const dexterity = armorType === "light" ? " + Dexterity modifier"
+				: armorType === "medium" ? ` + Dexterity modifier (max ${item.dexterityMax ?? 2})` : "";
+			html += `<p><strong>AC:</strong> ${armorAc}${dexterity}</p>`;
 			if (item.strength) {
 				html += `<p><strong>Strength Required:</strong> ${item.strength}${isActiveArcaneArmor ? ` <span class="text-success">— ignored while worn as Arcane Armor</span>` : ""}</p>`;
 			}
@@ -7564,9 +7604,15 @@ class CharacterSheetInventory {
 		}
 
 		// Attunement
-		if (item.reqAttune) {
-			const attStr = item.reqAttune === true ? "Yes" : item.reqAttune;
+		const attunement = item.requiresAttunement ?? item.reqAttune;
+		if (attunement) {
+			const attStr = typeof item.reqAttune === "string" ? item.reqAttune : attunement === true ? "Yes" : attunement;
 			html += `<p><strong>Requires Attunement:</strong> ${attStr}</p>`;
+		}
+
+		if (item.appliedUpgrades?.length) {
+			html += `<p><strong>Upgrades:</strong> ${item.appliedUpgrades
+				.map(upgrade => CharacterSheetClassUtils.escapeHtml(upgrade.name)).join(", ")}</p>`;
 		}
 
 		// Description

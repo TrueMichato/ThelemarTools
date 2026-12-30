@@ -44611,6 +44611,26 @@ class CharacterSheetState {
 
 	static ITEM_MECHANIC_REGISTRY = Object.freeze([
 		{
+			names: ["Dwarven Plate"],
+			sources: ["DMG", "XDMG"],
+			powers: [{
+				id: "reaction:dwarven-armor:forced-movement",
+				name: "Reduce Forced Movement",
+				kind: "ability",
+				actionType: "reaction",
+				effectType: "forcedMovementReduction",
+				forcedMovementReduction: {maxFeet: 10},
+				invokeLabel: "Reduce movement",
+				isReferenceOnly: false,
+				replacesPowerIds: [
+					"reference:dwarven-plate:reaction",
+					"reference:dwarven-plate-armor:reaction",
+					"reference:dwarven-half-plate-armor:reaction",
+				],
+				description: "While wearing this armor, use your Reaction to reduce movement against your will along the ground by up to 10 feet. Declare the distance; resolve the remaining movement on the map. This does not spend your own movement.",
+			}],
+		},
+		{
 			names: ["Sentinel Shield"],
 			sources: ["DMG", "XDMG"],
 			effects: [{template: "skillAdvantage", skill: "perception", name: "Sentinel"}],
@@ -45857,13 +45877,20 @@ class CharacterSheetState {
 					: null;
 				const resource = power.resourceName ? this.getResource(power.resourceName) : null;
 				const recoveryOptions = power.slotRecovery ? this._getItemSlotRecoveryOptions(power) : null;
+				const reactionUnavailableReason = power.forcedMovementReduction
+					? this.isIncapacitated()
+						? "You cannot take a Reaction while incapacitated."
+						: !this.isActionTypeAvailable("reaction", {trackOnlyInCombat: true})
+							? "Your Reaction has already been used this turn."
+							: null
+					: null;
 				const unavailableReason = power.isReferenceOnly
 					? "Rules reference only; resolve this effect manually."
 					: requiresEquipped && !item.equipped
 						? "Equip this item to use its powers."
 						: item.requiresAttunement && !item.attuned
 							? "Attune to this item to use its powers."
-							: !isTogglingOff && power.timeBank && timing.minutesRemaining <= 0
+							: reactionUnavailableReason || (!isTogglingOff && power.timeBank && timing.minutesRemaining <= 0
 								? "No flight time remaining. Declare unused game time to restore the bank."
 								: recoveryOptions && !recoveryOptions.length
 									? "No eligible expended spell slot can be recovered."
@@ -45877,7 +45904,7 @@ class CharacterSheetState {
 													? `Resource "${power.resourceName}" is unavailable.`
 													: !isTogglingOff && resource && resource.current < (power.resourceCost ?? 1)
 														? `Requires ${power.resourceCost ?? 1} ${power.resourceName}; ${resource.current} remaining.`
-														: null;
+														: null);
 				out.push({
 					...power,
 					itemId: item.id,
@@ -46156,7 +46183,7 @@ class CharacterSheetState {
 	 * Atomically validate and consume an item power's resource.
 	 * Spell/result resolution remains with the calling UI, but charge mutation has one owner.
 	 */
-	invokeItemPower (itemId, powerId, {confirmed = false, chargesCost = null, efaArmorer = null, slotRecovery = null} = {}) {
+	invokeItemPower (itemId, powerId, {confirmed = false, chargesCost = null, efaArmorer = null, slotRecovery = null, forcedMovement = null} = {}) {
 		const power = this.getItemPower(itemId, powerId);
 		if (!power) return {ok: false, reason: "Item power not found."};
 		if (!power.isAvailable) return {ok: false, reason: power.unavailableReason};
@@ -46185,6 +46212,20 @@ class CharacterSheetState {
 		if (power.isDestructive && !confirmed && !isDeactivating) return {ok: false, needsConfirmation: true, power};
 		const entry = this._findInventoryRow(itemId);
 		if (!entry?.item) return {ok: false, reason: "Item not found."};
+		let movementResult = null;
+		if (power.forcedMovementReduction) {
+			if (!Number.isFinite(power.forcedMovementReduction.maxFeet) || power.forcedMovementReduction.maxFeet <= 0) {
+				return {ok: false, reason: "This movement-reduction power needs a positive maximum distance in feet."};
+			}
+			if (forcedMovement?.againstWill !== true || forcedMovement?.alongGround !== true
+				|| !Number.isFinite(forcedMovement.distanceFeet) || forcedMovement.distanceFeet <= 0) {
+				return {ok: false, reason: "Declare a positive forced movement distance along the ground, against your will."};
+			}
+			const reductionFeet = Math.min(forcedMovement.distanceFeet, power.forcedMovementReduction.maxFeet);
+			movementResult = {distanceFeet: forcedMovement.distanceFeet,
+				reductionFeet,
+				remainingFeet: forcedMovement.distanceFeet - reductionFeet};
+		}
 		let recoveredSlot = null;
 		if (power.slotRecovery) {
 			recoveredSlot = power.recoveryOptions.find(slot => slot.pool === slotRecovery?.pool && slot.level === slotRecovery?.level);
@@ -46207,6 +46248,9 @@ class CharacterSheetState {
 		if (!isDeactivating && power.usesMax && usesCurrent <= 0) return {ok: false, reason: `No uses remaining for ${power.name}.`};
 		if (!isDeactivating && power.resourceName && !this.useResourceCharge(power.resourceName, power.resourceCost ?? 1)) {
 			return {ok: false, reason: `Not enough ${power.resourceName} for ${power.name}.`};
+		}
+		if (movementResult && !this.consumeActionType("reaction", {trackOnlyInCombat: true})) {
+			return {ok: false, reason: "Your Reaction has already been used this turn."};
 		}
 		if (recoveredSlot) {
 			const {recoveredPool, recoveredLevel} = recoveredSlot;
@@ -46254,6 +46298,11 @@ class CharacterSheetState {
 			...(recoveredSlot ? {
 				recoveredSlot,
 				message: `Recovered one level ${recoveredSlot.recoveredLevel} ${recoveredSlot.recoveredPool === "pact" ? "Pact " : ""}spell slot${recoveredSlot.level > recoveredSlot.recoveredLevel ? ` from an expended level ${recoveredSlot.level} slot` : ""}.`,
+			} : {}),
+			...(movementResult ? {
+				forcedMovement: movementResult,
+				actionConsumed: this.isInCombat(),
+				message: `Prevented ${movementResult.reductionFeet} feet of forced ground movement; ${movementResult.remainingFeet} feet remain. Resolve that movement on the map.`,
 			} : {}),
 			destroyed: !!power.isDestructive && !isDeactivating,
 		};

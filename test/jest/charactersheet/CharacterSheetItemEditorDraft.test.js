@@ -414,6 +414,89 @@ describe("Custom item editor draft fidelity", () => {
 		expect(state.getItemRaw(id).itemPowers.map(power => power.id)).toContain("unrelated");
 	});
 
+	test("editing a sparse catalog item snapshots its rules before changing its identity", () => {
+		const state = new CharacterSheetState();
+		const inventory = makeInventory(state);
+		const base = catalog.find(item => item.name === "Ring of Warmth" && item.source === "DMG");
+		state.addItem({name: base.name,
+			source: base.source,
+			type: "ring",
+			id: "legacy-armor",
+			equipped: true,
+			attuned: true,
+			requiresAttunement: true});
+		inventory.setItems([base]);
+		const before = state.getItemRaw("legacy-armor");
+		const defenses = inventory._parseItemEffectProse(before).defenses;
+		expect(defenses.resist.length).toBeGreaterThan(0);
+		const baseline = inventory._seedOptionsFromItem(before);
+		editorSave(inventory, baseline, {editItemId: before.id, baseline});
+		expect(state.getItemRaw(before.id)).toEqual(before);
+
+		editorSave(inventory, {...baseline, name: "My Ring of Warmth"}, {editItemId: before.id, baseline});
+		const edited = state.getItemRaw(before.id);
+		expect(edited.entries).toEqual(base.entries);
+		expect(inventory._parseItemEffectProse(edited).defenses).toEqual(defenses);
+		const restored = new CharacterSheetState();
+		restored.loadFromJson(state.toJson());
+		expect(makeInventory(restored)._parseItemEffectProse(restored.getItemRaw(before.id)).defenses).toEqual(defenses);
+	});
+
+	test("material and upgrade changes keep magic rules, counters and unknown fields through an edit and reload", () => {
+		const state = new CharacterSheetState();
+		const inventory = makeInventory(state);
+		const base = boots("DMG");
+		state.addItem({...base,
+			id: "shaped-boots",
+			equipped: true,
+			attuned: true,
+			charges: 4,
+			chargesCurrent: 2,
+			catalogExtra: {nested: ["kept"]}});
+		const before = structuredClone(state.getItemRaw("shaped-boots"));
+		expect(state.setItemMaterial(before.id, {name: "Steel", source: "TGTT"})).toBe(true);
+		expect(state.applyItemUpgrade(before.id, {name: "Test upgrade", source: "TCAH"}).success).toBe(true);
+		expect(state.getItemRaw(before.id)).toMatchObject({
+			entries: before.entries, itemPowers: before.itemPowers, chargesCurrent: 2, catalogExtra: before.catalogExtra,
+		});
+		const baseline = inventory._seedOptionsFromItem(state.getItemRaw(before.id));
+		editorSave(inventory, {...baseline, weight: baseline.weight + 1}, {editItemId: before.id, baseline});
+		const restored = new CharacterSheetState();
+		restored.loadFromJson(state.toJson());
+		expect(restored.getItemRaw(before.id)).toMatchObject({
+			entries: before.entries,
+			itemPowers: before.itemPowers,
+			chargesCurrent: 2,
+			attuned: true,
+			equipped: true,
+			material: {name: "Steel", source: "TGTT"},
+			appliedUpgrades: [{name: "Test upgrade", source: "TCAH"}],
+			catalogExtra: before.catalogExtra,
+		});
+	});
+
+	test("a sparse catalog description can still be deliberately cleared instead of restored", () => {
+		const state = new CharacterSheetState();
+		const inventory = makeInventory(state);
+		const base = boots("DMG");
+		state.addItem({...base, id: "clear-legacy"});
+		delete state._data.inventory[0].item.entries;
+		inventory.setItems([base]);
+		const baseline = inventory._seedOptionsFromItem(state.getItemRaw("clear-legacy"));
+		editorSave(inventory, {...baseline, options: {...baseline.options, entries: undefined}},
+			{editItemId: "clear-legacy", baseline});
+		expect(state.getItemRaw("clear-legacy").entries).toEqual([]);
+		expect(inventory._getEffectiveItemEntries(state.getItemRaw("clear-legacy"))).toBeNull();
+	});
+
+	test("an explicit attunement waiver remains unchecked when the raw catalog requires attunement", () => {
+		const inventory = makeInventory(new CharacterSheetState());
+		expect(inventory._seedOptionsFromItem({name: "Waived blade",
+			type: "M",
+			reqAttune: true,
+			requiresAttunement: false}).options.requiresAttunement).not.toBe(true);
+	});
+
 	test("a removed speed power cannot silently make an active bonus passive; removing its multiplier prunes orphan state", () => {
 		const state = new CharacterSheetState();
 		const inventory = makeInventory(state);
