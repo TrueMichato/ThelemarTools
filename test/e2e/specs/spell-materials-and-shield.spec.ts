@@ -87,20 +87,56 @@ test.describe("Required spell materials and committed display refresh", () => {
 	test("Shield of Faith updates Overview AC on self-application and End without another render", async ({page}) => {
 		const sheet = new SpellMaterialsPage(page);
 		await sheet.spawnCleric();
+		const read = await sheet.wardReader();
 		const {ac, slot1} = await sheet.snapshot();
 		await sheet.castWard(slot1);
 		await sheet.expectVisibleAc(ac + 2, {alreadyOnOverview: true});
-		await sheet.expectSavedWard(true, slot1 - 1);
+		await sheet.expectSavedWard(true, slot1 - 1, read);
 		await sheet.simulacrum.sheet.reloadCharacterSheet();
 		await sheet.expectVisibleAc(ac + 2);
 		expect((await sheet.snapshot()).slot1).toBe(slot1 - 1);
 		await sheet.endWard();
 		await sheet.expectVisibleAc(ac, {alreadyOnOverview: true});
-		await sheet.expectSavedWard(false, slot1 - 1);
+		await sheet.expectSavedWard(false, slot1 - 1, read);
 		await sheet.simulacrum.sheet.reloadCharacterSheet();
 		await sheet.expectVisibleAc(ac);
 		expect(await sheet.simulacrum.sheet.getConcentrationStatus()).toMatchObject({active: false});
 		expect((await sheet.snapshot()).slot1).toBe(slot1 - 1);
+	});
+
+	for (const [label, tab, action, total, dc, active] of [
+		["pass exactly", "overview", "roll", 10, 10, true],
+		["fail by one", "combat", "roll", 9, 10, false],
+		["dismiss before rolling", "overview", "dismiss", null, 10, true],
+		["cancel the conditional picker", "combat", "cancel", null, 10, true],
+		["skip and keep", "combat", "skip", null, 10, true],
+		["break voluntarily", "overview", "break", null, 10, false],
+		["fail against the edited DC", "overview", "roll", 10, 11, false],
+	] as const) test(`Shield of Faith damage: ${label} from ${tab}`, async ({page}) => {
+		const sheet = new SpellMaterialsPage(page);
+		const {id, twinId} = await sheet.spawnCleric({withTwin: true, conditional: action === "cancel"});
+		const read = await sheet.wardReader();
+		const {ac, slot1} = await sheet.snapshot();
+		const before = await sheet.expectSavedWard(false, slot1, read);
+		expect(before.id).toBe(id);
+		expect(before.hp).toBeGreaterThan(7);
+		expect(before.temp).toBe(0);
+		expect(before.armor?.name).toBeTruthy();
+		const twin = (await read()).find(row => row.id === twinId);
+		expect(twin?.name).toBe("Ward keeper");
+		await sheet.castWard(slot1);
+		await sheet.expectVisibleAc(ac + 2, {alreadyOnOverview: true});
+		const cast = await sheet.expectSavedWard(true, slot1 - 1, read);
+		const bonus = await sheet.hitWard(tab, total, {conditional: action === "cancel", dc});
+		await sheet.resolveWard(action, total, bonus, dc);
+		const expected = {...(active ? cast : before), hp: before.hp - 7, slots: slot1 - 1};
+		const finalAc = active ? ac + 2 : ac;
+		await sheet.expectWardDisplays(expected.hp, finalAc, active);
+		expect(await sheet.expectSavedWard(active, expected.slots, read)).toEqual(expected);
+		expect((await read()).filter(row => row.id !== id)).toEqual([twin]);
+		await sheet.simulacrum.sheet.reloadCharacterSheet();
+		expect(await sheet.ward()).toEqual(expected);
+		await sheet.expectWardDisplays(expected.hp, finalAc, active);
 	});
 
 	test("normal Shield Cast refreshes visible desktop/Play Mode AC and expires normally", async ({page}) => {
