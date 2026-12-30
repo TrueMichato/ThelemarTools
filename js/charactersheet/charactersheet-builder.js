@@ -1387,6 +1387,7 @@ class CharacterSheetBuilder {
 
 			// Process "innate" spells - these are racial abilities with limited uses
 			if (spellBlock.innate) {
+				const innateAbility = CharacterSheetClassUtils.getStandaloneInnateAbility(race, this._selectedRacialSpellAbilities);
 				Object.entries(spellBlock.innate).forEach(([/** @type {*} */ levelStr, /** @type {*} */ spellConfig]) => {
 					const charLevel = parseInt(levelStr);
 					// Only add spells available at level 1 during character creation
@@ -1397,21 +1398,21 @@ class CharacterSheetBuilder {
 						// Handle daily/rest structure
 						if (spellConfig.daily) {
 							Object.entries(spellConfig.daily).forEach(([/** @type {*} */ uses, /** @type {*} */ spellList]) => {
-								this._processInnateSpells(spellList, allSpells, raceName, spellAbility, parseInt(uses), "long");
+								this._processInnateSpells(spellList, allSpells, raceName, innateAbility, parseInt(uses), "long");
 							});
 						}
 						if (spellConfig.rest) {
 							Object.entries(spellConfig.rest).forEach(([/** @type {*} */ uses, /** @type {*} */ spellList]) => {
-								this._processInnateSpells(spellList, allSpells, raceName, spellAbility, parseInt(uses), "short");
+								this._processInnateSpells(spellList, allSpells, raceName, innateAbility, parseInt(uses), "short");
 							});
 						}
 						// Direct spell array (at-will)
 						if (Array.isArray(spellConfig)) {
-							this._processInnateSpells(spellConfig, allSpells, raceName, spellAbility, 0, null);
+							this._processInnateSpells(spellConfig, allSpells, raceName, innateAbility, 0, null);
 						}
 					} else if (Array.isArray(spellConfig)) {
 						// Direct array = at-will
-						this._processInnateSpells(spellConfig, allSpells, raceName, spellAbility, 0, null);
+						this._processInnateSpells(spellConfig, allSpells, raceName, innateAbility, 0, null);
 					}
 				});
 			}
@@ -1508,6 +1509,7 @@ class CharacterSheetBuilder {
 					uses: atWill ? null : uses,
 					recharge: recharge,
 					sourceFeature: sourceName,
+					spellcastingAbility: spellAbility,
 				});
 			}
 		});
@@ -4080,9 +4082,11 @@ class CharacterSheetBuilder {
 	 */
 	_renderRacialSpellChoices (race) {
 		const choices = this._getRacialSpellChoices(race);
-		if (choices.length === 0) return null;
+		const standalone = CharacterSheetClassUtils.getStandaloneInnateAbilityChoices(race);
+		if (!choices.length && !standalone) return null;
 
 		const container = e_({outer: `<div class="charsheet__builder-racial-spells mt-3"></div>`});
+		if (standalone) container.append(this._renderRacialSpellAbilityChoice(standalone, 0, {standalone: true}));
 
 		choices.forEach((/** @type {*} */ choice, /** @type {*} */ choiceIdx) => {
 			const section = this._renderRacialSpellChoice(choice, choiceIdx);
@@ -4090,6 +4094,26 @@ class CharacterSheetBuilder {
 		});
 
 		return container;
+	}
+
+	_renderRacialSpellAbilityChoice (abilities, index, {standalone = false} = {}) {
+		const row = e_({tag: "div", clazz: "charsheet__builder-spell-ability-choice mt-1"});
+		const label = e_({tag: "label", clazz: "ve-small", txt: standalone ? "Innate Spellcasting Ability:" : "Spellcasting Ability:"});
+		const select = e_({tag: "select", clazz: "ve-form-control form-control--minimal ve-inline-block w-auto ms-1"});
+		if (standalone) select.append(e_({tag: "option", val: "", txt: "Choose an ability"}));
+		else this._selectedRacialSpellAbilities[index] ||= abilities[0];
+		for (const ability of abilities) {
+			const option = e_({tag: "option", val: ability, txt: ability.toUpperCase()});
+			option.selected = this._selectedRacialSpellAbilities[index] === ability;
+			select.append(option);
+		}
+		select.addEventListener("change", () => {
+			if (select.value) this._selectedRacialSpellAbilities[index] = select.value;
+			else delete this._selectedRacialSpellAbilities[index];
+		});
+		label.append(select);
+		row.append(label);
+		return row;
 	}
 
 	/**
@@ -4128,28 +4152,7 @@ class CharacterSheetBuilder {
 
 		// Add ability selector if multiple options
 		if (hasAbilityChoice) {
-			const currentAbility = this._selectedRacialSpellAbilities[choiceIdx] || choice.ability[0];
-			const abilityRow = e_({outer: `
-				<div class="charsheet__builder-spell-ability-choice mt-1">
-					<label class="ve-small">
-						Spellcasting Ability:
-						<select class="ve-form-control form-control--minimal ve-inline-block w-auto ms-1">
-							${choice.ability.map((/** @type {*} */ ab) => `<option value="${ab}" ${ab === currentAbility ? "selected" : ""}>${ab.toUpperCase()}</option>`).join("")}
-						</select>
-					</label>
-				</div>
-			`});
-
-			abilityRow.querySelector("select").addEventListener("change", (/** @type {*} */ e) => {
-				this._selectedRacialSpellAbilities[choiceIdx] = e.target.value;
-			});
-
-			// Initialize the selection if not already set
-			if (!this._selectedRacialSpellAbilities[choiceIdx]) {
-				this._selectedRacialSpellAbilities[choiceIdx] = choice.ability[0];
-			}
-
-			section.querySelector(".charsheet__builder-spell-choice").after(abilityRow);
+			section.querySelector(".charsheet__builder-spell-choice").after(this._renderRacialSpellAbilityChoice(choice.ability, choiceIdx));
 		}
 
 		const btn = section.querySelector(".charsheet__builder-spell-btn");

@@ -1994,7 +1994,7 @@ class CharacterSheetRespec {
 			: (decision.selection == null ? [] : [decision.selection]);
 		currentValues.forEach(value => selected.set(CharacterSheetRespec._getDecisionOptionKey(value), value));
 		const {options, invalidOptionKeys} = CharacterSheetRespec._getDecisionEditorOptions(legalOptions, currentValues);
-		const getOptionLabel = option => decision.type === "nestedAbility" && typeof option === "string"
+		const getOptionLabel = option => (decision.type === "nestedAbility" || decision.meta?.descriptorRules?.spellcastingAbilityChoice) && typeof option === "string"
 			? Parser.attAbvToFull(option)
 			: CharacterSheetRespec._getDecisionOptionLabel(option);
 
@@ -2367,6 +2367,22 @@ class CharacterSheetRespec {
 		const next = Array.isArray(selection) ? selection : (selection == null ? [] : [selection]);
 		if (decision.scope === "origin" && decision.meta?.descriptorRules?.originFeatSpellChoice) {
 			return this._applyOriginFeatSpellChoice(decision, next, options);
+		}
+		if (decision.provenance?.ownerType === "race" && decision.meta?.descriptorRules?.spellcastingAbilityChoice) {
+			const race = this._state.getRace();
+			const [ability] = next;
+			if (decision.provenance.ownerUid !== CharacterSheetProgression.getEntityUid(race)
+				|| next.length !== 1 || !CharacterSheetClassUtils.getStandaloneInnateAbilityChoices(race)?.includes(ability)) {
+				throw new Error("Choose an available spellcasting ability for the current species.");
+			}
+			const choices = this._state.getBaseRaceUserChoices();
+			this._state.setBaseRaceUserChoices({...choices, selectedRacialSpellAbilities: {...choices.selectedRacialSpellAbilities, 0: ability}});
+			const ids = CharacterSheetClassUtils._getAdditionalSpellBlockSpellIds(race.additionalSpells[0]);
+			for (const spell of this._state.getInnateSpells()) {
+				if (spell.sourceFeature !== race.name || spell.grantId || spell.sourceClass) continue;
+				if (ids.has(CharacterSheetProgression.getEntityUid(spell))) spell.spellcastingAbility = ability;
+			}
+			return {selection: ability};
 		}
 		const previous = Array.isArray(decision.selection)
 			? decision.selection
