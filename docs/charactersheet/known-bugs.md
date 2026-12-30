@@ -530,6 +530,26 @@ hidden`, letting the stacked button shrink between touchstart and click.
 minimum height. `mobile-sheet-controls.spec.ts` checks that Cancel leaves
 no staged changes and reopening shows the original score.
 
+### CS-BUG-205 — A maximized weapon hit left Destructive Wrath armed in the save — FIXED
+
+Arm Destructive Wrath, then roll a plain 2d8 lightning attack. The result
+showed 16 and State spent a use, but the resource rows and saved character
+still showed the old balance and the save retained the armed effect. Weapon
+damage had relied on unrelated ammunition or item writes. A paid hit now
+refreshes the resource controls and saves the debit and cleared intent
+together. If persistence fails, retry the save, not the attack.
+Regression: `CharacterSheetResourceSynchronization.test.js`. Fix: `323d15904`.
+
+### CS-BUG-204 — A namesake could take the Cleric's Channel Divinity cost — FIXED
+
+Place an independent long-rest pool named Channel Divinity before the
+class pool. The first match inherited the class cap and recovery rule,
+and Destructive Wrath spent that row instead. Scaling, availability and
+payment now use the class feature's unique mirror. A pending use cannot
+move to a replacement pool or grant; ambiguous old links cannot authorize
+a debit. `CharacterSheetResourceSynchronization.test.js` covers both
+editions, mixed damage, depletion, reload and recovery. Fix: `323d15904`.
+
 ### CS-BUG-203 — Gilded Transference had no reaction uses — FIXED
 
 On a TGTT-AR Circle of the Gilded Druid, the Ar5 feature arrived at level 3
