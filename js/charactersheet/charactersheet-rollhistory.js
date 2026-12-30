@@ -138,7 +138,12 @@ export class CharacterSheetRollHistory {
 			this._panelEl.inert = !this._isOpen;
 			this._panelEl.classList.toggle("charsheet__roll-history--open", this._isOpen);
 			this._toggleEl?.setAttribute("aria-expanded", String(this._isOpen));
-			(this._isOpen ? this._closeEl : this._toggleEl)?.focus();
+			if (this._isOpen) this._closeEl.focus();
+			else {
+				// A desktop log may close after a resize folded its launcher into More.
+				const trigger = this._toggleEl?.getClientRects().length ? this._toggleEl : document.getElementById("charsheet-btn-more");
+				trigger?.focus();
+			}
 		}
 		// Opening the log means the user has seen the rolls — clear the unread badge.
 		if (this._isOpen) {
