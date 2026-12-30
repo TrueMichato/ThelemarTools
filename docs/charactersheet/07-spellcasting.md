@@ -809,7 +809,9 @@ count it against preparation capacity.
 Already-earned copies keep their printing and owner, even when another
 edition is also on the sheet. Reopening, resting or advancing further does
 not switch the spell. Removing the grant and later earning it again uses
-the current book. Cancel and Undo preserve the original. If the required
+the current book. Cancel and Undo preserve the original. If an older installed
+book and the current bundled book coexist, only the corrected reference for
+that exact subclass and tier is used. Neither book is rewritten. If the required
 printing is unavailable at unlock, reload the books and retry instead of
 substituting a different edition.
 

@@ -2607,6 +2607,8 @@ and pass `previousSubclassLevels` to the spell/effect pass. Without that
 context the pass is reconciliation, not acquisition. Only TGTT Inquisition 9,
 Clockwork 5 and Abjurer 10 use this distinction for Dispel Magic: first unlock
 uses the current exact XPHB reference, even with an older saved future list.
+An installed prior book can duplicate the bundled subclass. Check only that
+tier's UID across exact class/subclass source pairs, not the whole subclass.
 Do not stamp a new owner on replay or collapse an earned copy by edition.
 `CharacterSheetTgttDispelMagic.test.js` covers these transitions.
 

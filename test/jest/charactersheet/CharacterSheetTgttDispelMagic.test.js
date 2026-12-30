@@ -137,6 +137,25 @@ describe.each(cases)("TGTT %s / %s", (name, sub, category, tier) => {
 		}
 	});
 
+	test("an installed previous book cannot hide the updated tier or change an earned printing", () => {
+		const installed = {...child, additionalSpells: saved.additionalSpells};
+		for (const subclasses of [[installed, child], [child, installed]]) {
+			const parent = {...cls, subclasses};
+			const state = reload(start(tier - 1), [parent]);
+			state.levelUp(name);
+			expectNew(state);
+			expect(state.getClasses()[0].subclass.additionalSpells).toEqual(saved.additionalSpells);
+			const grant = dispels(state)[0];
+			grant.source = "PHB";
+			expect(dispels(reload(state, [parent]))).toEqual([grant]);
+		}
+
+		const stale = reload(start(tier - 1), [{...cls, subclasses: [installed, {...child, classSource: "XPHB"}]}]);
+		expect(() => stale.levelUp(name)).toThrow(/Dispel Magic.*XPHB/);
+		expect(stale.getClasses()[0].level).toBe(tier - 1);
+		expect(dispels(stale)).toEqual([]);
+	});
+
 	test("resumed Quick Build and Level Up award the same tier without changing the preview's live actor", async () => {
 		const state = reload(start(tier - 1), [cls]);
 		const page = pageFor(state, cls);

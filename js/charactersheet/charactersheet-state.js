@@ -23060,9 +23060,14 @@ class CharacterSheetState {
 		}
 
 		const parent = this._classCatalog?.find(c => c.name === cls.name && c.source === cls.source);
-		const current = CharacterSheetClassUtils.findSubclassForReconciliation(cls.subclass, parent);
 		const refs = subclass => CharacterSheetState._flattenAdditionalSpellsLevelValue(subclass?.additionalSpells?.[0]?.[tier.category]?.[tier.level]);
-		const ref = refs(current || cls.subclass).find(uid => typeof uid === "string" && uid.toLowerCase() === "dispel magic|xphb");
+		// An installed older book can coexist with the bundled revision. Resolve only
+		// this UID across exact copies, not an entire subclass or a compatible edition.
+		const copies = (parent?.subclasses || []).filter(subclass =>
+			this._getSubclassSpellGrantBaseKey({name: subclass.className, source: subclass.classSource, subclass}) === key,
+		);
+		const ref = (copies.length ? copies : [cls.subclass]).flatMap(refs)
+			.find(uid => typeof uid === "string" && uid.toLowerCase() === "dispel magic|xphb");
 		if (!ref && !refs(cls.subclass).some(CharacterSheetState._isTgttDispelMagicRef)) return null;
 		const parsed = this._parseSpellReference(ref);
 		const grant = parsed && this._buildSubclassSpellEntry(parsed, cls.subclass, cls);
