@@ -7549,7 +7549,19 @@ globalThis.DataUtil = class {
 			return {item: await Renderer.item.pBuildList()};
 		}
 
-		static async loadPrerelease () {
+		static async loadPrerelease ({isBrewLoadedSeparately = false} = {}) {
+			// The prerelease loader also builds every brew variant in phase one.
+			// Only a paired load can leave that work (and its errors) to loadBrew.
+			if (isBrewLoadedSeparately && globalThis.PrereleaseUtil?.getLocalBrewLoadStatus) {
+				const data = await PrereleaseUtil.pGetBrewProcessed();
+				const status = PrereleaseUtil.getLocalBrewLoadStatus();
+				if (
+					status?.processing === "merged" && status.isRetrying === false
+					&& status.loaded?.length === 0 && status.failed?.length === 0
+					&& data?.constructor === Object && !Object.keys(data).length
+					&& PrereleaseUtil.getSources().length === 0
+				) return {item: []};
+			}
 			return {item: await Renderer.item.pGetItemsFromPrerelease()};
 		}
 

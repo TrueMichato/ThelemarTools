@@ -275,7 +275,7 @@ class ItemsPage extends ListPage {
 
 		super({
 			dataSource: () => _pLoadComposedItems(DataUtil.item.loadJSON.bind(DataUtil.item)),
-			prereleaseDataSource: () => _pLoadComposedItems(DataUtil.item.loadPrerelease.bind(DataUtil.item)),
+			prereleaseDataSource: () => _pLoadComposedItems(() => DataUtil.item.loadPrerelease({isBrewLoadedSeparately: true})),
 			brewDataSource: () => _pLoadComposedItems(DataUtil.item.loadBrew.bind(DataUtil.item)),
 
 			pFnGetFluff,
