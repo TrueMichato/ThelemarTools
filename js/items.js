@@ -326,6 +326,7 @@ class ItemsPage extends ListPage {
 
 		this._mundaneList = null;
 		this._magicList = null;
+		this._typeTitles = new Map();
 	}
 
 	get _bindOtherButtonsOptions () {
@@ -338,9 +339,7 @@ class ItemsPage extends ListPage {
 
 	get primaryLists () { return [this._mundaneList, this._magicList]; }
 
-	getListItem (item, itI, isExcluded) {
-		const hash = UrlUtil.autoEncodeHash(item);
-
+	getListItem (item, itI, isExcluded, hash = UrlUtil.autoEncodeHash(item)) {
 		if (Renderer.item.isExcluded(item, {hash})) return null;
 		if (item.noDisplay) return null;
 		Renderer.item.enhanceItem(item);
@@ -348,7 +347,9 @@ class ItemsPage extends ListPage {
 		this._pageFilter.mutateAndAddToFilters(item, isExcluded);
 
 		const source = Parser.sourceJsonToAbv(item.source);
-		const type = item._textTypes.join(", ").toTitleCase();
+		const typeText = item._textTypes.join(", ");
+		if (!this._typeTitles.has(typeText)) this._typeTitles.set(typeText, typeText.toTitleCase());
+		const type = this._typeTitles.get(typeText);
 
 		if (item._fIsMundane) {
 			const listItem = new ListItem(

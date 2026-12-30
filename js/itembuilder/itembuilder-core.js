@@ -35,6 +35,27 @@ const _COMPOSITION_COLLECTION_PROPS = [
 ];
 
 const _copy = value => value == null ? value : JSON.parse(JSON.stringify(value));
+
+// Enhanced JSON contains entire variant trees, including long, repeated rules text.
+// Snapshot the mutable containers without round-tripping those strings through JSON.
+function _copyCatalogValue (value) {
+	if (typeof value === "number") return Number.isFinite(value) ? value || 0 : null;
+	if (value == null || typeof value !== "object") return value;
+	if (value.toJSON || Object.hasOwn(value, "__proto__")) return _copy(value);
+	if (Array.isArray(value)) {
+		const out = [];
+		for (const it of value) out.push(_copyCatalogValue(it) ?? null);
+		return out;
+	}
+
+	const out = {};
+	for (const key of Object.keys(value)) {
+		// The renderer adds undefined _base* fields that JSON would omit.
+		if (value[key] !== undefined) out[key] = _copyCatalogValue(value[key]);
+	}
+	return out;
+}
+
 const _key = value => String(value || "").trim().toLowerCase();
 const _materialRef = ent => {
 	const out = _ref(ent);
@@ -160,7 +181,7 @@ export class ItemBuilderCore {
 	}
 
 	static migrateLegacyComposition (item, catalogs = {}) {
-		const out = _copy(item || {});
+		const out = item?._isEnhanced ? _copyCatalogValue(item) : _copy(item || {});
 		const warnings = [];
 		const entries = out.entries || [];
 		const candidates = {material: [], upgrades: [], gemstones: []};

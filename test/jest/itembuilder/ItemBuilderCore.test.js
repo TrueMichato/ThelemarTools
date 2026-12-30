@@ -58,6 +58,19 @@ describe("ItemBuilderCore", () => {
 		expect(ItemBuilderCore.projectItem(empty)).toEqual(empty);
 	});
 
+	test("enhanced catalog projection snapshots variant links before later source loads", () => {
+		const specificVariant = {name: "+1 Longsword", _baseValue: undefined, _fullEntries: [{wrapped: ["original", undefined]}]};
+		const item = {...ITEMS[0], _isEnhanced: true, variants: [{base: ITEMS[0], specificVariant}]};
+		const expected = JSON.parse(JSON.stringify(item));
+		const projected = ItemBuilderCore.projectItem(item);
+
+		item.variants.push({base: {name: "Added by brew"}});
+		specificVariant._fullEntries[0].wrapped.push("added later");
+		expect(projected).toStrictEqual(expected);
+		projected.variants[0].base.entries.push("display only");
+		expect(item.entries).toEqual(["A martial melee weapon."]);
+	});
+
 	test("normalizes legacy canonical items into a versioned draft", () => {
 		const draft = ItemBuilderCore.normalizeDraft({name: "Legacy", source: "HB", type: "W"});
 		expect(draft.version).toBe(ItemBuilderCore.VERSION);
