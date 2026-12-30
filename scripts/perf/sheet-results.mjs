@@ -1,5 +1,5 @@
 import {isDeepStrictEqual} from "node:util";
-import {BOOK_RESPONSES, OTHER, TARGET} from "./sheet-fixtures.mjs";
+import {BOOK_RESPONSES, OTHER, PARENT_BOOK, TARGET} from "./sheet-fixtures.mjs";
 
 // Stage A local catalog contract. Rebaseline deliberately on data changes, not on a faster partial load.
 const CATALOGS = {
@@ -19,6 +19,14 @@ const CATALOGS = {
 
 export function indexedBookErrors (run) {
 	const errors = [];
+	if (run.pack === "missing-parent") {
+		const denied = run.books.filter(row => !row.ok);
+		if (!denied.length || denied.some(row => row.key !== PARENT_BOOK) || run.books.some(row => row.ok && row.key === PARENT_BOOK)
+			|| !Object.keys(BOOK_RESPONSES).every(key => key === PARENT_BOOK || run.books.some(row => row.ok && row.key === key))) errors.push("Expected only the indirect parent to fail");
+		if (!run.blocked || !run.notice || run.bookStatus?.source !== "network" || run.bookStatus.phase !== "failed" || run.bookStatus.reason !== "catalog"
+			|| run.bookStatus.files !== 0 || run.bookStatus.failedSource !== "B1Base") errors.push("Missing parent did not protect the character");
+		return errors;
+	}
 	if (!run.parentVerified) errors.push("Missing the inherited feature text");
 	if (run.cache === "cold" && !Object.keys(BOOK_RESPONSES).every(key => run.books.some(row => row.ok && row.key === key))) errors.push("Incomplete public primer");
 	if (run.pack === "retained" && (run.books.some(row => row.ok) || !["active", "staged"].includes(run.bookStatus?.source))) errors.push("No verified local book reuse");
@@ -29,13 +37,14 @@ export function indexedBookErrors (run) {
 export function probeErrors (run) {
 	const errors = [];
 	const interrupted = run.pack === "interrupted";
+	const missingParent = run.pack === "missing-parent";
 	const expected = {...CATALOGS};
-	if (!interrupted) {
+	if (!interrupted && !missingParent) {
 		expected._classes++;
 		expected._classFeatures++;
 	}
 	if (!isDeepStrictEqual(run.catalogs, expected)) errors.push("Incomplete or changed Sheet catalogs");
-	if (run.brew?.processing !== "merged" || (run.pack !== "retained" && run.notice !== interrupted)
+	if (run.brew?.processing !== (missingParent ? "failed" : "merged") || (run.pack !== "retained" && run.notice !== (interrupted || missingParent))
 		|| !isDeepStrictEqual(run.brew?.loaded, interrupted ? [] : ["B1P"])
 		|| !isDeepStrictEqual(run.brew?.failed, interrupted ? ["b1.json"] : [])) errors.push("Unexpected local pack or fallback state");
 	if (run.narrowLayout !== (run.device === "narrow")) errors.push("Wrong layout");
@@ -52,7 +61,7 @@ export function probeErrors (run) {
 	if (["resume", "switch"].includes(run.path) && (!run.actionPhases._pLoadCharacter_?.calls || (!run.blocked && !run.actionPhases._renderCharacter?.calls))) errors.push("Missing activation after selection");
 	if (run.path === "auto" && run.actionMs != null) errors.push("Automatic reopen required manual selection");
 	if (run.blocked) {
-		if (run.acceptedMs != null || !run.blockedMs || !run.originalPreserved) errors.push("Unsafe missing-class fallback");
+		if (run.acceptedMs != null || run.durableMs != null || !run.blockedMs || !run.originalPreserved) errors.push("Unsafe missing-class fallback");
 	} else if (!run.inputMs || !(run.acceptedMs >= run.inputMs) || !(run.durableMs >= run.acceptedMs) || !run.outcomeVerified) {
 		errors.push("Missing accepted and durable HP edit");
 	}

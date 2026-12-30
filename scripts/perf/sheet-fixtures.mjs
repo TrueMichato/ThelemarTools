@@ -13,6 +13,7 @@ export const PACK = {
 // Only the indirect parent contains the feature text. These are synthetic CDP
 // responses, not published files; keep the normal loader and its two lookups.
 export const INDEXED_BOOK = "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/refs/heads/master/class/perf-wayfinder.json";
+export const PARENT_BOOK = "https://raw.githubusercontent.com/TheGiddyLimit/homebrew/master/class/perf-parent.json";
 const source = {json: "B1Base", abbreviation: "B1Base", full: "Readiness parent"};
 const parentRef = {...feature, name: "Trail Mark", source: source.json, classSource: source.json};
 export const BOOK_RESPONSES = {
@@ -23,7 +24,7 @@ export const BOOK_RESPONSES = {
 	},
 	"https://raw.githubusercontent.com/TheGiddyLimit/unearthed-arcana/master/_generated/index-sources.json": {},
 	"https://raw.githubusercontent.com/TheGiddyLimit/homebrew/master/_generated/index-sources.json": {[source.json]: "class/perf-parent.json"},
-	"https://raw.githubusercontent.com/TheGiddyLimit/homebrew/master/class/perf-parent.json": {
+	[PARENT_BOOK]: {
 		_meta: {sources: [source]},
 		classFeature: [{...parentRef, entries: ["Follow the parent trail."]}],
 	},
@@ -46,7 +47,7 @@ export function localFixtures (pack) {
 			res.statusCode = 503;
 			return res.end("{}");
 		}
-		const entry = ["indexed", "retained"].includes(pack) ? INDEXED_BOOK : "b1.json";
+		const entry = ["indexed", "retained", "missing-parent"].includes(pack) ? INDEXED_BOOK : "b1.json";
 		res.end(JSON.stringify(index ? {toImport: [entry]} : PACK));
 	};
 }

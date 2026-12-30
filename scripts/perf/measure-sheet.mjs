@@ -9,7 +9,7 @@ import {prepareChromiumPage} from "./browser-harness.mjs";
 import {observeErrors} from "./errors.mjs";
 import {digest} from "./results.mjs";
 import {startLocalServer, REPO_ROOT} from "./server.mjs";
-import {BOOK_RESPONSES, DEVICES, PACK, TARGET, OTHER, localFixtures, roster} from "./sheet-fixtures.mjs";
+import {BOOK_RESPONSES, DEVICES, PACK, PARENT_BOOK, TARGET, OTHER, localFixtures, roster} from "./sheet-fixtures.mjs";
 import {installSheetProbe, collectSheetProbe} from "./sheet-probe.mjs";
 import {controlErrors, probeErrors, summarize, verifyRoster} from "./sheet-results.mjs";
 
@@ -27,9 +27,10 @@ const {values: options} = parseArgs({options: {
 const repeats = Number(options.runs);
 if (!options.out || !Number.isInteger(repeats) || repeats < 1) throw new Error("Specify --out FILE and a positive integer --runs (default 3)");
 if (options.auto && (options.controls || options.fixture === "empty" || options.pack === "interrupted")) throw new Error("--auto is a separate saved-character comparison with the pack present");
-const indexed = ["indexed", "retained"].includes(options.pack);
+const indexed = ["indexed", "retained", "missing-parent"].includes(options.pack);
 if (indexed && (options.controls || options.fixture !== "complex")) throw new Error("Indexed book trials require --fixture complex; run --controls separately.");
 if (options.pack === "retained" && options.cache !== "primed") throw new Error("Retained trials require --cache primed to save the books before the outage.");
+if (options.pack === "missing-parent" && (options.cache !== "cold" || options.auto)) throw new Error("Missing-parent trials require --cache cold and a manual or direct opening.");
 const delayMs = 5000;
 const storeScript = fs.readFileSync(path.join(REPO_ROOT, "lib/localforage.js"), "utf8");
 const cases = {empty: ["start"], simple: ["saved", "resume", "switch"], complex: ["saved", "resume", "switch"], roster: ["saved", "resume", "switch"]};
@@ -165,7 +166,8 @@ async function measure (context, origin, scenario) {
 	const page = await context.newPage();
 	page.setDefaultTimeout(15000);
 	const observed = observeErrors(page, {isLocal: true});
-	const run = {...scenario, blocked: scenario.pack === "interrupted" && scenario.fixture === "complex", fontStubs: 0, errors: [], ...observed};
+	const missingParent = scenario.pack === "missing-parent";
+	const run = {...scenario, blocked: missingParent || (scenario.pack === "interrupted" && scenario.fixture === "complex"), fontStubs: 0, errors: [], ...observed};
 	page.on("console", msg => {
 		if (msg.type() === "warning") run.warnings.push(msg.text());
 	});
@@ -185,7 +187,7 @@ async function measure (context, origin, scenario) {
 			const key = url.origin + url.pathname;
 			const book = BOOK_RESPONSES[key];
 			if (!book) run.errors.push(`Unexpected book URL: ${key}`);
-			const ok = !!book && scenario.pack !== "retained";
+			const ok = !!book && scenario.pack !== "retained" && !(missingParent && key === PARENT_BOOK);
 			run.books.push({key, ok});
 			return cdp.send("Fetch.fulfillRequest", {
 				requestId,
@@ -220,13 +222,16 @@ async function measure (context, origin, scenario) {
 	const interrupted = scenario.pack === "interrupted";
 	if (interrupted && !run.requestErrors.includes(`503 ${origin}/homebrew/b1.json`)) run.errors.push("Pack interruption did not reach the loader");
 	const retained = scenario.pack === "retained";
-	const bookFailure = msg => retained && run.books?.some(({key}) => msg.split("?")[0] === `503 ${key}`);
+	const bookFailure = msg => (retained || missingParent) && run.books?.some(({key, ok}) => !ok && msg.split("?")[0] === `503 ${key}`);
 	run.errors.push(...run.requestErrors.filter(msg => !bookFailure(msg) && (!interrupted || msg !== `503 ${origin}/homebrew/b1.json`)));
 	const updateFailed = run.bookStatus?.reason === "update" && run.requestErrors.some(bookFailure);
-	run.errors.push(...run.consoleErrors.filter(msg => !(updateFailed && /^Failed to load resource: the server responded with a status of 503 /.test(msg))
+	const parentFailed = missingParent && run.requestErrors.includes(`503 ${PARENT_BOOK}`);
+	if (missingParent && !parentFailed) run.errors.push("Parent interruption did not reach the loader");
+	run.errors.push(...run.consoleErrors.filter(msg => !((updateFailed || parentFailed) && /^Failed to load resource: the server responded with a status of 503 /.test(msg))
 		&& (!interrupted || !/^Failed to load (?:resource: the server responded with a status of 503 |local homebrew from URL "homebrew\/b1\.json": Error: .*status=503 )/.test(msg))));
 	run.errors.push(...run.warnings.filter(msg => /failed|fallback|missing|unresolved/i.test(msg) && !msg.includes("sw-injector.js")
-		&& !(updateFailed && msg.startsWith("[Public books] Error: Book request failed (503)."))));
+		&& !(updateFailed && msg.startsWith("[Public books] Error: Book request failed (503)."))
+		&& !(parentFailed && msg.startsWith("Could not combine books: Error: Book request failed (503)."))));
 	if (!run.errors.length) run.errors.push(...probeErrors(run));
 	return run;
 }
@@ -245,7 +250,7 @@ const report = {
 	repeats,
 	auto: !!options.auto,
 	policy: indexed
-		? "Loopback, synthetic public book + indirect parent via CDP, no SW, DNS blocked. Primed = same-origin HTTP and persistent books; retained = refuse all remote books after the primer."
+		? "Loopback, synthetic public book + indirect parent via CDP, no SW, DNS blocked. Primed = same-origin HTTP and persistent books; retained = refuse all remote books after the primer. Missing-parent = cold refusal of only the indirect parent."
 		: "Loopback, synthetic pack; Google Fonts CSS stubbed, other DNS blocked; no SW; fresh storage, primed HTTP only",
 	series: {},
 	errors: [],
@@ -277,7 +282,7 @@ async function series (origin, scenario) {
 	group.summary = summarize(group.runs);
 	const metric = scenario.path === "switch" ? group.summary.actionToAcceptedMs : group.summary.acceptedMs;
 	const blocked = group.summary.blockedMs;
-	const cacheReport = indexed ? ` | source: ${group.runs.map(r => r.bookStatus?.source || "unreported").join(", ")}; parent verified: ${group.runs.filter(r => r.parentVerified).length}/${repeats}; successful book requests after primer: ${group.runs.flatMap(r => r.books || []).filter(r => r.ok).length}` : "";
+	const cacheReport = indexed ? ` | source: ${group.runs.map(r => r.bookStatus?.source || "unreported").join(", ")}; parent verified: ${group.runs.filter(r => r.parentVerified).length}/${repeats}; successful book requests${primed ? " after primer" : ""}: ${group.runs.flatMap(r => r.books || []).filter(r => r.ok).length}` : "";
 	console.log(key, metric ? `accepted n=${metric.n} median=${Math.round(metric.median)} p75=${Math.round(metric.p75)}ms` : blocked ? `blocked n=${blocked.n}` : "no valid samples",
 		`failures=${group.summary.failures}`, group.summary.noise?.repeat ? "noisy: repeat" : "", cacheReport);
 	write();

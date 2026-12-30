@@ -67,7 +67,18 @@ export function installSheetProbe ({control, target, other, delayMs}) {
 	}
 	instrument("CharacterSheetPage", ["pInit", "_pLoadData", "_pLoadCharacters", "_pReadCharacterRoster", "_pLoadCharacter_", "_reconcileClassFeatures", "_renderCharacter", "_renderAbilityScores", "_renderHp"]);
 	instrument("CharacterSheetState", ["loadFromJson"]);
-	instrument("BrewUtil2", ["_pGetBrewProcessed_"]);
+	instrument("BrewUtil2", ["_pGetBrewProcessed_", "_pMergeBooks"]);
+	// Both utilities await the same preparation before Sheet.pInit. Measure the
+	// underlying operation once, not the sum of its callers' waits.
+	window.addEventListener("load", () => {
+		const books = globalThis.BrewUtil2?._publicBooks;
+		const prepare = books?._pPrepare;
+		if (!prepare) return;
+		books._pPrepare = function (...args) {
+			const start = performance.now();
+			return prepare.apply(this, args).finally(() => record("prepareBooks", start));
+		};
+	}, {once: true});
 
 	window.addEventListener("click", event => {
 		if (event.isTrusted && event.target.closest("[data-mobile-first-run-action]")) H.actionMs = performance.now();

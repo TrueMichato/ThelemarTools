@@ -87,6 +87,7 @@ row: report `blockedMs` (and `actionToBlockedMs` where applicable), never a fast
 ```bash
 node scripts/perf/measure-sheet.mjs --fixture complex --pack indexed --runs 3 --out "$OUT/indexed.json"
 node scripts/perf/measure-sheet.mjs --fixture complex --pack retained --cache primed --runs 3 --out "$OUT/retained.json"
+node scripts/perf/measure-sheet.mjs --fixture complex --pack missing-parent --cache cold --runs 3 --out "$OUT/missing-parent.json"
 ```
 
 These use a different fixture digest. Only the public parent supplies the
@@ -102,6 +103,19 @@ saved rules without a single successful public response. Inspect `books`,
 `bookStatus`, `parentVerified` and the primer before comparing times. The
 primer must reach all four URLs. A failure is not an offline timing sample.
 These trials test a book-server outage, not a first visit without site assets.
+
+`missing-parent` has no primer or automatic reopen. It serves the indexed
+book and both lookup indexes, but returns 503 for the indirect parent alone.
+The direct file must be listed as loaded, the merge must fail naming the
+missing source, and the original character must remain protected. A valid
+refusal reports `blockedMs`, **not** an accepted or durable edit.
+
+`phases.prepareBooks` times the shared preparation before Sheet `pInit`,
+once rather than once per waiting caller. `_pMergeBooks` is the homebrew
+merge, which can run inside preparation for indexed books or later for
+local-only packs. `_pGetBrewProcessed_` can consume an already prepared
+result. These overlapping spans are diagnostics; don't sum them or count
+a missing phase as zero work.
 
 `--controls` first exercises an uncounted Resume click, then injects faults at
 `_pLoadCharacter_` in isolated documents only. A saved

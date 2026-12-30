@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {BOOK_RESPONSES, OTHER, TARGET, roster} from "./sheet-fixtures.mjs";
+import {BOOK_RESPONSES, OTHER, PARENT_BOOK, TARGET, roster} from "./sheet-fixtures.mjs";
 import {controlErrors, indexedBookErrors, noiseRule, stats, summarize, verifyRoster} from "./sheet-results.mjs";
 
 test("the indexed primer must reach the real parent and outage samples must use saved content", () => {
@@ -16,6 +16,20 @@ test("the indexed primer must reach the real parent and outage samples must use 
 	const failed = {...retained, books: [{key: books[0].key, ok: false}], bookStatus: {source: "active", phase: "failed", reason: "update"}};
 	assert.notDeepEqual(indexedBookErrors(failed), []);
 	assert.deepEqual(indexedBookErrors({...failed, notice: true}), []);
+});
+
+test("a cold parent refusal requires the direct file and indexes, no saved rules and an actual denial", () => {
+	const books = Object.keys(BOOK_RESPONSES).map(key => ({key, ok: key !== PARENT_BOOK}));
+	const bookStatus = {source: "network", phase: "failed", reason: "catalog", files: 0, failedSource: "B1Base"};
+	const trial = {pack: "missing-parent", books, bookStatus, blocked: true, notice: true};
+	assert.deepEqual(indexedBookErrors(trial), []);
+	for (const bad of [
+		{books: books.filter(row => row.ok)},
+		{books: books.filter(row => !row.key.includes("index-sources"))},
+		{books: [...books, {key: PARENT_BOOK, ok: true}]},
+		{bookStatus: {...bookStatus, source: "active"}},
+		{blocked: false},
+	]) assert.notDeepEqual(indexedBookErrors({...trial, ...bad}), []);
 });
 
 test("a duplicate's edit, a second damaged row or a lost ID cannot satisfy readback", () => {
