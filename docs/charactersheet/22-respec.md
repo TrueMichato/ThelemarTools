@@ -82,8 +82,10 @@ choice, Builder offers **Innate Spellcasting Ability** on the species step.
 The choice is separate from ability score increases. It applies when the
 spell unlocks (for example, Wind Caller at level 3) and is recorded as a
 configuration, not a score bonus. A missing choice is not inferred from the
-class or from the first option. Respec edits the recorded ability and
-matching species spells without changing independent copies.
+class or from the first option, even when an older ledger automatically
+listed Intelligence. Respec uses the printing actually granted for a spell
+without a specified source. It leaves independent copies alone and refuses
+an ambiguous match.
 
 ### Structured acquisition choices
 

@@ -1805,8 +1805,10 @@ class CharacterSheetProgression {
 				const recordedSelection = hasGroupedRaceSelection
 					? CharacterSheetProgression._getRaceProficiencySelection(descriptor, {selectedLanguages: storedDecision.selection})
 					: storedDecision?.selection;
+				// Older manifests could synthesize a nestedAbility from the first option
+				// without the player ever choosing a casting ability.
 				const selectedFallback = isInnateAbility
-					? selected ?? recordedSelection ?? null
+					? selected ?? (storedDecision?.type === "nestedConfiguration" ? recordedSelection : null)
 					: hasOwnerQualifiedRaceAbilityChoices || hasCompleteRaceAbilityChoices
 						? selected
 						: recordedSelection ?? originSelection ?? selected ??
@@ -1852,7 +1854,7 @@ class CharacterSheetProgression {
 						}),
 						{type: "ownership", ownership: selectedFallback.map(value => ({type: "languages", value}))},
 					],
-				} : storedDecision?.receipt;
+				} : isInnateAbility && storedDecision?.type !== type ? null : storedDecision?.receipt;
 				const selectedAbilities = Array.isArray(selectedFallback) ? selectedFallback : [selectedFallback];
 				const expectedAmounts = descriptor.rules?.originAbilityWeights
 					|| Array(descriptor.count).fill(Number(descriptor.rules?.amount) || 1);

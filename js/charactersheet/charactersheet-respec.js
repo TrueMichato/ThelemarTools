@@ -2377,10 +2377,17 @@ class CharacterSheetRespec {
 			}
 			const choices = this._state.getBaseRaceUserChoices();
 			this._state.setBaseRaceUserChoices({...choices, selectedRacialSpellAbilities: {...choices.selectedRacialSpellAbilities, 0: ability}});
-			const ids = CharacterSheetClassUtils._getAdditionalSpellBlockSpellIds(race.additionalSpells[0]);
-			for (const spell of this._state.getInnateSpells()) {
-				if (spell.sourceFeature !== race.name || spell.grantId || spell.sourceClass) continue;
-				if (ids.has(CharacterSheetProgression.getEntityUid(spell))) spell.spellcastingAbility = ability;
+			// A bare reference was resolved at unlock, not necessarily to PHB. Match it
+			// against the owned rows, never today's catalog or an independent copy.
+			const owned = this._state.getInnateSpells().filter(spell =>
+				spell.sourceFeature === race.name && !spell.grantId && !spell.sourceClass && !spell.sourceSubclass
+				&& (!spell.ownerUid || spell.ownerUid === decision.provenance.ownerUid));
+			for (const level of Object.values(race.additionalSpells[0].innate)) {
+				for (const ref of CharacterSheetState._flattenAdditionalSpellsLevelValue(level)) {
+					const matches = owned.filter(spell => CharacterSheetClassUtils._resolveSpellReference(ref, [spell]));
+					if (matches.length > 1) throw new Error("Multiple species spells match this choice. Check the spell sources before editing.");
+					if (matches.length) matches[0].spellcastingAbility = ability;
+				}
 			}
 			return {selection: ability};
 		}

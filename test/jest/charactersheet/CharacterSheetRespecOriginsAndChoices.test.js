@@ -282,10 +282,45 @@ describe("Respec starting ability distribution", () => {
 });
 
 describe("Respec origin receipt normalization", () => {
-	it("uses the recorded innate casting ability at unlock and changes only that grant, never an ability score", async () => {
+	it("does not promote a legacy automatic first option to a species casting choice", () => {
 		const state = startingState();
 		const species = JSON.parse(fs.readFileSync("data/races.json", "utf8")).race.find(row => row.name === "Aarakocra" && row.source === "MPMM");
-		const spell = {name: "Gust of Wind", source: "PHB", level: 2, school: "V"};
+		const page = {getRaces: () => [species]};
+		state.setRace(species);
+		const decision = workspace(state, page)._engine.manifest.base.decisions.find(row => row.label === "Spellcasting Ability");
+		state.getCharacterBase().decisions.push({...decision, type: "nestedAbility", selection: "int", status: "resolved", receipt: null});
+		const original = structuredClone(state._data);
+		const draft = workspace(state, page);
+		const choice = draft._engine.manifest.base.decisions.find(row => row.label === "Spellcasting Ability");
+		expect(choice.selection).toBeNull();
+		expect(choice.status).not.toBe("resolved");
+		expect(state._data).toEqual(original);
+	});
+
+	it("refuses an ambiguous species spell edit without keeping part of the change", () => {
+		const state = startingState();
+		const species = {
+			name: "Traveler",
+			source: "TST",
+			additionalSpells: [{ability: {choose: ["int", "wis"]}, innate: {1: {daily: {"1": ["detect magic"]}}}}],
+		};
+		state.setRace(species);
+		state.setBaseRaceUserChoices({selectedRacialSpellAbilities: {0: "wis"}});
+		for (const source of ["PHB", "XPHB"]) state.addInnateSpell({name: "Detect Magic", source, sourceFeature: species.name, spellcastingAbility: "wis"});
+		const respec = workspace(state, {getRaces: () => [species]});
+		const choice = respec._engine.manifest.base.decisions.find(row => row.label === "Spellcasting Ability");
+		expect(() => respec._engine.stageGraphMutation(choice.id, "int", {
+			reverseParent: true,
+			apply: () => respec._applyManifestSelectionMechanics(choice, "int", choice.options, respec._engine.state),
+		})).toThrow("Multiple species spells");
+		expect(respec._engine.state.getBaseRaceUserChoices().selectedRacialSpellAbilities).toEqual({0: "wis"});
+		expect(respec._engine.state.getInnateSpells().map(row => row.spellcastingAbility)).toEqual(["wis", "wis"]);
+	});
+
+	it.each(["PHB", "XPHB"])("uses the recorded innate casting ability at unlock and changes only that %s grant, never an ability score", async source => {
+		const state = startingState();
+		const species = JSON.parse(fs.readFileSync("data/races.json", "utf8")).race.find(row => row.name === "Aarakocra" && row.source === "MPMM");
+		const spell = {name: "Gust of Wind", source, level: 2, school: "V"};
 		const page = {getSpells: () => [spell], getRaces: () => [species]};
 		state.setRace(species);
 		state.setBaseRaceUserChoices({selectedRacialSpellAbilities: {0: "wis"}});
@@ -296,9 +331,9 @@ describe("Respec origin receipt normalization", () => {
 		for (const level of [2, 3]) state.recordLevelChoice({level, class: {name: "Fighter", source: "PHB"}, choices: {}});
 		Utils.updateRacialSpells(state, page);
 		const [wind] = state.getInnateSpells();
-		expect(wind).toMatchObject({name: spell.name, source: "PHB", sourceFeature: species.name});
+		expect(wind).toMatchObject({name: spell.name, source, sourceFeature: species.name});
 		expect(state.getSpellcastingAbilityForSpell(wind)).toBe("wis");
-		state.addInnateSpell({...spell, source: "XPHB", sourceFeature: "Other grant", spellcastingAbility: "cha"});
+		state.addInnateSpell({...spell, source: source === "PHB" ? "XPHB" : "PHB", sourceFeature: "Other grant", spellcastingAbility: "cha"});
 		const respec = workspace(state, page);
 		const choice = respec._engine.manifest.base.decisions.find(row => row.label === "Spellcasting Ability");
 		expect(choice).toMatchObject({status: "resolved", selection: "wis"});

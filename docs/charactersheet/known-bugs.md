@@ -512,6 +512,25 @@ issue numbers stay stable.
 
 ## Resolved
 
+### CS-BUG-211 — Respec rejected a standard Thelemar language and lacked the species casting choice — FIXED
+
+The saved Aarakocra (MPMM) Bard repair had more than a cantrip to resolve.
+The wizard driver had skipped the weighted ability picks and chosen Old
+Common, which is not standard. Even with explicit choices, Respec rejected
+Lexalian and Builder offered no ability for Wind Caller. `e853199b6` uses
+the Sheet's standard group for species choices and records the casting
+ability separately from ability score increases. `respec-workspace.spec.ts`
+keeps the original species and background, verifies Wisdom on Gust of Wind
+and checks the exact level owners after repairing the cantrip and reloading.
+
+### CS-BUG-210 — Undo Apply looked available after HP changed — FIXED
+
+Apply a Respec, change current HP and return to the editor. The transaction
+already refused the stale Undo, but the button and explanation lagged until
+the player clicked it. `c97a26665` refreshes the toolbar on HP display updates
+and tab entry without replacing a draft. Covered by `respec-workspace.spec.ts`
+and `CharacterSheetRespecPartialRepair.test.js`, including a valid Undo.
+
 ### CS-BUG-209 — Respec could show another character's choices or replace an in-progress edit — FIXED
 
 An equipment or HP refresh could replace a detached draft before its first

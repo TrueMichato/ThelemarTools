@@ -1075,6 +1075,14 @@ newly recorded picks. Builder persists Tasha reassignment on the later
 Abilities step; Respec never reconstructs absent Tasha choices from
 aggregate scores.
 
+Use the Page's standard language group for species `anyStandard`, keeping
+an older PHB standard selection in its own slot only. A single unnamed
+innate-only spell block can ask for its casting ability without a spell
+picker. `selectedRacialSpellAbilities[0]` is a configuration, not a score
+increase. Keep the choice through level-gated grants, Respec and reload.
+HP-only changes and Respec tab entry call `refreshLiveStatus()` for the
+toolbar; only a full draft render should rebuild the decision list.
+
 Starting-score editing uses engine `getStartingAbilityDistribution()` and
 `stageStartingAbilityDistribution({method, scores})`, with a stable
 `base:ability-scores` configuration independent of the species root. Rebase
