@@ -19811,9 +19811,8 @@ class CharacterSheetState {
 		const invItem = this._findInventoryRow(itemId);
 		if (!invItem) return null;
 
-		// Read the PROJECTED item — a material rewrites `dmg1` at read time and never touches
-		// the raw entry.
-		const item = this.getItems().find(i => i.id === itemId) || invItem.item || invItem;
+		// Inventory calls this per row. Project the matched weapon, not the entire inventory.
+		const item = this.projectItemMaterial(invItem.item || invItem);
 		const profile = this.getEffectiveWeaponDamageProfile(item, {allowLegacyDisplay: false});
 		if (!profile.dmg1) return null;
 

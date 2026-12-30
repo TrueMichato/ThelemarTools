@@ -3240,8 +3240,9 @@ never substitute wall-clock time, and do not count rest time twice. See
 ### Item materials (TGTT)
 
 An item may carry `material: {name, source}` — a **non-destructive reference** to one of the
-72 `itemMaterial` entities. The base item is never mutated; `getItems()` runs
-`projectItemMaterial()` and every downstream reader sees the projected stats.
+128 `itemMaterial` entities. The base item is never mutated; `getItems()` runs
+`projectItemMaterial()` for each row. For an individual weapon's damage,
+project the matched inventory entry only, not the full list per weapon.
 
 ```javascript
 {

@@ -79,6 +79,22 @@ describe("getEffectiveWeaponDamage", () => {
 		expect(state.getEffectiveWeaponDamage(addSword(state)).isModified).toBe(false);
 	});
 
+	it("projects only the requested row even when another sword has the same name", () => {
+		const state = mkState();
+		const first = addSword(state);
+		const second = addSword(state, {_isCustom: true, dmg1: "1d6"});
+		const projected = [];
+		const project = state.projectItemMaterial.bind(state);
+		state.projectItemMaterial = item => {
+			projected.push(item.dmg1);
+			return project(item);
+		};
+
+		expect(state.getEffectiveWeaponDamage(second).dice).toBe("1d6");
+		expect(state.getEffectiveWeaponDamage(first).dice).toBe("1d8");
+		expect(projected).toEqual(["1d6", "1d8"]);
+	});
+
 	// ==========================================================================
 	// Flat bonuses fold in
 	// ==========================================================================

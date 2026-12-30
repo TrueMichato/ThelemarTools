@@ -26,9 +26,10 @@ A material is stored on an item as a **non-destructive reference**, exactly like
 }
 ```
 
-The base item is **never rewritten**. Effects are resolved at **read time** by a projection
-inside `CharacterSheetState.getItems()`, so a material can be swapped or removed at any
-point and the item returns to its printed stats.
+The base item is **never rewritten**. `CharacterSheetState.getItems()` projects
+the full inventory at read time. An individual damage lookup projects only its
+own row by ID. Both use `projectItemMaterial()`, so swapping or removing a
+material changes the next read without modifying the printed dice.
 
 > Use `state.getItemRaw(id)` when you need the **unprojected** item (the picker preview
 > does this — previewing against an already-projected item was a real bug).
