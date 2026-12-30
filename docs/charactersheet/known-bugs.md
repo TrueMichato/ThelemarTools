@@ -512,6 +512,30 @@ issue numbers stay stable.
 
 ## Resolved
 
+### CS-BUG-196 — A delayed concentration decision could end a replacement cast — FIXED
+
+Closing during animation returned before the failed roll took effect. The
+late callback could then break a new character's spell or a recast with the
+same ID. A late Strain choice could charge new powers. Separately, the last
+round of a Lingering Spell could clear concentration on a fresh cast by name.
+The Sheet now commits ordinary failures at roll time, guards decisions by
+load and exact entries, and lets the old effect expire independently.
+`CharacterSheetConcentrationConsumers.test.js` covers the delayed controls,
+Combat quick save, simultaneous powers and one-round expiry.
+
+### CS-BUG-195 — A pending damage prompt could repeat a hit or absorb a later edit into Undo — FIXED
+
+Two submissions of 7 damage could take 40 HP to 26 instead of 33. Closing
+Advanced could apply a hit, and closing a later check could replace HP Undo
+with a snapshot of intervening edits. A full refresh could clear a pending
+attack; Combat's Bloodied badge and AC after dropping to zero could stay
+stale. The Sheet now consumes the amount once, records Undo at the hit,
+refreshes affected views, and resolves material backlash as a distinct hit.
+`CharacterSheetDamageIntake.test.js`
+and `spell-materials-and-shield.spec.ts` cover mitigations, interventions,
+paid spell outcomes, a namesake, independent saved rows, refused writes,
+Retry save and reload.
+
 ### CS-BUG-194 — Apply to Self could revive an ended spell and leave Overview AC stale — FIXED
 
 A paid Shield of Faith left Overview at 12 instead of 14 after Apply, or at

@@ -81607,7 +81607,9 @@ class CharacterSheetState {
 			for (const condName of state.grantsConditions) this.removeCondition?.(condName);
 		}
 
-		if (state.isSpellEffect && this.getConcentrations().some(c => c.name === state.name || c.spellName === state.name)) {
+		// A lingering effect has already lost concentration. Its last round can
+		// overlap a new cast with the same name, which it must not end.
+		if (state.isSpellEffect && state.concentration !== false && this.getConcentrations().some(c => c.name === state.name || c.spellName === state.name)) {
 			const summonedConcentration = this.getConcentrations().find(c =>
 				c.summonedWeapon
 				&& c.spellName === state.name

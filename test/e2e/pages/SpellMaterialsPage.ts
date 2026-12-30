@@ -26,6 +26,7 @@ interface MaterialState {
 	getInventory(): {id: string; quantity: number; item: {name: string; spellComponent?: {material: string}}}[];
 	getAc(): number;
 	getAcBreakdown(): {total: number};
+	getMaxHp(): number;
 	getSpellSlotsCurrent(level: number): number;
 	getSettings(): {ignoreSpellcastingRestrictions?: boolean};
 	getCurrency(): Record<string, number>;
@@ -38,12 +39,17 @@ interface MaterialState {
 }
 type Scope = typeof globalThis & {
 	wardDice: string[];
+	finishWardAnimation?: () => void;
 	localforage: {getItem(key: string): Promise<WardCharacter[]>};
+	StorageUtil: {pSet(key: string, value: unknown): Promise<void>};
 	charSheet: {
 		spawn?: unknown;
 		getState(): MaterialState;
 		renderCharacter(): void;
 		saveCharacter(): Promise<boolean>;
+		pAnimateD20(roll: {roll: number}): Promise<void>;
+		_combat: {_pendingSpellRider: {attackId: string} | null; _pendingBattleMasterDamage: {rollId: string} | null};
+		_readActiveCharacterMirror(id: string): WardCharacter | null;
 		_rollHistory: {_rolls: {title: string; total: number; breakdown: string; resultNote: string}[]};
 		_spellsData: {name: string; source: string; components?: {m?: string | {cost?: number; consume?: boolean | string}}}[];
 		_itemsData: {source: string; name: string; spellComponent?: {key: string; spells: string[]}}[];
@@ -154,6 +160,8 @@ export class SpellMaterialsPage {
 			const scope = globalThis as Scope;
 			const state = scope.charSheet.getState();
 			const modifier = state.getSaveMod("con");
+			scope.charSheet._combat._pendingSpellRider = {attackId: "unfinished attack"};
+			scope.charSheet._combat._pendingBattleMasterDamage = {rollId: "pending damage"};
 			scope.wardDice = [];
 			state.setD20RollSource({nextInt: (max, context) => {
 				scope.wardDice.push(context);
@@ -183,12 +191,23 @@ export class SpellMaterialsPage {
 		return bonus;
 	}
 
-	async resolveWard (action: "roll" | "dismiss" | "skip" | "break" | "cancel", total: number | null, bonus: number, dc: number) {
+	async resolveWard (action: "roll" | "interrupt" | "dismiss" | "skip" | "break" | "cancel", total: number | null, bonus: number, dc: number) {
 		const modal = this.page.locator(".ve-ui-modal__inner:visible").filter({hasText: "Concentration Check"});
-		if (action === "roll") {
+		if (action === "interrupt") {
+			await this.page.evaluate(() => {
+				const scope = globalThis as Scope;
+				scope.charSheet.pAnimateD20 = () => new Promise(resolve => { scope.finishWardAnimation = resolve; });
+			});
+			await modal.getByRole("button", {name: "Roll Check"}).click();
+			await this.page.waitForFunction(() => !!(globalThis as Scope).finishWardAnimation);
+			await this.page.keyboard.press("Escape");
+			await expect(modal).toBeHidden();
+			await this.page.evaluate(() => (globalThis as Scope).finishWardAnimation!());
+		} else if (action === "roll") {
+			if (total == null) throw new Error("A roll requires a deterministic total.");
 			await modal.getByRole("button", {name: "Roll Check"}).click();
 			await expect(modal).toContainText(`${total} vs DC ${dc}`);
-			await expect(modal).toContainText(total! >= dc ? "Success!" : "Failed!");
+			await expect(modal).toContainText(total >= dc ? "Success!" : "Failed!");
 			await modal.getByRole("button", {name: "Close", exact: true}).last().click();
 		} else if (action === "dismiss") await this.page.keyboard.press("Escape");
 		else if (action === "break" || action === "skip") {
@@ -196,10 +215,13 @@ export class SpellMaterialsPage {
 		}
 		await expect(modal).toBeHidden();
 		await expect(this.page.locator('[data-charsheet-dmg-role="amount"]:visible')).toHaveValue("");
-		const {dice, rolls} = await this.page.evaluate(() => {
+		const {dice, rolls, rider, pending} = await this.page.evaluate(() => {
 			const scope = globalThis as Scope;
-			return {dice: scope.wardDice, rolls: scope.charSheet._rollHistory._rolls};
+			const combat = scope.charSheet._combat;
+			return {dice: scope.wardDice, rolls: scope.charSheet._rollHistory._rolls, rider: combat._pendingSpellRider, pending: combat._pendingBattleMasterDamage};
 		});
+		expect(rider).toEqual({attackId: "unfinished attack"});
+		expect(pending).toEqual({rollId: "pending damage"});
 		expect(dice).toEqual(total == null ? [] : ["d20:first"]);
 		expect(rolls.filter(r => r.title === "Damage")).toMatchObject([{total: 7}]);
 		expect(rolls.filter(r => r.title === "Concentration Check")).toMatchObject(total == null ? [] : [{
@@ -211,18 +233,64 @@ export class SpellMaterialsPage {
 	async expectWardDisplays (hp: number, ac: number, active: boolean) {
 		await expect(this.page.locator("#charsheet-ipt-hp-current")).toHaveValue(String(hp));
 		await expect(this.page.locator("[data-charsheet-combat-hp-current]")).toHaveText(String(hp));
+		const max = await this.page.evaluate(() => (globalThis as Scope).charSheet.getState().getMaxHp());
+		await expect(this.page.locator('#charsheet-combat-conditions [data-condition-name="bloodied" i]')).toHaveCount(hp > 0 && hp <= max / 2 ? 1 : 0);
 		await expect(this.page.locator("#charsheet-disp-ac")).toHaveText(String(ac));
 		const explanation = this.page.locator("#charsheet-ac-breakdown");
 		await expect(explanation).toContainText("Cover drill +1");
-		const states = this.page.locator("#charsheet-active-states");
 		if (active) {
 			await expect(explanation).toContainText(/Shield of Faith \(Spell[^)]*\)\s+\+2/);
-			await expect(states).toContainText("Concentrating: Shield of Faith");
+			await expect(this.page.locator("#charsheet-active-states")).toContainText("Concentrating: Shield of Faith");
+			await expect(this.page.locator("#charsheet-combat-states")).toContainText("Shield of Faith");
 		} else {
 			await expect(explanation).not.toContainText("Shield of Faith");
-			await expect(states).not.toContainText("Shield of Faith");
+			await expect(this.page.locator("#charsheet-active-states")).not.toContainText("Shield of Faith");
+			await expect(this.page.locator("#charsheet-combat-states")).not.toContainText("Shield of Faith");
 		}
-		await this.expectVisibleAc(ac);
+		expect((await this.snapshot()).breakdown).toBe(ac);
+	}
+
+	async refuseNextWardWrite () {
+		await this.page.evaluate(() => {
+			const storage = (globalThis as Scope).StorageUtil;
+			const original = storage.pSet;
+			storage.pSet = async (key, value) => {
+				if (key !== "charsheet-characters") return original.call(storage, key, value);
+				storage.pSet = original;
+				throw new Error("Refused synthetic damage write");
+			};
+		});
+	}
+
+	async expectFailedWardWrite (expected: ReturnType<typeof wardSnapshot>) {
+		await expect(this.page.locator("#charsheet-save-indicator")).toHaveAttribute("aria-label", "Save failed");
+		const mirror = await this.page.evaluate(id => (globalThis as Scope).charSheet._readActiveCharacterMirror(id), expected.id);
+		expect(mirror && wardSnapshot(mirror)).toEqual(expected);
+	}
+
+	async retryWardSave () {
+		await this.page.locator("#charsheet-btn-characters").press("Enter");
+		const library = this.page.getByRole("dialog", {name: "Characters", exact: true});
+		await library.getByRole("button", {name: "Retry save"}).click();
+		await expect(this.page.locator("#charsheet-save-indicator")).toHaveAttribute("aria-label", "Saved in this browser");
+		await this.page.keyboard.press("Escape");
+		await expect(library).toBeHidden();
+	}
+
+	async undoWardHit () {
+		const undo = this.page.locator('[data-charsheet-hp-intake-host="overview"] [data-charsheet-dmg-role="undo"]');
+		await undo.click();
+		await expect(undo).toBeHidden();
+	}
+
+	async correctWardHp (hp: number) {
+		const input = this.page.locator("#charsheet-ipt-hp-current");
+		await input.fill(String(hp));
+		await input.press("Tab");
+		await expect(this.page.locator(".charsheet__concentration-result")).toHaveCount(0);
+		await expect(this.page.locator('[data-charsheet-dmg-role="undo"]:visible')).toHaveCount(0);
+		const rolls = await this.page.evaluate(() => (globalThis as Scope).charSheet._rollHistory._rolls);
+		expect(rolls.filter(row => ["Damage", "Concentration Check"].includes(row.title))).toEqual([]);
 	}
 
 	async snapshot () {

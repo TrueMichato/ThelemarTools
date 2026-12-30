@@ -2422,11 +2422,12 @@ class CharacterSheetCombat {
 	 *
 	 * @param {Array<{id, name, material, spec}>} candidates
 	 */
-	async pResolveMaterialInstability (candidates, {rollFollowup = null} = {}) {
+	async pResolveMaterialInstability (candidates, {rollFollowup = null, isDamageIntake = false} = {}) {
 		if (!candidates?.length) return false;
 
 		let applied = false;
 		for (const cand of candidates) {
+			const context = isDamageIntake ? this._page._getConcentrationContext() : this._page._getResourceActionOwner?.();
 			const effect = cand.spec?.effect || {};
 			const isDamage = effect.type === "selfDamage";
 			const what = isDamage
@@ -2440,13 +2441,17 @@ class CharacterSheetCombat {
 				textNo: "Skip",
 				rollFollowup,
 			});
+			if (context && !context.isCurrent()) return applied;
 			if (!isConfirm) continue;
 
-			applied = true;
 			if (isDamage) {
 				const roll = await Renderer.dice.pRoll2(effect.damage, {isUser: false, name: `${cand.material.name} backlash`}, {isResultUsed: true});
+				if (context && !context.isCurrent()) return applied;
 				const amount = Math.max(0, Number(roll) || 0);
-				this._state.takeDamage(amount, {damageType: effect.damageType});
+				if (isDamageIntake) {
+					if (amount) await this._page._pApplyDamage(amount, {damageType: effect.damageType, isMaterialReaction: true});
+					if (!context.owner.isCurrent()) return true;
+				} else this._state.takeDamage(amount, {damageType: effect.damageType});
 				JqueryUtil.doToast({type: "warning", content: `${cand.material.name}: ${amount} ${effect.damageType} damage to you`});
 			} else if (effect.type === "save") {
 				const abil = Parser.attAbvToFull?.(effect.ability) || String(effect.ability || "").toUpperCase();
@@ -2456,7 +2461,8 @@ class CharacterSheetCombat {
 				});
 			}
 
-			this._page.renderCharacter?.();
+			applied = true;
+			if (!isDamageIntake) this._page.renderCharacter?.();
 		}
 		return applied;
 	}
@@ -14888,6 +14894,7 @@ class CharacterSheetCombat {
 				return;
 			}
 
+			const context = this._page._getConcentrationContext?.();
 			// Ask for damage amount to calculate DC
 			const damageStr = await InputUiUtil.pGetUserString({
 				title: "Concentration Save",
@@ -14898,13 +14905,13 @@ class CharacterSheetCombat {
 				`,
 			});
 
-			if (damageStr === null) return;
+			if (damageStr === null || (context && !context.isCurrent())) return;
 
 			const damage = parseInt(damageStr) || 0;
 			const concentrationCheck = typeof this._page.pGetConcentrationCheck === "function"
 				? await this._page.pGetConcentrationCheck(damage)
 				: this._state.makeConcentrationCheck(damage);
-			if (concentrationCheck === null) return;
+			if (concentrationCheck === null || (context && !context.isCurrent())) return;
 			const dc = concentrationCheck.dc;
 			const totalBonus = concentrationCheck.bonus;
 			let rolled = this._page.rollD20({stateAdvantage: concentrationCheck.advantage, stateDisadvantage: concentrationCheck.disadvantage});
@@ -14928,7 +14935,19 @@ class CharacterSheetCombat {
 			const sourceText = concentrationCheck.sources.map(source => CharacterSheetClassUtils.escapeHtml(source)).join(", ");
 			const resultEmoji = success ? "✅" : "❌";
 			const resultText = success ? `SUCCESS - Concentration maintained!${rerollMessage}` : `FAILED - Concentration broken!${rerollMessage}`;
+			if (!success) {
+				if (context) this._page._endCheckedConcentration(context);
+				else {
+					this._state.breakConcentration?.();
+					this.renderCombatStates();
+					this._page._renderActiveStates?.();
+					this._page._saveCurrentCharacter?.();
+					this._updateQuickButtonStates();
+				}
+			} else if (rerollMessage) this._page._saveCurrentCharacter?.();
+			const after = this._page._getConcentrationContext?.();
 			await this._page.pAnimateD20(rolled);
+			if (after && !after.isCurrent()) return;
 			this._page.showDiceResult({
 				title: "Concentration Save",
 				total,
@@ -14941,16 +14960,6 @@ class CharacterSheetCombat {
 				type: success ? "success" : "danger",
 				content: `${resultEmoji} ${CharacterSheetClassUtils.escapeHtml(breakdown)}. ${resultText}${sourceText ? ` Sources: ${sourceText}.` : ""}`,
 			});
-
-			// If failed, break concentration
-			if (!success) {
-				this._state.breakConcentration?.();
-				this.renderCombatStates();
-				this._page._renderActiveStates?.();
-				this._page._saveCurrentCharacter?.();
-				this._page._renderCharacter?.();
-				this._updateQuickButtonStates();
-			}
 		};
 
 		this._updateQuickButtonStates();

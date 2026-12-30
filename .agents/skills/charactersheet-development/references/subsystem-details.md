@@ -2015,6 +2015,26 @@ Dice contributions retain the existing shape `{id, dice, source, conditional}`.
 existing save-state dice, exhaustion and critical modifiers once, and use the
 unchanged shared formatter/animation/result methods for history and attribution.
 
+### Damage intake and delayed decisions
+
+Overview and Combat consume the shared amount once. `_pApplyDamage` takes
+the DC input from `applyDamageDefenses().damage`, not the HP delta. Keep the
+editable, uncapped default (70 damage suggests 35). Save the hit and freeze
+HP Undo before awaiting the zero-HP offer, material reactions or the check.
+Only an accepted intervention updates that hit's Undo outcome. Backlash uses
+its own `takeDamage` through `_pApplyDamage` with `isMaterialReaction: true`
+to avoid recursively triggering materials.
+
+Page `_getConcentrationContext()` pairs `_getResourceActionOwner()` with
+the exact list of entry objects. Check both the load and the entries, not
+just the spell ID. `_promptConcentrationCheck` commits an ordinary failure
+before animation, publishes the roll once on animation completion or early
+close, and defers only an affordable Strain choice. A late track selection
+cannot charge after close. `_renderActiveStates` already updates Combat
+states, attacks, defenses and effects; use `_refreshConcentrationDisplays`,
+not `Combat.render()` (which clears an armed spell rider). Never capture a
+new HP after-state or autosave on unconditional prompt completion.
+
 ### Concentration Breaking Cascade
 
 When Rage (or any state with `breaksConcentration: true`) activates:
