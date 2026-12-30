@@ -1523,8 +1523,7 @@ class CharacterSheetPage {
 			this._clearLastHpChange();
 			this._state.setCurrentHp(parseInt((/** @type {*} */ (e.target)).value) || 0);
 			this._saveCurrentCharacter();
-			this._renderHp(); // Update HP bar
-			this._renderConditions(); // Update bloodied condition display
+			this._refreshHpDisplays();
 		});
 
 		bind("charsheet-ipt-hp-temp", "change", (e) => {
@@ -6780,6 +6779,12 @@ class CharacterSheetPage {
 		}
 	}
 
+	_refreshHpDisplays () {
+		this._renderHp();
+		this._renderConditions();
+		this._combat?.renderCombatConditions?.();
+	}
+
 	_renderHp () {
 		const currentHp = this._state.getCurrentHp();
 		const maxHp = this._state.getMaxHp();
@@ -7061,12 +7066,27 @@ class CharacterSheetPage {
 	 * pipeline (`_pApplyDamage`) so defenses, Death Ward, interventions and concentration
 	 * all behave identically to every other incoming-damage path.
 	 */
-	async _onDamageIntakeApply () {
+	async _onDamageIntakeApply ({advanced = false} = {}) {
 		const amount = Math.max(0, Math.floor(Number(this._damageIntakeAmount) || 0));
 		if (amount <= 0) return;
-		await this._pApplyDamage(amount, {damageType: this._lastDamageType});
-		this._damageIntakeAmount = 0;
-		this._syncDamageIntakeControls();
+		const damageType = this._lastDamageType;
+		await this._pRunResourceAction("damage-intake", async owner => {
+			const options = {damageType};
+			if (advanced) {
+				const magical = await InputUiUtil.pGetUserBoolean({
+					title: "Magical Damage?",
+					htmlDescription: `<div>Your damage reduction only applies to nonmagical damage. Was this attack magical?</div>`,
+					textYes: "Magical",
+					textNo: "Nonmagical",
+				});
+				if (magical == null || !owner.isCurrent() || this._damageIntakeAmount !== amount || this._lastDamageType !== damageType) return;
+				options.isMagicalDamage = magical;
+			}
+			// Consume the input before any follow-up prompt, not on the next character.
+			this._damageIntakeAmount = 0;
+			this._syncDamageIntakeControls();
+			await this._pApplyDamage(amount, options);
+		});
 	}
 
 	/**
@@ -7088,8 +7108,7 @@ class CharacterSheetPage {
 			after,
 		});
 		this._saveCurrentCharacter();
-		this._renderHp();
-		this._renderConditions();
+		this._refreshHpDisplays();
 		this._showDiceResult("Healing", gained, `Healed ${gained} HP`);
 		this._flashHpBar(`+${gained}`, "heal");
 		this._damageIntakeAmount = 0;
@@ -7098,17 +7117,7 @@ class CharacterSheetPage {
 
 	async _onAdvancedDamageIntakeApply () {
 		if (!this._state.hasNonmagicalDamageReduction?.()) return;
-		const amount = Math.max(0, Math.floor(Number(this._damageIntakeAmount) || 0));
-		if (amount <= 0) return;
-		const isMagicalDamage = await InputUiUtil.pGetUserBoolean({
-			title: "Magical Damage?",
-			htmlDescription: `<div>Your damage reduction only applies to nonmagical damage. Was this attack magical?</div>`,
-			textYes: "Magical",
-			textNo: "Nonmagical",
-		}) === true;
-		await this._pApplyDamage(amount, {damageType: this._lastDamageType, isMagicalDamage});
-		this._damageIntakeAmount = 0;
-		this._syncDamageIntakeControls();
+		await this._onDamageIntakeApply({advanced: true});
 	}
 
 	_storeLastHpChange ({kind, damageType, requestedAmount, before, after}) {
@@ -7158,8 +7167,7 @@ class CharacterSheetPage {
 		this._lastHpOutcome = null;
 		this._state.setHp(snapshot.before.currentHp, undefined, snapshot.before.tempHp, {tempHpOwner: snapshot.before.tempHpOwner});
 		this._saveCurrentCharacter();
-		this._renderHp();
-		this._renderConditions();
+		this._refreshHpDisplays();
 		this._flashHpBar("↩ restored", snapshot.kind);
 		return true;
 	}
@@ -11877,26 +11885,14 @@ class CharacterSheetPage {
 						</div>
 					</div>
 				`});
-				const owner = this._getResourceActionOwner();
-				const entries = [...this._state.getConcentrations()];
+				const {owner, entries, isCurrent} = this._getConcentrationContext();
 				concRow.querySelector(".charsheet__end-concentration-btn").addEventListener("click", async () => {
-					const live = this._state.getConcentrations();
-					if (!owner.isCurrent() || live.length !== entries.length || live.some((entry, i) => entry !== entries[i])) {
+					if (!isCurrent()) {
 						JqueryUtil.doToast({type: "warning", content: "The character or concentration changed. Check the active effects before ending concentration."});
 						return;
 					}
 					this._state.breakConcentration();
-					await this._pFinishResourceAction(owner, "Concentration ended", () => {
-						this._renderActiveStates();
-						this._combat?.renderCombatStates?.();
-						this._combat?.renderCombatEffects?.();
-						if (entries.some(it => it.summonedWeapon)) {
-							this._combat?.renderAttacks?.();
-							this._inventory?.render?.();
-							this._playMode?._renderActionsHub?.();
-						}
-						this._updateAllCalculations();
-					});
+					await this._pFinishResourceAction(owner, "Concentration ended", () => this._refreshConcentrationDisplays(entries));
 				});
 				activeSection.append(concRow);
 			}
@@ -17000,6 +16996,43 @@ class CharacterSheetPage {
 	// #endregion
 
 	// #region Actions
+	_getConcentrationContext () {
+		const owner = this._getResourceActionOwner();
+		// A recast reuses the spell ID; a second power can change without replacing the first.
+		const entries = [...this._state.getConcentrations()];
+		return {
+			owner,
+			entries,
+			isCurrent: () => {
+				if (!owner.isCurrent()) return false;
+				const live = this._state.getConcentrations();
+				return live.length === entries.length && live.every((entry, i) => entry === entries[i]);
+			},
+		};
+	}
+
+	_refreshConcentrationDisplays (entries) {
+		// This also updates Combat states, defenses, attacks and quick buttons.
+		// Combat.render() would discard the armed rider for an unfinished attack.
+		this._renderActiveStates();
+		if (entries.some(it => it.summonedWeapon)) {
+			this._inventory?.render?.();
+			this._playMode?._renderActionsHub?.();
+		}
+		if (this._state.getCompanions().some(it => it.concentrationLinked)) this._renderCompanions();
+		if (entries.some(it => it.kind === "power")) this._powers?.render?.();
+		if (entries.some(it => it.customAbilityId)) this._customAbilities?.render?.();
+		this._updateAllCalculations();
+	}
+
+	_endCheckedConcentration (context) {
+		if (!context.isCurrent()) return;
+		this._state.breakConcentration();
+		this._saveCurrentCharacter({expectedCharacterId: context.owner.characterId, expectedLoadGeneration: context.owner.loadGeneration});
+		this._refreshHpDisplays();
+		this._refreshConcentrationDisplays(context.entries);
+	}
+
 	/**
 	 * Apply damage that has already been fully specified (amount + optional type + magical
 	 * flag), routing through the model's `takeDamage` so Death Ward, the drop-to-0
@@ -17009,22 +17042,37 @@ class CharacterSheetPage {
 	 * @param {object} [opts]
 	 * @param {string|null} [opts.damageType]
 	 * @param {boolean} [opts.isMagicalDamage]
+	 * @param {boolean} [opts.isMaterialReaction] Backlash is its own hit, not a new material trigger.
 	 * @returns {Promise<object>} the mitigation preview that was applied
 	 */
-	async _pApplyDamage (amount, {damageType = null, isMagicalDamage = false} = {}) {
-		const characterId = this._currentCharacterId;
-		const before = {currentHp: this._state.getCurrentHp(), tempHp: this._state.getTempHp(), tempHpOwner: this._state.getTempHpOwner()};
+	async _pApplyDamage (amount, {damageType = null, isMagicalDamage = false, isMaterialReaction = false} = {}) {
+		const context = this._getConcentrationContext();
+		const {owner} = context;
+		const hp = () => ({currentHp: this._state.getCurrentHp(), tempHp: this._state.getTempHp(), tempHpOwner: this._state.getTempHpOwner()});
+		const before = hp();
 		const maxHp = this._state.getMaxHp();
 		const preview = this._state.applyDamageDefenses(amount, damageType, {isMagicalDamage});
+		const effects = this._state.getActiveStates().filter(it => it.active && it.isSpellEffect);
 
 		// CS-BUG-081: route through the model. This method used to hand-roll the temp-HP and
 		// current-HP arithmetic, which meant Death Ward — and every other drop-to-0
 		// intervention — could never fire from the sheet's own Damage button.
 		this._state.takeDamage(amount, {damageType, isMagicalDamage});
 
-		this._saveCurrentCharacter();
-		this._renderHp();
-		this._renderConditions(); // Update bloodied condition display
+		// Freeze the actual hit before a delayed decision can absorb a later edit into Undo.
+		const recordHit = after => {
+			this._storeLastHpChange({kind: "damage", damageType, requestedAmount: amount, before, after});
+			this._lastHpOutcome = this._getHpOutcomePreview({
+				intent: "damage", amount, hp: {current: before.currentHp, temp: before.tempHp, max: maxHp}, preview, after,
+			});
+		};
+		const after = hp();
+		recordHit(after);
+		const hit = this._lastHpChange;
+		this._saveCurrentCharacter({expectedCharacterId: owner.characterId, expectedLoadGeneration: owner.loadGeneration});
+		this._refreshHpDisplays();
+		const remaining = this._state.getActiveStates();
+		if (effects.some(it => !it.active || !remaining.includes(it))) this._refreshConcentrationDisplays(context.entries);
 
 		// Reduction and multiplier are reported as separate steps because they ARE separate
 		// steps applied in a fixed order; collapsing them into a single "after resistance"
@@ -17043,28 +17091,36 @@ class CharacterSheetPage {
 
 		// Offer any drop-to-0 intervention the character has (Strength of the Grave, …).
 		if (preview.damage > 0) {
-			await this._pOfferZeroHpIntervention();
+			const intervention = await this._pOfferZeroHpIntervention();
+			if (!owner.isCurrent()) return preview;
+			if (intervention?.success && hit && this._lastHpChange === hit) {
+				recordHit({...after, currentHp: intervention.hp});
+				this._syncDamageIntakeControls();
+			}
 
 			// Dropping to 0 HP, dying, or becoming incapacitated ends concentration before
 			// damage-specific concentration rules apply. Resolve the optional drop-to-1
 			// intervention first so a successful recovery can still retain protected concentration.
 			if (
-				this._state.isConcentrating?.()
+				context.isCurrent() && this._state.isConcentrating?.()
 				&& (
 					this._state.getCurrentHp() <= 0
 					|| this._state.isDead?.()
 					|| this._state.isIncapacitated?.()
 				)
 			) {
-				this._state.breakConcentration();
-				this._combatModule?.renderCombatStates?.();
-				this._renderActiveStates?.();
+				this._endCheckedConcentration(context);
+			} else if (intervention?.cancelled) {
+				// Declining can expire states which lasted until incapacitation.
+				this._saveCurrentCharacter({expectedCharacterId: owner.characterId, expectedLoadGeneration: owner.loadGeneration});
+				this._refreshConcentrationDisplays(context.entries);
 			}
 
 			// Materials that react to being damaged. Until now `damageTaken` was matched by
 			// `isDegradationTriggered` but never fired by anything, so every authored
 			// damage-triggered material block — Rimeglass's fire degradation included — was dead.
-			await this._pOfferMaterialDamageReactions(damageType);
+			if (!isMaterialReaction) await this._pOfferMaterialDamageReactions(damageType);
+			if (!context.isCurrent()) return preview;
 
 			// Prompt for concentration check if concentrating
 			if (this._state.isConcentrating?.()) {
@@ -17081,20 +17137,6 @@ class CharacterSheetPage {
 				}
 			}
 		}
-		const after = {currentHp: this._state.getCurrentHp(), tempHp: this._state.getTempHp(), tempHpOwner: this._state.getTempHpOwner()};
-		if (characterId === this._currentCharacterId) {
-			this._storeLastHpChange({kind: "damage", damageType, requestedAmount: amount, before, after});
-			this._lastHpOutcome = this._getHpOutcomePreview({
-				intent: "damage",
-				amount,
-				hp: {current: before.currentHp, temp: before.tempHp, max: maxHp},
-				preview,
-				after,
-			});
-			this._saveCurrentCharacter();
-			this._renderHp();
-			this._renderConditions();
-		}
 		return preview;
 	}
 
@@ -17109,10 +17151,12 @@ class CharacterSheetPage {
 	 */
 	async _pOfferMaterialDamageReactions (damageType) {
 		if (!damageType) return;
+		const owner = this._getResourceActionOwner();
 		const trigger = {type: "damageTaken", damageType};
 
 		const unstable = this._state.getInstabilityCandidates?.(trigger) || [];
-		if (unstable.length) await this._combat?.pResolveMaterialInstability?.(unstable);
+		if (unstable.length) await this._combat?.pResolveMaterialInstability?.(unstable, {isDamageIntake: true});
+		if (!owner.isCurrent()) return;
 
 		const degrading = this._state.getDegradationCandidates?.(trigger) || [];
 		for (const cand of degrading) {
@@ -17123,6 +17167,7 @@ class CharacterSheetPage {
 				textYes: "Apply",
 				textNo: "Skip",
 			});
+			if (!owner.isCurrent()) return;
 			if (!isConfirm) continue;
 
 			const status = this._state.degradeItemMaterial(cand.id);
@@ -17130,7 +17175,11 @@ class CharacterSheetPage {
 				? "Destroyed"
 				: CharacterSheetMaterials.getDegradationSummary(this._state.getItemRaw(cand.id), cand.material);
 			JqueryUtil.doToast({type: "warning", content: `${cand.name}: ${summary}`});
-			this.renderCharacter?.();
+			this._inventory?.syncItemDerivedState?.();
+			this._saveCurrentCharacter({expectedCharacterId: owner.characterId, expectedLoadGeneration: owner.loadGeneration});
+			this._inventory?.render?.();
+			this._combat?.renderAttacks?.();
+			this._updateAllCalculations();
 		}
 	}
 
@@ -17241,6 +17290,9 @@ class CharacterSheetPage {
 	async _pOfferZeroHpIntervention () {
 		const pending = this._state.getPendingZeroHpIntervention?.();
 		if (!pending) return;
+		const owner = this._getResourceActionOwner();
+		const trigger = this._state._data._pendingZeroHpIntervention;
+		const isCurrent = () => owner.isCurrent() && trigger === this._state._data._pendingZeroHpIntervention && this._state.getCurrentHp() === 0;
 
 		let candidate = null;
 		if (pending.chooser?.required) {
@@ -17251,10 +17303,8 @@ class CharacterSheetPage {
 				fnDisplay: option => option.name,
 				isResolveItem: true,
 			});
-			if (!selected) {
-				this._state.cancelZeroHpIntervention?.();
-				return;
-			}
+			if (!isCurrent()) return;
+			if (!selected) return this._state.cancelZeroHpIntervention();
 			candidate = pending.interventions.find(intervention => intervention.id === selected.id);
 		} else {
 			const selectedId = pending.chooser?.options?.[0]?.id;
@@ -17273,7 +17323,8 @@ class CharacterSheetPage {
 				textYes: "Yes",
 				textNo: "No",
 			});
-			if (wasExcluded == null) { this._state.cancelZeroHpIntervention?.(candidate.id); return; }
+			if (!isCurrent()) return;
+			if (wasExcluded == null) return this._state.cancelZeroHpIntervention(candidate.id);
 			if (wasExcluded) damageType = candidate.excludedDamageTypes[0];
 		}
 		if (candidate.excludeCritical && !isCritical) {
@@ -17283,7 +17334,8 @@ class CharacterSheetPage {
 				textYes: "Yes",
 				textNo: "No",
 			});
-			if (wasCrit == null) { this._state.cancelZeroHpIntervention?.(candidate.id); return; }
+			if (!isCurrent()) return;
+			if (wasCrit == null) return this._state.cancelZeroHpIntervention(candidate.id);
 			isCritical = wasCrit;
 		}
 
@@ -17291,16 +17343,13 @@ class CharacterSheetPage {
 			.find(i => i.id === candidate.id);
 		if (!recheck?.available) {
 			if (recheck?.unavailableReason) JqueryUtil.doToast(/** @type {*} */ ({type: "info", content: recheck.unavailableReason}));
-			this._state.cancelZeroHpIntervention?.(candidate.id);
-			return;
+			return this._state.cancelZeroHpIntervention(candidate.id);
 		}
 
 		if (recheck.selectionCost) {
 			const selectedItemIds = await this._pSelectZeroHpInterventionCost(recheck.selectionCost, recheck);
-			if (!selectedItemIds) {
-				this._state.clearPendingZeroHpIntervention();
-				return;
-			}
+			if (!isCurrent()) return;
+			if (!selectedItemIds) return this._state.cancelZeroHpIntervention(candidate.id);
 			const result = this._state.applyZeroHpIntervention(candidate.id, {
 				damageType,
 				isCritical,
@@ -17312,15 +17361,14 @@ class CharacterSheetPage {
 			}
 
 			this._saveCurrentCharacter();
-			this._renderHp?.();
-			this._renderConditions?.();
+			this._refreshHpDisplays();
 			this._renderResources?.();
 			this._features?.render?.();
 			JqueryUtil.doToast(/** @type {*} */ ({
 				type: "success",
 				content: `💀 <strong>${result.name}</strong>: disintegrated ${result.selectedCount} item${result.selectedCount === 1 ? "" : "s"} and rose at <strong>${result.hp} hit points</strong>.`,
 			}));
-			return;
+			return result;
 		}
 
 		const abv = String(recheck.saveAbility || "").toUpperCase();
@@ -17337,7 +17385,8 @@ class CharacterSheetPage {
 			textYes: recheck.saveAbility ? "Roll the save" : "Use feature",
 			textNo: "Decline",
 		});
-		if (!use) { this._state.cancelZeroHpIntervention?.(candidate.id); return; }
+		if (!isCurrent()) return;
+		if (!use) return this._state.cancelZeroHpIntervention(candidate.id);
 
 		let result, save;
 		try {
@@ -17365,8 +17414,7 @@ class CharacterSheetPage {
 			});
 		}
 		this._saveCurrentCharacter();
-		this._renderHp?.();
-		this._renderConditions?.();
+		this._refreshHpDisplays();
 		this._renderResources?.();
 		this._features?.render?.();
 		JqueryUtil.doToast(/** @type {*} */ ({
@@ -17383,6 +17431,7 @@ class CharacterSheetPage {
 				content: result.postApplication.message,
 			}));
 		}
+		return result;
 	}
 
 	/**
@@ -17394,52 +17443,55 @@ class CharacterSheetPage {
 		const exhaustionDisadvantage = hasExhaustionDisadvantage(this._state, "saves");
 		const probe = this._state.makeConcentrationCheck(damageTaken, {exhaustionDisadvantage});
 		if (!probe.conditionalsAvailable?.length) return probe;
+		const owner = this._getResourceActionOwner?.();
 		const selection = await this._pPickConditionalModifiers({rollLabel, conditionalsAvailable: probe.conditionalsAvailable});
-		if (selection.cancelled) return null;
+		if (selection.cancelled || (owner && !owner.isCurrent())) return null;
 		return this._state.makeConcentrationCheck(damageTaken, {exhaustionDisadvantage, appliedConditionalIds: selection.appliedConditionalIds});
 	}
 
 	async _promptConcentrationCheck (damageTaken) {
 		const concentration = this._state.getConcentration?.();
 		if (!concentration) return;
+		const context = this._getConcentrationContext?.();
+		const isCurrent = () => context ? context.isCurrent() : this._state.getConcentration() === concentration;
 
 		const spellName = this._state.getConcentrationLabel?.() || concentration.spellName || "Unknown Spell";
 		const checkInfo = this.pGetConcentrationCheck
 			? await this.pGetConcentrationCheck(damageTaken)
 			: this._state.makeConcentrationCheck(damageTaken);
-		if (checkInfo === null) return;
-		let {dc, bonus, advantage, disadvantage, sources, rollNeeded} = checkInfo;
+		if (checkInfo === null || !isCurrent()) return;
+		const {dc, bonus, advantage, disadvantage, sources, rollNeeded} = checkInfo;
 		const mode = CharacterSheetClassUtils.resolveD20Mode({stateAdvantage: advantage, stateDisadvantage: disadvantage});
 		const modeText = advantage && disadvantage ? "Advantage and disadvantage cancel" : mode === "normal" ? "" : `You have ${mode}`;
 		const sourceText = sources.map(source => CharacterSheetClassUtils.escapeHtml(source)).join(", ");
 
-		const dcExplanation = `DC = max(10, damage ÷ 2) = max(10, ${damageTaken} ÷ 2) = ${dc}`;
-		const bonusBreakdown = [];
-		bonusBreakdown.push(`CON save modifier`);
-		if (sources.length) bonusBreakdown.push(...sources);
+		const dcExplanation = `Default DC: half of ${damageTaken} damage, rounded down (minimum 10) = ${dc}`;
 
 		return new Promise(resolve => {
-			// A failed save ends concentration unless Strain to Maintain is paid. The
-			// break is DEFERRED to close so the player has a chance to pay — and
-			// guaranteed at close, so dismissing the dialog can never silently keep a
-			// concentration the save just lost.
+			let closed = false;
 			let pendingBreak = false;
-			let maintained = false;
-			const finalize = () => {
-				if (pendingBreak && !maintained) {
-					this._state.breakConcentration();
-					this._combatModule?.renderCombatStates?.();
-					this._renderActiveStates?.();
-					this._saveCurrentCharacter();
-					this._renderCharacter?.();
-				}
+			let publishRoll = null;
+			const end = () => {
 				pendingBreak = false;
+				if (!isCurrent()) return;
+				if (context) this._endCheckedConcentration(context);
+				else {
+					// Detached companion operations commit their own state.
+					this._state.breakConcentration();
+					this._saveCurrentCharacter();
+				}
 			};
 
 			const {eleModalInner: modalInner, doClose} = UiUtil.getShowModal({
 				title: "Concentration Check",
 				isMinHeight0: true,
-				cbClose: () => { finalize(); resolve(); },
+				cbClose: () => {
+					if (closed) return;
+					closed = true;
+					publishRoll?.();
+					if (pendingBreak) end();
+					resolve();
+				},
 			});
 
 			const rollResult = e_({outer: `<div class="charsheet__concentration-result ve-hidden"></div>`});
@@ -17450,8 +17502,7 @@ class CharacterSheetPage {
 
 			// Update roll needed when DC changes
 			dcInput.addEventListener("change", () => {
-				dc = parseInt(dcInput.value) || 10;
-				const newRollNeeded = Math.max(1, Math.min(20, dc - bonus));
+				const newRollNeeded = Math.max(1, Math.min(20, (parseInt(dcInput.value) || 10) - bonus));
 				rollNeededDisplay.textContent = newRollNeeded;
 			});
 
@@ -17490,10 +17541,12 @@ class CharacterSheetPage {
 
 			modalInner.append(rollResult);
 
-			const btnRow = e_({outer: `<div class="ve-flex-h-right mt-3"></div>`});
+			const btnRow = e_({outer: `<div class="charsheet__concentration-actions ve-flex-h-right mt-3"></div>`});
 
 			const performRoll = async () => {
-				btnRoll.disabled = true;
+				if (closed || btnRoll.disabled) return;
+				if (!isCurrent()) return doClose();
+				btnRoll.disabled = btnSkip.disabled = btnBreak.disabled = dcInput.disabled = true;
 				// Get current DC value from input
 				const currentDc = parseInt(dcInput.value) || 10;
 
@@ -17505,14 +17558,34 @@ class CharacterSheetPage {
 					+ (stateDice?.total || 0) + (modifierDice?.total || 0);
 				const success = total >= currentDc;
 
-				// Show animated dice — adv shows both physical d20s.
-				await this.pAnimateD20(rolled);
 				const diceText = [stateDice?.breakdownStr, modifierDice?.breakdownStr].filter(Boolean).join(" ");
 				const breakdown = `${this.formatD20Breakdown(rolled, bonus, exhaustion ? ` - ${exhaustion} (exhaustion)` : "")}${diceText ? ` ${diceText}` : ""} = ${total} vs DC ${currentDc}`;
 				const rollText = CharacterSheetClassUtils.escapeHtml(breakdown);
 
 				const resultClass = success ? "charsheet__concentration-success" : "charsheet__concentration-fail";
-				const resultText = success ? "Success! Concentration maintained." : "Failed! Concentration broken.";
+				const quote = success ? null : this._state.payStrainToMaintain?.({apply: false});
+				// Only Strain defers the decision. An animation must never postpone a
+				// normal failure until a different actor or cast owns the sheet.
+				pendingBreak = !!(quote?.ok && quote.cost > 0 && quote.total + quote.cost <= quote.max);
+				if (!success && !pendingBreak) end();
+				const resultText = success ? "Success! Concentration maintained."
+					: pendingBreak ? "Failed! Strain to Maintain available." : "Failed! Concentration broken.";
+				const after = this._getConcentrationContext?.();
+				publishRoll = () => {
+					publishRoll = null;
+					if (after && !after.isCurrent()) return;
+					this.showDiceResult({
+						title: "Concentration Check",
+						total,
+						subtitle: rollText,
+						resultClass: success ? "" : "charsheet__dice-result-total--fumble",
+						resultNote: `${resultText}${sourceText ? ` Sources: ${sourceText}.` : ""}`,
+					});
+				};
+				await this.pAnimateD20(rolled);
+				if (closed) return;
+				if (after && !after.isCurrent()) return doClose();
+				publishRoll();
 
 				rollResult.innerHTML = `
 					<div class="${resultClass} p-2 text-center">
@@ -17521,50 +17594,39 @@ class CharacterSheetPage {
 					</div>
 				`;
 				rollResult.classList.remove("ve-hidden");
-				this.showDiceResult({
-					title: "Concentration Check",
-					total,
-					subtitle: rollText,
-					resultClass: success ? "" : "charsheet__dice-result-total--fumble",
-					resultNote: `${resultText}${sourceText ? ` Sources: ${sourceText}.` : ""}`,
-				});
 
-				if (!success) {
-					pendingBreak = true;
-					// Strain to Maintain (Talent 1): a manifester may pay strain equal to
-					// the summed order of the powers they are concentrating on to keep
-					// them ALL active. Offered here, at the only moment RAW allows it,
-					// rather than left as a button the player has to remember.
-					const quote = this._state.payStrainToMaintain?.({apply: false});
-					const affordable = quote?.ok && quote.cost > 0 && quote.total + quote.cost <= quote.max;
-					if (quote?.ok && quote.cost > 0) {
-						rollResult.innerHTML += `
-							<div class="mt-2 p-2 charsheet__concentration-maintain">
-								<div class="ve-small">Strain to Maintain: gain <strong>${quote.cost} strain</strong> to keep
-									${quote.powers.join(", ")} active.</div>
-								${affordable
-		? `<button class="ve-btn ve-btn-xs ve-btn-warning mt-1" id="charsheet-strain-maintain">Take ${quote.cost} strain and hold on</button>`
-		: `<div class="ve-small ve-error mt-1">That would take you past your strain maximum (${quote.max}), so the powers end.</div>`}
-							</div>`;
-						rollResult.querySelector("#charsheet-strain-maintain")?.addEventListener("click", async () => {
-							const track = await this._pPickStrainTrack(`Keeping ${quote.powers.join(", ")} active costs ${quote.cost} strain. Take it as:`);
-							if (!track) return;
-							const paid = this._state.payStrainToMaintain({track});
-							rollResult.querySelector("#charsheet-strain-maintain")?.remove();
-							if (paid.ok) {
-								maintained = true;
-								rollResult.innerHTML += `<div class="ve-small mt-1">Held on — <strong>${paid.applied} ${track} strain</strong>.</div>`;
-							} else {
-								rollResult.innerHTML += `<div class="ve-small ve-error mt-1">You could not take the strain; the powers end.</div>`;
-							}
+				if (quote?.ok && quote.cost > 0) {
+					const powers = CharacterSheetClassUtils.escapeHtml(quote.powers.join(", "));
+					const choice = pendingBreak
+						? `<button class="ve-btn ve-btn-xs ve-btn-warning mt-1" id="charsheet-strain-maintain">Take ${quote.cost} strain and hold on</button>`
+						: `<div class="ve-small ve-error mt-1">That would take you past your strain maximum (${quote.max}), so the powers end.</div>`;
+					rollResult.innerHTML += `
+						<div class="mt-2 p-2 charsheet__concentration-maintain">
+							<div class="ve-small">Strain to Maintain: gain <strong>${quote.cost} strain</strong> to keep
+								${powers} active.</div>
+							${choice}
+						</div>`;
+					const pay = rollResult.querySelector("#charsheet-strain-maintain");
+					pay?.addEventListener("click", async () => {
+						if (closed || !pendingBreak || pay.disabled) return;
+						if (!isCurrent()) return doClose();
+						pay.disabled = true;
+						const track = await this._pPickStrainTrack(`Keeping ${powers} active costs ${quote.cost} strain. Take it as:`);
+						if (closed || !pendingBreak) return;
+						if (!isCurrent()) return doClose();
+						if (!track) { pay.disabled = false; return; }
+						const paid = this._state.payStrainToMaintain({track});
+						pay.remove();
+						if (paid.ok) {
+							pendingBreak = false;
+							rollResult.innerHTML += `<div class="ve-small mt-1">Held on — <strong>${paid.applied} ${track} strain</strong>.</div>`;
 							this._saveCurrentCharacter();
-							this._renderCharacter?.();
-						});
-					} else {
-						// Nothing to pay for (a spell, or no powers) — end it immediately,
-						// which is the behaviour every non-psion has always seen.
-						finalize();
-					}
+							if (context) this._refreshConcentrationDisplays(context.entries);
+						} else {
+							rollResult.innerHTML += `<div class="ve-small ve-error mt-1">You could not take the strain; the powers end.</div>`;
+							end();
+						}
+					});
 				}
 
 				// Replace buttons with close button.
@@ -17572,7 +17634,7 @@ class CharacterSheetPage {
 				// must use ElementUtil's own `click` option or nothing gets appended.
 				// See CS-BUG-164.
 				btnRow.empty().append(
-					e_({outer: `<button class="ve-btn ve-btn-primary">Close</button>`, click: () => { doClose(); resolve(); }}),
+					e_({outer: `<button class="ve-btn ve-btn-primary">Close</button>`, click: () => doClose()}),
 				);
 			};
 
@@ -17580,21 +17642,17 @@ class CharacterSheetPage {
 			const btnRoll = e_({outer: `<button class="ve-btn ve-btn-primary mr-2">Roll Check</button>`, click: () => performRoll()});
 
 			// Skip button (keep concentration without rolling)
-			const btnSkip = e_({outer: `<button class="ve-btn ve-btn-default mr-2">Skip (Keep)</button>`, click: () => { doClose(); resolve(); }});
+			const btnSkip = e_({outer: `<button class="ve-btn ve-btn-default mr-2">Skip (Keep)</button>`, click: () => { if (!closed && !btnSkip.disabled) doClose(); }});
 
 			// Break button (voluntarily end concentration)
 			const btnBreak = e_({
 				outer: `<button class="ve-btn ve-btn-danger">Break Concentration</button>`,
 				click: () => {
-					pendingBreak = false;
-					this._state.breakConcentration();
-					this._combatModule?.renderCombatStates?.();
-					this._renderActiveStates?.();
-					this._saveCurrentCharacter();
-					this._renderCharacter?.();
+					if (closed || btnBreak.disabled) return;
+					if (!isCurrent()) return doClose();
+					end();
 					JqueryUtil.doToast({type: "info", content: `Concentration on ${spellName} ended.`});
 					doClose();
-					resolve();
 				},
 			});
 

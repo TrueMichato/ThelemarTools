@@ -3,6 +3,7 @@ import {jest} from "@jest/globals";
 import "./setup.js";
 import "../../../js/charactersheet/charactersheet-class-utils.js";
 import "../../../js/charactersheet/charactersheet-state.js";
+import {CharacterSheetModal} from "../../../js/charactersheet/charactersheet-modal.js";
 
 const ROOT = new URL("../../../", import.meta.url);
 const HTML = fs.readFileSync(new URL("charactersheet.html", ROOT), "utf8");
@@ -60,6 +61,8 @@ function makePage (state = new CharacterSheetState()) {
 	page._renderHp = jest.fn();
 	page._renderConditions = jest.fn();
 	page._renderActiveStates = jest.fn();
+	page._updateAllCalculations = jest.fn();
+	page._renderCharacter = jest.fn();
 	page._showDiceResult = jest.fn();
 	page._flashHpBar = jest.fn();
 	page._pOfferZeroHpIntervention = jest.fn();
@@ -155,6 +158,34 @@ describe("HP outcome sentence formatter", () => {
 });
 
 describe("One-shot HP undo", () => {
+	it("updates Combat's Bloodied badge on damage and HP-only Undo without a tab switch", async () => {
+		const page = makePage();
+		const state = page._state;
+		state.setHp(30, 30);
+		const shown = [];
+		page._combat = {renderCombatConditions: () => shown.push(state.hasCondition("Bloodied"))};
+		await page._pApplyDamage(15);
+		expect(shown.at(-1)).toBe(true);
+		expect(page._onUndoLastHpChange()).toBe(true);
+		expect(shown.at(-1)).toBe(false);
+	});
+
+	it.each(["hp", "owner"])("a pending prompt cannot capture a later %s edit as its own after-state", async change => {
+		const page = makePage();
+		const state = page._state;
+		state.setConcentration("Haste");
+		state.setHp(40, 40, 10, {tempHpOwner: {id: "a", name: "Ward", kind: "spell"}});
+		page._promptConcentrationCheck.mockImplementation(async () => {
+			if (change === "hp") state.setCurrentHp(28);
+			else state.setHp(40, 40, 3, {tempHpOwner: {id: "b", name: "Ward", kind: "spell"}});
+		});
+		await page._pApplyDamage(7);
+		expect(page._promptConcentrationCheck).toHaveBeenCalledWith(7);
+		expect(page._onUndoLastHpChange()).toBe(false);
+		expect(state.getCurrentHp()).toBe(change === "hp" ? 28 : 40);
+		expect(state.getTempHpOwner().id).toBe(change === "hp" ? "a" : "b");
+	});
+
 	it("restores exact current and temp HP after split damage, then clears itself", async () => {
 		const state = new CharacterSheetState();
 		state.setHp(30, 30, 5);
@@ -230,6 +261,150 @@ describe("One-shot HP undo", () => {
 });
 
 describe("Damage-triggered concentration protection", () => {
+	it.each([
+		[27, null, 27, 23, 0, 13],
+		[7, null, 7, 40, 3, 10],
+		[55, "cold", 27, 23, 0, 13],
+		[12, "fire", 24, 26, 0, 12],
+		[70, "acid", 0, 40, 10, null],
+	])("%i %s damage uses the defended hit, not lost HP, for the check", async (amount, damageType, taken, current, temp, dc) => {
+		const page = makePage();
+		const state = page._state;
+		state.setHp(40, 40, 10);
+		state.addResistance("cold");
+		state.addVulnerability("fire");
+		state.addImmunity("acid");
+		state.setConcentration("Haste");
+		const preview = await page._pApplyDamage(amount, {damageType});
+		expect(preview).toMatchObject({raw: amount, damage: taken});
+		expect(state.getHp()).toMatchObject({current, temp});
+		expect(page._promptConcentrationCheck.mock.calls.map(([damage]) => [damage, state.makeConcentrationCheck(damage).dc]))
+			.toEqual(dc ? [[taken, dc]] : []);
+	});
+
+	it("consumes Death Ward, not concentration, and refreshes its visible state before the save", async () => {
+		const page = makePage();
+		const state = page._state;
+		state.setHp(5, 30, 0);
+		state.setConcentration("Haste");
+		state.activateState("custom", {name: "Death Ward", sourceFeatureId: "death-ward", customEffects: [{type: "deathWard"}], isSpellEffect: true});
+		await page._pApplyDamage(7);
+		expect(state.getCurrentHp()).toBe(1);
+		expect(state.getActiveStates().some(it => it.name === "Death Ward")).toBe(false);
+		expect(state.isConcentrating()).toBe(true);
+		expect(page._promptConcentrationCheck).toHaveBeenCalledWith(7);
+		expect(page._renderActiveStates.mock.invocationCallOrder[0]).toBeLessThan(page._promptConcentrationCheck.mock.invocationCallOrder[0]);
+	});
+
+	function makeShadowSorcerer () {
+		const page = makePage();
+		delete page._pOfferZeroHpIntervention;
+		page._renderResources = jest.fn();
+		const state = page._state;
+		state.addClass({name: "Sorcerer", source: "PHB", level: 1, subclass: {name: "Shadow Magic", shortName: "Shadow", source: "XGE"}});
+		state.addFeature({level: 1, name: "Strength of the Grave", source: "XGE", description: "When damage reduces you to 0 hit points, make a Charisma saving throw."});
+		state.applyClassFeatureEffects();
+		state.setHp(7, 30, 0);
+		state.setConcentration("Haste");
+		return page;
+	}
+
+	it.each([true, false])("resolves the real Strength of the Grave choice (%s) before an ordinary damage check", async use => {
+		const page = makeShadowSorcerer();
+		const state = page._state;
+		state.setD20RollSequence([18]);
+		const choice = jest.spyOn(InputUiUtil, "pGetUserBoolean").mockResolvedValueOnce(false).mockResolvedValueOnce(use);
+		await page._pApplyDamage(7, {damageType: "cold"});
+		expect(choice).toHaveBeenCalledTimes(2);
+		expect(state.getPendingZeroHpIntervention()).toBeNull();
+		expect(state.getCurrentHp()).toBe(use ? 1 : 0);
+		expect(state.isConcentrating()).toBe(use);
+		expect(page._promptConcentrationCheck).toHaveBeenCalledTimes(use ? 1 : 0);
+		expect(page._onUndoLastHpChange()).toBe(true);
+		expect(state.getCurrentHp()).toBe(7);
+		expect(state.isConcentrating()).toBe(use);
+	});
+
+	it("a delayed zero-HP choice cannot spend the next load's identical offer", async () => {
+		const page = makeShadowSorcerer();
+		const next = makeShadowSorcerer()._state;
+		next.takeDamage(7, {damageType: "cold"});
+		const roll = jest.spyOn(next, "rollD20");
+		const pending = next.getPendingZeroHpIntervention();
+		expect(pending.interventions[0].available).toBe(true);
+		jest.spyOn(InputUiUtil, "pGetUserBoolean").mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+			page._beginCharacterNavigation();
+			page._state = next;
+			return true;
+		});
+		await page._pApplyDamage(7, {damageType: "cold"});
+		expect(roll).not.toHaveBeenCalled();
+		expect(next.getPendingZeroHpIntervention()).toEqual(pending);
+		expect(next.getCurrentHp()).toBe(0);
+		expect(next.isConcentrating()).toBe(true);
+	});
+
+	it("does not offer protection or stale AC when zero HP ends a spell", async () => {
+		const page = makePage(makeCartographer());
+		const state = page._state;
+		state.setHp(4, 30);
+		state.setConcentration({name: "Faerie Fire", source: "XPHB"});
+		state.addActiveState("custom", {name: "Faerie Fire", sourceFeatureId: "spell-fire", isSpellEffect: true, concentration: true, customEffects: [{type: "bonus", target: "ac", value: 2}]});
+		const ac = state.getAc();
+		const displayed = [];
+		page._updateAllCalculations.mockImplementation(() => displayed.push(state.getAc()));
+		await page._pApplyDamage(4);
+		expect(displayed).toEqual([ac - 2]);
+		expect(page._promptConcentrationCheck).not.toHaveBeenCalled();
+	});
+
+	it("an earlier hit cannot break the next load while a drop-to-zero choice is open", async () => {
+		const page = makePage();
+		page._state.setHp(7, 30, 0);
+		page._state.setConcentration("Haste");
+		page._pOfferZeroHpIntervention.mockImplementation(async () => {
+			page._characterLoadGeneration = 2;
+			page._state = new CharacterSheetState();
+			page._state.setHp(0, 30, 0);
+			page._state.setConcentration("Haste");
+			page._clearLastHpChange();
+		});
+		await page._pApplyDamage(7, {damageType: "cold"});
+		expect(page._state.isConcentrating()).toBe(true);
+		expect(page._lastHpChange).toBeNull();
+		expect(page._pOfferMaterialDamageReactions).not.toHaveBeenCalled();
+	});
+
+	it.each([false, true])("Magmaheart backlash is a separate defended hit, not a repeat of the incoming cold damage (recast during roll: %s)", async recast => {
+		const page = makePage();
+		const state = page._state;
+		delete page._pOfferMaterialDamageReactions;
+		state.setItemMaterialCatalog(JSON.parse(fs.readFileSync(new URL("homebrew/TravelersGuidetoThelemar.json", ROOT), "utf8")).itemMaterial);
+		state._data.settings.enableMaterials = true;
+		state.addItem({name: "Stowed Rod", type: "G", source: "TGTT", material: {name: "Magmaheart", source: "TGTT"}});
+		state.setHp(40, 40, 0);
+		state.setConcentration("Haste");
+		state.addResistance("force");
+		page._combat = Object.assign(Object.create(globalThis.CharacterSheetCombat.prototype), {_page: page, _state: state});
+		const confirm = jest.spyOn(CharacterSheetModal, "pGetUserBoolean").mockResolvedValue(true);
+		const originalDice = Renderer.dice;
+		Renderer.dice = {pRoll2: jest.fn(async () => {
+			if (recast) state.setConcentration("Haste");
+			return 6;
+		})};
+		const hits = jest.spyOn(state, "takeDamage");
+		try {
+			await page._pApplyDamage(22, {damageType: "cold"});
+		} finally {
+			Renderer.dice = originalDice;
+		}
+		expect(confirm).toHaveBeenCalledTimes(1);
+		expect(hits.mock.calls.map(([n, opts]) => [n, opts.damageType])).toEqual(recast ? [[22, "cold"]] : [[22, "cold"], [6, "force"]]);
+		expect(state.getCurrentHp()).toBe(recast ? 18 : 15);
+		expect(page._promptConcentrationCheck.mock.calls.flat().sort((a, b) => a - b)).toEqual(recast ? [] : [3, 22]);
+		expect(page._renderCharacter).not.toHaveBeenCalled();
+	});
+
 	it("skips the actual damage concentration prompt for XPHB Faerie Fire and names the provider", async () => {
 		const state = makeCartographer();
 		state.setConcentration({name: "Faerie Fire", source: "XPHB", level: 1});
@@ -363,6 +538,35 @@ describe("Advanced magical-damage parity", () => {
 		state.setHp(30, 30, 0);
 		return state;
 	};
+
+	it.each(["cancel", "reload"])("aborts Advanced on %s without treating dismissal as Nonmagical", async change => {
+		const page = makePage(makeHeavyArmorMaster());
+		page._damageIntakeAmount = 10;
+		jest.spyOn(InputUiUtil, "pGetUserBoolean").mockImplementation(async () => {
+			if (change === "cancel") return null;
+			page._characterLoadGeneration = 1;
+			return true;
+		});
+		await page._onAdvancedDamageIntakeApply();
+		expect(page._state.getCurrentHp()).toBe(30);
+		expect(page._damageIntakeAmount).toBe(10);
+		expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
+	});
+
+	it.each([[3, false, 0], [27, false, 12], [27, true, 13]])("applies reduction before resistance once on %i slashing (magical %s)", async (amount, magical, damage) => {
+		const state = makeHeavyArmorMaster();
+		state.addResistance("slashing");
+		state.setConcentration("Haste");
+		const page = makePage(state);
+		page._damageIntakeAmount = amount;
+		page._lastDamageType = "slashing";
+		const choice = jest.spyOn(InputUiUtil, "pGetUserBoolean").mockResolvedValue(magical);
+		await Promise.all([page._onAdvancedDamageIntakeApply(), page._onAdvancedDamageIntakeApply()]);
+		expect(choice).toHaveBeenCalledTimes(1);
+		expect(state.getCurrentHp()).toBe(30 - damage);
+		expect(page._promptConcentrationCheck.mock.calls).toEqual(damage ? [[damage]] : []);
+		expect(page._pOfferMaterialDamageReactions).toHaveBeenCalledTimes(damage ? 1 : 0);
+	});
 
 	it("ordinary inline damage is nonmagical, while Advanced can declare magical and bypass reduction", async () => {
 		const state = makeHeavyArmorMaster();

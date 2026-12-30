@@ -114,6 +114,7 @@ function makePage ({warCaster = false, conditional = false} = {}) {
 	page._damageIntakeAmount = 0;
 	page._damageIntakePreviewIntent = "damage";
 	page._rollHistory = {addRoll: jest.fn()};
+	page._updateAllCalculations = jest.fn();
 	for (const name of ["_saveCurrentCharacter", "_renderHp", "_renderConditions", "_renderActiveStates", "_renderCharacter", "_flashHpBar", "_syncDamageIntakeControls", "_dismissDiceResult", "_watchDiceResultPosition", "_scheduleDiceResultDismiss"]) page[name] = jest.fn();
 	page._pOfferZeroHpIntervention = jest.fn();
 	page._pOfferMaterialDamageReactions = jest.fn();
@@ -282,6 +283,255 @@ describe("Concentration actual picker, modal, dice and history", () => {
 		await click(button("Close"));
 		await flow;
 		expect(state.isConcentrating()).toBe(false);
+	});
+});
+
+describe("Damage check ownership and roll commitment", () => {
+	it.each(["PHB", "XPHB"])("still suggests an editable DC 35 for 70 damage on a %s spell", async source => {
+		const {page, state} = makePage();
+		state.setHp(100, 100);
+		state.setConcentration({name: "Shield of Faith", source});
+		const flow = page._pApplyDamage(70);
+		await settle();
+		expect(elements.find(el => el.outerHTML.startsWith("<input type=\"number\"")).value).toBe("35");
+		modals[0].close();
+		await flow;
+		expect(state.getCurrentHp()).toBe(30);
+		expect(state.isConcentrating()).toBe(true);
+	});
+
+	it.each([["pass", 8, true], ["fail", 7, false]])("closing during animation still commits one %s on the hit character", async (_label, die, retained) => {
+		const {page, state} = makePage();
+		const animation = Promise.withResolvers();
+		page.pAnimateD20.mockReturnValue(animation.promise);
+		state.setD20RollSequence([die]);
+		const breaks = jest.spyOn(state, "breakConcentration");
+		const flow = page._pApplyDamage(7);
+		await settle();
+		const roll = click(button("Roll Check"));
+		modals[0].close();
+		await flow;
+		expect(state.getCurrentHp()).toBe(33);
+		expect(state.isConcentrating()).toBe(retained);
+		expect(page._rollHistory.addRoll.mock.calls.map(([r]) => [r.title, r.total])).toEqual([["Damage", 7], ["Concentration Check", die + 2]]);
+		state.setConcentration("Haste", 3);
+		const replacement = state.getConcentration();
+		const writes = page._saveCurrentCharacter.mock.calls.length;
+		animation.resolve();
+		await roll;
+		expect(state.getConcentration()).toBe(replacement);
+		expect(breaks).toHaveBeenCalledTimes(retained ? 0 : 1);
+		expect(page._saveCurrentCharacter).toHaveBeenCalledTimes(writes);
+		expect(page._rollHistory.addRoll).toHaveBeenCalledTimes(2);
+	});
+
+	it.each(["switch", "switch back", "reload", "recast"])("a failed roll cannot end a replacement during animation: %s", async change => {
+		const {page, state} = makePage();
+		const animation = Promise.withResolvers();
+		page.pAnimateD20.mockReturnValue(animation.promise);
+		state.setD20RollSequence([3]);
+		const flow = page._pApplyDamage(7);
+		await settle();
+		const roll = click(button("Roll Check"));
+		if (change === "switch") {
+			page._currentCharacterId = "other";
+			page._state = new State();
+		} else if (change === "switch back") page._characterLoadGeneration = 2;
+		else if (change === "reload") state.loadFromJson(state.toJson());
+		page._state.setConcentration("Haste", 3);
+		const replacement = page._state.getConcentration();
+		const writes = page._saveCurrentCharacter.mock.calls.length;
+		animation.resolve();
+		await roll;
+		modals[0].close();
+		await flow;
+		expect(page._state.getConcentration()).toBe(replacement);
+		expect(page._saveCurrentCharacter).toHaveBeenCalledTimes(writes);
+		expect(page._renderCharacter).not.toHaveBeenCalled();
+	});
+
+	it.each([["Roll Check", "recast"], ["Break Concentration", "recast"], ["Roll Check", "switch back"], ["Break Concentration", "reload"]])("a stale %s is inert after %s", async (action, change) => {
+		const {page, state} = makePage();
+		const dice = jest.spyOn(state, "rollD20");
+		const flow = page._promptConcentrationCheck(7);
+		await settle();
+		if (change === "switch back") {
+			page._beginCharacterNavigation();
+			page._beginCharacterNavigation();
+		} else if (change === "reload") state.loadFromJson(state.toJson());
+		else state.setConcentration("Haste", 3);
+		const replacement = state.getConcentration();
+		await click(button(action));
+		modals[0].close();
+		await flow;
+		expect(state.getConcentration()).toBe(replacement);
+		expect(dice).not.toHaveBeenCalled();
+		expect(page._rollHistory.addRoll).not.toHaveBeenCalled();
+		expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
+	});
+
+	it("a conditional decision cannot open a check for a recast", async () => {
+		const {page, state} = makePage({conditional: true});
+		const flow = page._pApplyDamage(7);
+		await settle();
+		state.setConcentration("Haste", 3);
+		modals[0].root.querySelector(`[data-act="confirm"]`)._handlers.click();
+		await settle();
+		expect(modals).toHaveLength(1);
+		await flow;
+		expect(page._rollHistory.addRoll).toHaveBeenCalledTimes(1);
+	});
+
+	it("repeated inputs and detached buttons cannot double-hit, repeat the die or override a pass", async () => {
+		const {page, state} = makePage();
+		state.setD20RollSequence([8, 3]);
+		const dice = jest.spyOn(state, "rollD20");
+		page._damageIntakeAmount = 7;
+		const hits = [page._onDamageIntakeApply(), page._onDamageIntakeApply()];
+		await settle();
+		expect(state.getCurrentHp()).toBe(33);
+		expect(modals).toHaveLength(1);
+		const first = click(button("Roll Check"));
+		await click(button("Roll Check"));
+		await first;
+		await click(button("Break Concentration"));
+		modals[0].close();
+		await Promise.all(hits);
+		expect(dice).toHaveBeenCalledTimes(1);
+		expect(state.isConcentrating()).toBe(true);
+		expect(page._rollHistory.addRoll).toHaveBeenCalledTimes(2);
+	});
+
+	it("two independent hits get their own DCs; a late first prompt cannot undo the second", async () => {
+		const {page, state} = makePage();
+		state.setHp(70, 70, 10);
+		state.setD20RollSequence([11, 9]);
+		const first = page._pApplyDamage(27);
+		await settle();
+		const oldBreak = button("Break Concentration");
+		await click(button("Roll Check"));
+		const next = page._pApplyDamage(22);
+		await settle();
+		const rolls = elements.filter(el => el._handlers.click && el.outerHTML.includes(">Roll Check</button>"));
+		await click(rolls[1]);
+		modals[1].close();
+		await next;
+		await click(oldBreak);
+		modals[0].close();
+		await first;
+		expect(page._rollHistory.addRoll.mock.calls.map(([r]) => r.breakdown)).toEqual([
+			"Took 27 damage", "1d20 (11) + 2 = 13 vs DC 13", "Took 22 damage", "1d20 (9) + 2 = 11 vs DC 11",
+		]);
+		expect(state.isConcentrating()).toBe(true);
+		expect(page._onUndoLastHpChange()).toBe(true);
+		expect(state.getHp()).toMatchObject({current: 53, temp: 0});
+	});
+
+	it("a failed roll drops the linked condition once but preserves unrelated effects and HP-only undo", async () => {
+		const {page, state} = makePage();
+		const owner = {id: "temporary", kind: "feature", name: "Temporary ward"};
+		state.setHp(40, 40, 10, {tempHpOwner: owner});
+		state.addCondition("Invisible");
+		state.addCondition({name: "Invisible", source: "PHB"});
+		state.addActiveState("custom", {name: "Haste", sourceFeatureId: "spell-haste", isSpellEffect: true, concentration: true, grantsConditions: ["Invisible"]});
+		state.setD20RollSequence([2]);
+		const remove = jest.spyOn(state, "removeCondition");
+		const flow = page._pApplyDamage(27);
+		await settle();
+		await click(button("Roll Check"));
+		await click(button("Close"));
+		await flow;
+		expect(state.getHp()).toMatchObject({current: 23, temp: 0});
+		expect(state.hasConditionExact("Invisible", "XPHB")).toBe(false);
+		expect(state.hasConditionExact("Invisible", "PHB")).toBe(true);
+		expect(remove.mock.calls.filter(([name]) => name === "Invisible")).toHaveLength(1);
+		expect(page._onUndoLastHpChange()).toBe(true);
+		expect(state.getHp()).toMatchObject({current: 40, temp: 10});
+		expect(state.isTempHpOwnedBy(owner)).toBe(true);
+		expect(state.isConcentrating()).toBe(false);
+		expect(state.hasConditionExact("Invisible", "XPHB")).toBe(false);
+		expect(page._renderCharacter).not.toHaveBeenCalled();
+	});
+
+	it("a failed Lingering Spell lasts one round, then expires without ending the recast", async () => {
+		const {page, state} = makePage();
+		state.startCombat();
+		state.setConcentration({name: "Fly", level: 3, appliedMetamagic: {key: "lingering"}});
+		const old = state.addActiveState("custom", {name: "Fly", sourceFeatureId: "old", isSpellEffect: true, concentration: true, duration: "10 minutes"});
+		state.setD20RollSequence([2]);
+		await rollModal(page);
+		expect(state.isConcentrating()).toBe(false);
+		expect(state.getActiveStates().find(s => s.id === old)).toMatchObject({active: true, concentration: false, roundsRemaining: 1});
+		state.setConcentration("Fly", 3);
+		const recast = state.getConcentration();
+		const fresh = state.addActiveState("custom", {name: "Fly", sourceFeatureId: "new", isSpellEffect: true, concentration: true, duration: "10 minutes"});
+		expect(state.advanceRound()).toContain("Fly");
+		expect(state.getActiveStates().find(s => s.id === old).active).toBe(false);
+		expect(state.getActiveStates().find(s => s.id === fresh).active).toBe(true);
+		expect(state.getConcentration()).toBe(recast);
+	});
+
+	it("payment holds the exact list of powers once, even when the button is clicked twice", async () => {
+		const {page, state} = makePage();
+		state.addClass({name: "Talent", source: "TalPsi", level: 5});
+		state.addConcentration({id: "power:first", kind: "power", name: "First", order: 1});
+		state.addConcentration({id: "power:second", kind: "power", name: "Second", order: 2});
+		state.setD20RollSequence([2]);
+		page._pPickStrainTrack = jest.fn(async () => "mind");
+		const flow = page._promptConcentrationCheck(7);
+		await settle();
+		await click(button("Roll Check"));
+		const pay = elements.find(el => el.innerHTML.includes("Strain to Maintain:")).querySelector("#charsheet-strain-maintain");
+		await Promise.all([click(pay), click(pay)]);
+		modals[0].close();
+		await flow;
+		expect(page._pPickStrainTrack).toHaveBeenCalledTimes(1);
+		expect(state.getTotalStrain()).toBe(3);
+		expect(state.getPowerConcentrations().map(p => p.name)).toEqual(["First", "Second"]);
+		expect(page._renderCharacter).not.toHaveBeenCalled();
+	});
+
+	it("the Combat quick save cannot break a new spell during dice animation", async () => {
+		const {page, state} = makePage();
+		state.setD20RollSequence([2]);
+		const combat = Object.assign(Object.create(Combat.prototype), {_page: page, _state: state, _updateQuickButtonStates: jest.fn(), renderCombatStates: jest.fn()});
+		jest.spyOn(InputUiUtil, "pGetUserString").mockResolvedValue("7");
+		jest.spyOn(console, "warn").mockImplementation(() => {});
+		combat._initQuickStateButtons();
+		const animation = Promise.withResolvers();
+		page.pAnimateD20.mockReturnValue(animation.promise);
+		const flow = nodes.get("charsheet-combat-conc-save").onclick();
+		await settle();
+		expect(page.pAnimateD20).toHaveBeenCalledTimes(1);
+		state.setConcentration("Haste", 3);
+		const replacement = state.getConcentration();
+		animation.resolve();
+		await flow;
+		expect(state.getConcentration()).toBe(replacement);
+		expect(page._renderCharacter).not.toHaveBeenCalled();
+	});
+
+	it("a late Strain track choice cannot charge replacement powers", async () => {
+		const {page, state} = makePage();
+		state.addClass({name: "Talent", source: "TalPsi", level: 5});
+		const power = {id: "power:Apparition|TalPsi", kind: "power", name: "Apparition", order: 2};
+		state.addConcentration(power);
+		state.setD20RollSequence([2]);
+		const track = Promise.withResolvers();
+		page._pPickStrainTrack = jest.fn(() => track.promise);
+		const flow = page._promptConcentrationCheck(7);
+		await settle();
+		await click(button("Roll Check"));
+		const result = elements.find(el => el.innerHTML.includes("Strain to Maintain:"));
+		const payment = click(result.querySelector("#charsheet-strain-maintain"));
+		modals[0].close();
+		await flow;
+		expect(state.isConcentrating()).toBe(false);
+		state.addConcentration(power);
+		track.resolve("mind");
+		await payment;
+		expect(state.getTotalStrain()).toBe(0);
+		expect(state.isConcentrating()).toBe(true);
 	});
 });
 

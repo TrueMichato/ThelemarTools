@@ -570,6 +570,18 @@ Save/load preserves the surviving pool and its valid owner.
 replacement APIs for editing, clearing, and snapshot restoration. Companion
 grants use `setCompanionTempHp`, which likewise retains a higher existing pool.
 
+**Damage** uses `applyDamageDefenses` for the preview and `takeDamage` for
+the actual hit. It stages a rescue and starts saving before any follow-up
+choices. Later changes such as ending concentration save their own updated
+snapshot. Dismissing a prompt does not write the hit again. If a write
+fails, **Characters → Retry save** saves the current sheet, not the action.
+
+The HP Undo snapshot records current HP, temporary HP and its owner at the
+hit, including a successful zero-HP intervention. It applies once, only on
+the same character with that exact after-state. It does not restore a slot,
+an intervention use, a broken spell or its effects. Typing in an HP field
+is a correction: it clears Undo and does not count as damage.
+
 ```javascript
 hp: {
     current: 45,               // Current HP
@@ -1052,12 +1064,11 @@ preparedSpells: ["magic missile", "shield"],
 alwaysPreparedSpells: ["bless", "cure wounds"],  // Domain, etc.
 ritualSpells: ["detect magic", "identify"],
 
-// Concentration tracking
-concentration: {
-    spellName: "bless",
-    startTime: 1234567890,
-    durationMinutes: 10,
-},
+// Top-level concentration list (not a spellcasting slot)
+concentrations: [
+    {id: "spell:Bless", kind: "spell", name: "Bless", spellName: "Bless",
+     spellLevel: 1, spellSource: "XPHB", holderUid: "character:example", startedAt: 1234567890},
+],
 ```
 
 Persisted spells are object rows in `spellcasting.spellsKnown` /

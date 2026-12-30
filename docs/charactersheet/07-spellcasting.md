@@ -947,58 +947,48 @@ resource is spent).
 
 ### Tracking Concentration
 
-```javascript
-// In CharacterSheetState._data
-concentration: {
-    spellName: "Bless",
-    spellId: "spell-1234",
-    startTime: 1234567890,
-    durationMinutes: 10,
-}
-```
+The Sheet stores `concentrations[]`. A caster normally has one spell; a
+manifester can maintain several powers. `getConcentration()` returns only the
+first entry. Use `getConcentrations()` for the entire list and
+`getConcentrationLabel()` to describe what a failed check would end.
 
 ### Starting Concentration
 
-```javascript
-_startConcentration(spell) {
-    // Check if already concentrating
-    const current = this._state.getConcentration();
-    if (current) {
-        // Confirm break concentration
-        if (!confirm(`You are concentrating on ${current.spellName}. Break concentration to cast ${spell.name}?`)) {
-            return false;
-        }
-        this._breakConcentration();
-    }
-    
-    // Parse duration
-    const durationMinutes = this._parseDuration(spell.duration);
-    
-    this._state.setConcentration({
-        spellName: spell.name,
-        spellId: spell.id,
-        startTime: Date.now(),
-        durationMinutes,
-    });
-    
-    return true;
-}
-
-_parseDuration(durationStr) {
-    // "Concentration, up to 1 minute" -> 1
-    // "Concentration, up to 10 minutes" -> 10
-    // "Concentration, up to 1 hour" -> 60
-    const match = durationStr.match(/up to (\d+) (minute|hour)/i);
-    if (!match) return 10; // Default
-    
-    const value = parseInt(match[1]);
-    const unit = match[2].toLowerCase();
-    
-    return unit === "hour" ? value * 60 : value;
-}
-```
+Casting **Shield of Faith** spends a slot and starts concentration. **Apply to
+Self** adds the spell's +2 AC to this character without paying again. Ending
+the spell removes that bonus, not the armor or unrelated bonuses. Recasting
+the same spell creates a different concentration entry, even though its spell
+ID is the same. A decision about the earlier cast cannot end the new one.
 
 ### Concentration Checks
+
+Enter each hit separately in **Overview** or **Combat** and choose **Damage**.
+The Sheet applies defenses first. A hit reduced to zero needs no check.
+Temporary HP absorbs damage but doesn't lower the DC: 27 damage against 10
+temporary HP costs 10 temporary HP and 17 HP, and suggests **DC 13**. Even a
+fully absorbed hit counts. An accepted material backlash is a separate hit.
+
+The editable default is **half the damage taken, rounded down, minimum 10**
+for everyone. The [2014 rule](../../data/conditionsdiseases.json#L1651) has
+no upper limit; the [2024 rule](../../data/conditionsdiseases.json#L1688)
+caps it at 30. For 70 damage the Sheet suggests **35**; enter **30** if
+your table uses the cap. The Sheet doesn't choose a rule from the spell,
+class or exhaustion setting.
+
+With a 7-damage hit, a total of 10 keeps the spell at the suggested DC;
+9 ends it. Closing **before** rolling, cancelling conditional modifiers or
+choosing **Skip (Keep)** keeps the damage and concentration without recording
+a check. **Break Concentration** ends it without rolling. Once rolled, the
+result counts even if you close while the dice move. Eligible powers can
+pay **Strain to Maintain** before closing; otherwise a failed check ends
+concentration. **Lingering Spell** can leave its effect until the end of
+the next turn without maintaining concentration.
+
+Death Ward and a successful intervention can keep you above zero. If you
+remain at zero HP, die or become incapacitated, concentration ends before
+any damage-only protection applies. **Undo last change** restores HP only.
+If the Sheet says **Save failed**, use **Characters → Retry save**, not
+Damage or Cast again. The Roll Log is session-only.
 
 Use the canonical state calculation, not a feat-name check or a second CON-save
 calculation. War Caster and other acquired effects contribute through named
@@ -1192,7 +1182,7 @@ this._state.toggleSpellPrepared(spellId);
 // Concentration
 this._state.getConcentration();
 this._state.setConcentration(info);
-this._state.clearConcentration();
+this._state.breakConcentration();
 ```
 
 ### With Combat Module

@@ -107,12 +107,13 @@ test.describe("Required spell materials and committed display refresh", () => {
 	for (const [label, tab, action, total, dc, active] of [
 		["pass exactly", "overview", "roll", 10, 10, true],
 		["fail by one", "combat", "roll", 9, 10, false],
+		["dismiss during a failed roll", "overview", "interrupt", 9, 10, false],
 		["dismiss before rolling", "overview", "dismiss", null, 10, true],
 		["cancel the conditional picker", "combat", "cancel", null, 10, true],
 		["skip and keep", "combat", "skip", null, 10, true],
 		["break voluntarily", "overview", "break", null, 10, false],
 		["fail against the edited DC", "overview", "roll", 10, 11, false],
-	] as const) test(`Shield of Faith damage: ${label} from ${tab}`, async ({page}) => {
+	] as const) test(`Shield of Faith damage: ${label} from ${tab}`, async ({page}, testInfo) => {
 		const sheet = new SpellMaterialsPage(page);
 		const {id, twinId} = await sheet.spawnCleric({withTwin: true, conditional: action === "cancel"});
 		const read = await sheet.wardReader();
@@ -132,11 +133,59 @@ test.describe("Required spell materials and committed display refresh", () => {
 		const expected = {...(active ? cast : before), hp: before.hp - 7, slots: slot1 - 1};
 		const finalAc = active ? ac + 2 : ac;
 		await sheet.expectWardDisplays(expected.hp, finalAc, active);
-		expect(await sheet.expectSavedWard(active, expected.slots, read)).toEqual(expected);
+		const saved = await sheet.expectSavedWard(active, expected.slots, read);
+		expect(saved).toEqual(expected);
 		expect((await read()).filter(row => row.id !== id)).toEqual([twin]);
+		await sheet.expectVisibleAc(finalAc);
+		await sheet.simulacrum.sheet.reloadCharacterSheet();
+		const reopened = await sheet.ward();
+		expect(reopened).toEqual(expected);
+		await sheet.expectWardDisplays(expected.hp, finalAc, active);
+		await testInfo.attach("ward-outcome", {
+			contentType: "application/json",
+			body: JSON.stringify({label, tab, before, ac, cast, damage: 7, dc, bonus, total, saved, finalAc, reopened, unchangedId: twinId}),
+		});
+		if (action === "dismiss") {
+			await sheet.correctWardHp(before.hp);
+			expect(await sheet.expectSavedWard(true, cast.slots, read)).toEqual(cast);
+		}
+	});
+
+	for (const stage of ["damage", "failed roll"] as const) test(`Shield of Faith: retry a refused ${stage} write without another hit`, async ({page}) => {
+		const sheet = new SpellMaterialsPage(page);
+		const {id} = await sheet.spawnCleric({withTwin: true});
+		const read = await sheet.wardReader();
+		const {ac, slot1} = await sheet.snapshot();
+		await sheet.castWard(slot1);
+		const cast = await sheet.expectSavedWard(true, slot1 - 1, read);
+		const keep = stage === "damage";
+		if (keep) await sheet.refuseNextWardWrite();
+		const bonus = await sheet.hitWard("overview", keep ? null : 9);
+		const hit = {...cast, hp: cast.hp - 7};
+		if (keep) await sheet.expectFailedWardWrite(hit);
+		else {
+			expect(await sheet.expectSavedWard(true, cast.slots, read)).toEqual(hit);
+			await sheet.refuseNextWardWrite();
+		}
+		const durable = await read();
+		expect(durable.find(row => row.id === id)?.hp.current).toBe(keep ? cast.hp : hit.hp);
+		await sheet.resolveWard(keep ? "dismiss" : "roll", keep ? null : 9, bonus, 10);
+		const expected = keep ? hit : {...hit, concentrations: [], effects: []};
+		await sheet.expectFailedWardWrite(expected);
+		await sheet.expectWardDisplays(hit.hp, keep ? ac + 2 : ac, keep);
+		expect(await sheet.ward()).toEqual(expected);
+		expect(await read()).toEqual(durable);
+		await sheet.retryWardSave();
+		expect(await sheet.expectSavedWard(keep, cast.slots, read)).toEqual(expected);
+		if (!keep) {
+			await sheet.undoWardHit();
+			expected.hp = cast.hp;
+			expect(await sheet.expectSavedWard(false, cast.slots, read)).toEqual(expected);
+			await sheet.expectWardDisplays(cast.hp, ac, false);
+		}
+		expect((await read()).filter(row => row.id !== id)).toEqual(durable.filter(row => row.id !== id));
 		await sheet.simulacrum.sheet.reloadCharacterSheet();
 		expect(await sheet.ward()).toEqual(expected);
-		await sheet.expectWardDisplays(expected.hp, finalAc, active);
 	});
 
 	test("normal Shield Cast refreshes visible desktop/Play Mode AC and expires normally", async ({page}) => {
