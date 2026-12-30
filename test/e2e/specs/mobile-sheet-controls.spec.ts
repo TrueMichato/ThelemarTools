@@ -34,6 +34,15 @@ for (const [width, height] of [[320, 720], [390, 844]]) {
 			await sheet.expectExpanded();
 			await sheet.more.tap();
 			await expect(sheet.logButton).toBeHidden();
+
+			// An open desktop log can outlive the button that launched it.
+			await page.setViewportSize({width: 1440, height: 960});
+			await sheet.logButton.press("Enter");
+			await expect(sheet.logClose).toBeFocused();
+			await page.setViewportSize({width, height});
+			await expect(sheet.logButton).toBeHidden();
+			await sheet.logClose.tap();
+			await expect(sheet.more).toBeFocused();
 			await sheet.more.tap();
 			await sheet.expectExpanded();
 			await sheet.tapOnSheet(sheet.settingsButton);

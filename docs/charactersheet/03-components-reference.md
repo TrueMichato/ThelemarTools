@@ -61,8 +61,9 @@ The header keeps its open or closed state when moving between desktop and
 phone. At larger text sizes the tools wrap; scroll down, not sideways.
 
 **Roll Log** marks unread rolls as seen. The list scrolls independently;
-**Close** or Escape inside the log returns focus to its button. Roll history
-belongs to this tab and clears on reload.
+**Close** or Escape inside the log returns focus to its button, or to **More**
+if the screen narrowed and hid the button. Roll history belongs to this tab
+and clears on reload.
 
 On Overview, edit current or temporary HP directly, or enter an amount and
 choose **Damage**. If a concentration check opens, its editable DC and all

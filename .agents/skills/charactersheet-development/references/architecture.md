@@ -682,7 +682,8 @@ text-size feature.
 on mobile entry as well as on mutations: More can already be open on desktop
 or restored from storage. The secondary row grows to its content. The closed
 Roll History wrapper is inert and clips its translated child locally. Opening
-focuses Close; closing returns focus to `#charsheet-btn-rolllog`. The phone log
+focuses Close; closing returns focus to `#charsheet-btn-rolllog`, or to More
+if the phone layout has since folded the launcher away. The phone log
 uses the measured tab-bar height (including the safe area), not a fixed footer
 estimate. Only the entry list scrolls.
 
