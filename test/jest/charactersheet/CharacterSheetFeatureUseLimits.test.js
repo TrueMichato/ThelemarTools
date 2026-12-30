@@ -43,6 +43,42 @@ function makeState (grant) {
 
 const poolFor = (state, id) => state.getResourcePoolSnapshot().find(r => r.featureId === id);
 
+test("CS-BUG-203 (FIXED): a spell-triggered subclass reaction has its own uses, not a free spell cast", () => {
+	const grant = {
+		name: "Gilded Transference",
+		source: "Ar5",
+		className: "Druid",
+		classSource: "PHB",
+		subclassShortName: "Gilded",
+		subclassSource: "Ar5",
+		isSubclassFeature: true,
+		level: 3,
+		description: "At 2nd level, you learn to react when you cast a spell. You can use these reactions a number of times equal to your Wisdom modifier (minimum of once). You regain all expended uses after a long rest.",
+	};
+	const state = new State();
+	state.addClass({name: "Druid", source: "TGTT", level: 3, subclass: {name: "Circle of the Gilded", shortName: "Gilded", source: "TGTT-AR"}});
+	state.setAbilityBase("wis", 16);
+	state.addFeature(grant);
+	const feature = state.getFeature(grant.name);
+	const pool = poolFor(state, feature.id);
+	expect(pool).toMatchObject({max: 3, current: 3, recharge: "long", issues: []});
+	const legacy = state.toJson();
+	delete legacy.features.find(f => f.id === feature.id).uses;
+	legacy.resources = legacy.resources.filter(r => r.id !== pool.id);
+	expect(poolFor(State.deserialize(JSON.stringify(legacy)), feature.id)).toMatchObject({max: 3, current: 3, issues: []});
+	expect(state.spendResourceUse(pool.id)).toMatchObject({ok: true, resourceRemaining: 2});
+	state.loadFromJson(state.toJson());
+	state.onShortRest();
+	expect(poolFor(state, feature.id)).toMatchObject({current: 2, issues: []});
+	state.onLongRest();
+	expect(poolFor(state, feature.id)).toMatchObject({current: 3, issues: []});
+
+	state.addFeature({...grant, name: "Shared reaction", consumes: {name: "Wild Shape"}});
+	state.addFeature({...grant, source: "Other", subclassSource: "Other", description: "At 3rd level, you learn a spell and can cast it once per long rest."});
+	expect(state.getFeature("Shared reaction").uses).toBeUndefined();
+	expect(state.getFeatures().find(f => f.source === "Other").uses).toBeUndefined();
+});
+
 describe("Free uses are not effect sizes", () => {
 	test.each([
 		[specialty("Paladin", 5, "Sacred Protection"), "short"],
