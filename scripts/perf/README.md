@@ -10,6 +10,39 @@ row lifecycle, compatibility option, rollout boundary, and measured results.
 Requires the existing `playwright` and `http-server` development dependencies and Playwright
 Chromium. Run benchmarks sequentially, without other browser tests or CPU-heavy jobs.
 
+## Repeated Sheet actions: `sheet-actions-v1`
+
+```bash
+# Use the same runner on both revisions. Keep outputs outside the checkout.
+node scripts/perf/measure-sheet-actions.mjs --cycles 11 --out "$OUT/before.json"
+node scripts/perf/measure-sheet-actions.mjs --cycles 11 --compare "$OUT/before.json" --out "$OUT/after.json"
+node scripts/perf/measure-sheet-actions.mjs --channel chromium --device narrow --cycles 11 --out "$OUT/touch.json"
+node scripts/perf/measure-sheet-actions.mjs --profile --cycles 1 --sessions 1 --out "$OUT/phases.json"
+```
+
+This is installed headless Chrome by default. `measure-sheet.mjs` below also accepts
+`--channel chrome` but still defaults to bundled Chromium. No silent fallback. Use
+`--rows 3` for the lean inventory, `--flow gear` or `--flow pickers` to isolate a path.
+The default is three fresh contexts with the synthetic complex character, a namesake,
+40 real catalog items, and the B1P pack. The font route disables HTTP caching; no
+public library, service worker, network latency, personal save or physical phone is modeled.
+
+Time a trusted click/tap or last input through two consecutive correct frames. Check
+the active ID, visible pane content, summary row, AC, Constitution save, weapon attack,
+and an independent IndexedDB read (polling upper bound, not write duration). Check
+focus on Add Item / Add Spell, search, clear and reopen; the shared spell section is
+mounted directly and a real spell selection verified, not a timed whole wizard.
+Digests cover rendered query rows, not offscreen virtual results. `inputFramesMs`
+measures each input to the next animation callback, not native key queuing or INP.
+DOM/listener/heap samples follow forced collection outside actions. Profile phases are
+synchronous, nested and overlapping; never add them or compare to clean samples.
+
+`--compare` rejects mismatched configurations, incomplete baselines or different
+ordered results. Inspect first use separately, then compare session medians and p75
+over at least ten warm cycles in both orders. Require gains above one 60 Hz frame,
+10% of the baseline and twice the run-to-run noise; repeat ranges over 20% before
+drawing conclusions. Also inspect the worst pause, long tasks and durable results.
+
 ## Character Sheet: `sheet-trusted-hp-v1`
 
 ```bash

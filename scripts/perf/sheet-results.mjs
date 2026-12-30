@@ -2,7 +2,7 @@ import {isDeepStrictEqual} from "node:util";
 import {BOOK_RESPONSES, OTHER, PARENT_BOOK, TARGET} from "./sheet-fixtures.mjs";
 
 // Stage A local catalog contract. Rebaseline deliberately on data changes, not on a faster partial load.
-const CATALOGS = {
+export const CATALOGS = {
 	_classes: 30,
 	_subclasses: 330,
 	_classFeatures: 677,

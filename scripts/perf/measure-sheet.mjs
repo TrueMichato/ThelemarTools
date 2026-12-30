@@ -23,7 +23,9 @@ const {values: options} = parseArgs({options: {
 	fixture: {type: "string"},
 	path: {type: "string"},
 	cache: {type: "string"},
+	channel: {type: "string", default: "chromium"},
 }});
+if (!["chromium", "chrome"].includes(options.channel)) throw new Error("Use --channel chromium or chrome");
 const repeats = Number(options.runs);
 if (!options.out || !Number.isInteger(repeats) || repeats < 1) throw new Error("Specify --out FILE and a positive integer --runs (default 3)");
 if (options.auto && (options.controls || options.fixture === "empty" || options.pack === "interrupted")) throw new Error("--auto is a separate saved-character comparison with the pack present");
@@ -236,12 +238,13 @@ async function measure (context, origin, scenario) {
 	return run;
 }
 
-const browser = await chromium.launch({args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]});
+const browser = await chromium.launch({channel: options.channel === "chrome" ? "chrome" : undefined, args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]});
 const report = {
 	readinessVersion: "sheet-trusted-hp-v1",
 	revision: execFileSync("git", ["rev-parse", "HEAD"], {cwd: REPO_ROOT, encoding: "utf8"}).trim(),
 	startedAt: new Date().toISOString(),
 	browser: browser.version(),
+	channel: options.channel,
 	platform: `${process.platform}/${process.arch}`,
 	node: process.version,
 	devices: DEVICES,
