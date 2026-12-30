@@ -222,6 +222,9 @@ async function visit (page, cdp, name, method) {
 		await page.goBack({waitUntil: "commit"});
 		await page.waitForURL(`${server.origin}/index.html`, {waitUntil: "commit"});
 		await page.locator(".omni__input").waitFor();
+		await page.waitForFunction(() => globalThis.BrewUtil2?.getLocalBrewLoadStatus()?.processing === "merged");
+		checkCatalog(await page.evaluate(() => globalThis.BrewUtil2.getLocalBrewLoadStatus()), fixture.sources);
+		await page.evaluate(() => globalThis.__site.paint());
 		sample.back = await page.evaluate(() => globalThis.__site.shows.at(-1));
 		await page.goForward({waitUntil: "commit"});
 		await page.waitForFunction(() => globalThis.__perfHarness?.listReadyMs != null);
@@ -314,6 +317,15 @@ async function session (name) {
 			}
 		} else samples.push(await visit(page, cdp, name, options.direct ? "direct" : "menu"));
 		await page.waitForTimeout(80);
+		// Rapid history traversal can cancel Chrome's own favicon fetch.
+		if (options.history) {
+			const aborted = `${server.origin}/favicon.svg: net::ERR_ABORTED`;
+			for (const failure of observed.requestErrors.filter(it => it === aborted)) {
+				observed.warnings.push(failure);
+				console.warn(failure);
+			}
+			observed.requestErrors = observed.requestErrors.filter(it => it !== aborted);
+		}
 		assert.deepEqual(observed.requestErrors, []);
 		assert.deepEqual(observed.consoleErrors, []);
 		for (const sample of samples) {
