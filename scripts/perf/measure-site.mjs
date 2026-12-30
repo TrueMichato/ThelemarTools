@@ -24,6 +24,7 @@ const {values: options} = parseArgs({options: {
 	channel: {type: "string", default: "chrome"},
 	profile: {type: "boolean"},
 	direct: {type: "boolean"},
+	revisit: {type: "boolean"},
 	history: {type: "string"},
 	interactions: {type: "boolean"},
 	controls: {type: "boolean"},
@@ -36,6 +37,7 @@ const runs = Number(options.runs);
 assert.ok(options.out && Number.isSafeInteger(runs) && runs > 0, "Specify --out file and positive --runs");
 assert.ok(["chrome", "chromium"].includes(options.channel));
 assert.ok(!options.history || ["enabled", "disabled"].includes(options.history), "Use --history enabled|disabled");
+assert.ok(!options.revisit || (!options.direct && !options.history && pages.every(it => !["index", "charactersheet"].includes(it))), "Use --revisit with reference-page menu loads only");
 const queries = ["fireball", "shield", "dragon", "in:sp fire", "sword", "in:itm", "magic missile", "fireball source:xphb", "longsword", "zznosuchspell", "fireball"];
 const fixture = siteFixtures(options.catalog, {interrupt: options.controls});
 const server = await startLocalServer({before: [fixture.serve]});
@@ -83,7 +85,7 @@ function summarize (samples) {
 		const values = entries.map(it => it.ms);
 		const noise = noiseRule(values);
 		const {n, median, p75} = stats(values);
-		const isOpening = /^(direct|result|menu):[^:]+$/.test(operation);
+		const isOpening = /^(direct|result|menu|revisit-menu):[^:]+$/.test(operation);
 		const threshold = noise ? Math.max(isOpening ? 100 : 1000 / 60, 0.1 * median, 2 * noise.noiseMs) : null;
 		const worst = Math.max(...values);
 		const taskMedian = stats(entries.map(it => it.tasks)).median;
@@ -192,6 +194,7 @@ async function openDestination (page, name, method) {
 
 async function visit (page, cdp, name, method) {
 	const timing = await profile(cdp, () => openDestination(page, name, method));
+	const {usedSize: heap} = await cdp.send("Runtime.getHeapUsage");
 	checkCatalog(await page.evaluate(() => globalThis.BrewUtil2.getLocalBrewLoadStatus()), fixture.sources);
 	const document = await page.evaluate(readDocument);
 	if (method !== "direct") assert.ok(document.cacheHits, "No hits in primed HTTP cache");
@@ -214,7 +217,7 @@ async function visit (page, cdp, name, method) {
 		await page.locator("[data-mobile-first-run-action='blank']").click();
 		await page.locator("#charsheet-ipt-hp-temp").waitFor();
 	}
-	const sample = {operation: `${method}:${name}`, ...timing, document, content};
+	const sample = {operation: `${method}:${name}`, ...timing, heap, document, content};
 	if (options.history && method === "menu" && name !== "charactersheet") {
 		// Restored documents fire pageshow again, not load.
 		await page.goBack({waitUntil: "commit"});
@@ -259,6 +262,12 @@ async function visit (page, cdp, name, method) {
 	return sample;
 }
 
+async function openHome (page) {
+	await page.goto(`${server.origin}/index.html`);
+	await page.waitForFunction(() => ["merged", "failed"].includes(globalThis.BrewUtil2?.getLocalBrewLoadStatus()?.processing));
+	return page.evaluate(() => globalThis.BrewUtil2.getLocalBrewLoadStatus());
+}
+
 async function session (name) {
 	const context = await browser.newContext(device);
 	try {
@@ -288,9 +297,7 @@ async function session (name) {
 		}));
 		const samples = [];
 		if (!options.direct || name === "index") {
-			await page.goto(`${server.origin}/index.html`);
-			await page.waitForFunction(() => ["merged", "failed"].includes(globalThis.BrewUtil2?.getLocalBrewLoadStatus()?.processing));
-			const status = await page.evaluate(() => globalThis.BrewUtil2.getLocalBrewLoadStatus());
+			const status = await openHome(page);
 			if (options.controls && catalog) {
 				assert.ok(status.failed.length && observed.requestErrors.includes(`503 ${server.origin}/perf-public/0.json`));
 				assert.throws(() => checkCatalog(status, fixture.sources), /Incomplete catalog/);
@@ -315,7 +322,16 @@ async function session (name) {
 				assert.equal(revisit.content.ordered, samples[0].content.ordered, "Result order changed across pages");
 				samples.push({operation: "revisit:fireball", ...revisit, document: await page.evaluate(readDocument)});
 			}
-		} else samples.push(await visit(page, cdp, name, options.direct ? "direct" : "menu"));
+		} else {
+			samples.push(await visit(page, cdp, name, options.direct ? "direct" : "menu"));
+			if (options.revisit) {
+				checkCatalog(await openHome(page), fixture.sources);
+				const revisit = await visit(page, cdp, name, "menu");
+				revisit.operation = `revisit-menu:${name}`;
+				assert.deepEqual(revisit.content, samples[0].content, "Warm menu revisit changed page content");
+				samples.push(revisit);
+			}
+		}
 		await page.waitForTimeout(80);
 		// Rapid history traversal can cancel Chrome's own favicon fetch.
 		if (options.history) {

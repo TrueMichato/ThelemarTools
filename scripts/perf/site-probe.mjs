@@ -69,6 +69,10 @@ export function installSiteProbe ({profile}) {
 		document.addEventListener("DOMContentLoaded", () => {
 			for (const method of ["_pGetBrew_pGetLocalBrew_", "_pMergeBooks", "_pGetBrewProcessed_getMergedOutput", "pInit", "pGetBrewProcessed"]) trace(globalThis.BrewUtil2, method);
 			for (const method of ["_addData", "handleFilterChange", "_pOnLoad_pPreDataLoad"]) trace(globalThis.dbg_page, method);
+			if (location.pathname.endsWith("/items.html")) {
+				for (const method of ["_dataSource", "_prereleaseDataSource", "_brewDataSource"]) trace(globalThis.dbg_page, method);
+				for (const method of ["_createSpecificVariants", "_enhanceItems", "pGetSiteUnresolvedRefItemsFromPrereleaseBrew"]) trace(globalThis.Renderer.item, method);
+			}
 		});
 	}
 	H.watchSearch = () => {

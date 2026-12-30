@@ -26,7 +26,12 @@ primer and ten queries, opens the XPHB Fireball result and searches again in Spe
 Other destinations use Home menu clicks or `--direct`. Times cover clicks across time
 origins or final input through a two-frame opportunity, not INP or persistence.
 Use `--interactions` for Items/Spells list controls, `--history enabled|disabled`
-for restoration, and `--profile` separately. Compare ordered outcomes and configuration
+for restoration, and `--profile` separately. On reference pages `--revisit` returns
+to Home in the same context and repeats the menu click in a new document, checking
+the same catalog, order and selected detail. It is distinct from history restoration.
+`heap` is used JS heap in bytes after opening, without forcing garbage collection.
+Items profile phases include the source passes, variant construction and enhancement;
+their times can overlap and should not be added. Compare ordered outcomes and configuration
 with `--compare FILE` using the same driver. Run `--controls` without the catalog for
 delayed/wrong results and with it for a missing book.
 
