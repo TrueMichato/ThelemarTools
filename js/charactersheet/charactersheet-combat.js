@@ -13058,6 +13058,46 @@ class CharacterSheetCombat {
 	}
 
 	/**
+	 * Item suppression whose timing or external movement restriction the player must declare.
+	 */
+	_renderItemCombatEffectControls (container) {
+		const statuses = this._state.getItemCombatEffectStatuses?.().filter(effect => effect.suppressionLabel) || [];
+		if (!statuses.length) return;
+		const escape = CharacterSheetModal._escapeHtml;
+		const group = e_({outer: `<div class="charsheet__effect-group mb-2">
+			<div class="ve-small ve-muted mb-1">Incoming attacks: tell the attacker which effects apply. The sheet does not change another creature's dice.</div>
+		</div>`});
+		const refresh = itemId => {
+			this.renderCombatEffects();
+			[...container.querySelectorAll("[data-item-combat-status]")]
+				.find(row => row.dataset.itemCombatStatus === itemId)?.querySelector("input")?.focus();
+			this._page.saveCharacter();
+		};
+		for (const effect of statuses) {
+			const row = e_({outer: `<div class="mb-2" data-item-combat-status="${escape(effect.itemId)}">
+				<div><strong>${escape(effect.source)}</strong>: ${effect.active ? "Active" : `Suppressed - ${escape(effect.reasons.join("; "))}`}</div>
+				<label class="ve-flex-v-center ve-small">
+					<input type="checkbox" class="mr-1" data-item-combat-suppress ${effect.manuallySuppressed ? "checked" : ""}>
+					${escape(effect.suppressionLabel)}
+				</label>
+				${effect.damageSuppressed ? `<button type="button" class="ve-btn ve-btn-default ve-btn-xs" data-item-combat-turn-start>My turn starts: restore displacement</button>` : ""}
+			</div>`});
+			row.querySelector("[data-item-combat-suppress]").addEventListener("change", event => {
+				if (!this._state.setItemCombatEffectSuppressed(effect.itemId, effect.effectType, event.target.checked)) {
+					JqueryUtil.doToast({type: "danger", content: "This item effect is no longer available."});
+				}
+				refresh(effect.itemId);
+			});
+			row.querySelector("[data-item-combat-turn-start]")?.addEventListener("click", () => {
+				this._state.resetItemCombatEffectsAtTurnStart();
+				refresh(effect.itemId);
+			});
+			group.append(row);
+		}
+		container.append(group);
+	}
+
+	/**
 	 * Render active combat effects from states, conditions, and features
 	 */
 	renderCombatEffects () {
@@ -13213,6 +13253,7 @@ class CharacterSheetCombat {
 
 		// Build HTML
 		container.innerHTML = "";
+		this._renderItemCombatEffectControls(container);
 
 		// Advantage section
 		if (advantageTypes.size > 0) {

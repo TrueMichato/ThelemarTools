@@ -15,6 +15,23 @@ The `CharacterSheetSpells` module handles all spellcasting functionality:
 **File**: `js/charactersheet/charactersheet-spells.js`  
 **Lines**: ~2,661
 
+## Pearl of Power recovery
+
+Inventory's **Recover slot** control restores an eligible expended slot through
+the normal slot writers and spends the pearl's use in the same synchronous
+operation. Ordinary and Pact pools stay distinct. The XDMG pearl accepts only
+levels 1-3; the DMG pearl can instead convert a higher expended slot into one
+ordinary level-3 slot without refilling the high-level pool. A converted deficit
+cannot be claimed again by a second pearl. Full recovery clears this accounting.
+
+Converted slots can exceed the normal level-3 maximum, including on a pure
+Warlock. They remain visible, selectable for casting, and individually spendable
+after recalculation and save/reload; unused above-cap slots expire at long rest.
+The pearl still requires attunement, an on-person declaration, and permission to
+recover slots (a recovery-forbidden companion cannot use it). Cancellation,
+stale selections, and invalid or full pools consume nothing. Restore the pearl
+with **Declare dawn**, not merely by resting.
+
 ## Feywild Shard and cantrips
 
 An attuned Feywild Shard is an opt-in option on a **metamagic** cast, including

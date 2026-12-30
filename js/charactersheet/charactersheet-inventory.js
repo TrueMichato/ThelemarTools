@@ -7103,6 +7103,7 @@ class CharacterSheetInventory {
 			"kind", "name", "actionType", "isActive", "itemName", "itemSource", "spellName", "spellSource", "castLevel", "isVariableChargeCast", "isDestructive",
 			"chargesCost", "chargesCostMax", "chargesCurrent", "chargesMax", "usesKey", "usesCurrent", "usesMax",
 			"resourceName", "resourceCost", "resourceCurrent", "resourceMax", "gemResourceId", "sourceClass", "sourceClassSource",
+			"effectType", "minutesRemaining", "flightMinutesRemaining",
 		];
 		return (caster = state) => {
 			if (caster !== state || !choice?.isCurrent()) {
@@ -7114,6 +7115,9 @@ class CharacterSheetInventory {
 			if (keys.some(key => power[key] !== live[key])) {
 				const balance = live.chargesMax ? ` (${live.chargesCurrent} charges remaining)` : "";
 				return `${power.itemName} changed${balance}. Reopen its powers and choose again.`;
+			}
+			if (JSON.stringify(power.recoveryOptions) !== JSON.stringify(live.recoveryOptions)) {
+				return "The available spell slots changed. Reopen this power and choose again.";
 			}
 			return null;
 		};
@@ -7130,7 +7134,7 @@ class CharacterSheetInventory {
 		return this._pWithItemChoice(itemId, (_isCurrent, choice) => this._pInvokeItemPowerOnce(power, options, choice));
 	}
 
-	async _pInvokeItemPowerOnce (power, {closeModal = null, chargesCost = null, returnResult = false, holder = null, powerGuard = null, combatTurn = null}, choice) {
+	async _pInvokeItemPowerOnce (power, {closeModal = null, chargesCost = null, returnResult = false, holder = null, powerGuard = null, combatTurn = null, slotRecovery = null}, choice) {
 		const {itemId, id: powerId} = power;
 		const checkPower = powerGuard || this._getItemPowerGuard(power, choice);
 		const action = combatTurn && ["action", "bonus", "reaction"].includes(power.actionType) ? power.actionType : null;
@@ -7146,6 +7150,28 @@ class CharacterSheetInventory {
 			return !changed;
 		};
 		if (!canCommit()) return false;
+		if (power.slotRecovery) {
+			if (!slotRecovery) {
+				const selected = await InputUiUtil.pGetUserEnum({
+					title: "Spell slot to recover",
+					fnGetShowModal: opts => CharacterSheetModal.pGetShow(opts),
+					values: power.recoveryOptions,
+					fnDisplay: slot => `${slot.pool === "pact" ? "Pact " : ""}Level ${slot.level}${slot.level > slot.recoveredLevel ? ` → level ${slot.recoveredLevel}` : ""}`,
+					isResolveItem: true,
+				});
+				if (!selected || !canCommit()) return false;
+				slotRecovery = {pool: selected.pool, level: selected.level};
+			}
+			const onPerson = await InputUiUtil.pGetUserBoolean({
+				title: "Pearl of Power — On Your Person",
+				fnGetShowModal: opts => CharacterSheetModal.pGetShow(opts),
+				htmlDescription: "Confirm the attuned pearl is physically on your person. Inventory membership alone does not establish this. Recover the selected slot and spend the pearl's use until dawn?",
+				textYes: "On my person — recover slot",
+				textNo: "Cancel",
+			});
+			if (onPerson !== true || !canCommit()) return false;
+			slotRecovery = {...slotRecovery, onPerson: true};
+		}
 		let efaArmorer = null;
 		if (power?.kind === "storedSpell") {
 			const actingHolder = holder || await this._pGetSpellStoringItemHolder(power);
@@ -7181,6 +7207,7 @@ class CharacterSheetInventory {
 				chargesCost,
 				...(confirmed ? {confirmed: true} : {}),
 				...(efaArmorer ? {efaArmorer} : {}),
+				...(slotRecovery ? {slotRecovery} : {}),
 			});
 			if (result?.ok && action && !result.actionConsumed) combatTurn.consume(action);
 			return result;
@@ -7291,7 +7318,7 @@ class CharacterSheetInventory {
 			this._updateArmorClass();
 			this._updateEncumbrance();
 			this._page?.renderCharacter?.();
-		} else if (result.power?.effectType === "modifySpeed") {
+		} else if (["modifySpeed", "slotRecovery"].includes(result.power?.effectType)) {
 			this._page?.renderCharacter?.();
 		}
 		this._page?._combat?.renderCombatItemPowers?.();
@@ -7300,6 +7327,55 @@ class CharacterSheetInventory {
 		if (result.resourceCurrent != null) this._page._refreshResourceDisplays?.();
 		await this._pSaveItemResult(details.join(" · "), result.followUpFailed ? "warning" : "success");
 		return choice.isOwner() && (returnResult ? result : true);
+	}
+
+	async _pDeclareItemPowerEvent (itemId, event, closeModal) {
+		return this._pWithItemChoice(itemId, async (_isCurrent, choice) => {
+			const minute = this._state.getGameTimeMinutes();
+			let minutes = null;
+			if (event === "time") {
+				minutes = await InputUiUtil.pGetUserNumber({
+					title: "Declare elapsed game time",
+					fnGetShowModal: opts => CharacterSheetModal.pGetShow(opts),
+					elePre: e_({tag: "p", txt: "Enter whole minutes elapsed for the entire sheet, not wall-clock time. Active flight consumes this time. Land before declaring unused time for bank recovery. Rests already advance time; do not count them twice."}),
+					inputMode: "numeric",
+				});
+				if (minutes == null) return false;
+				if (!Number.isSafeInteger(minutes) || minutes <= 0) {
+					JqueryUtil.doToast({type: "warning", content: "Enter a positive whole number of game-time minutes."});
+					return false;
+				}
+			} else {
+				const confirmed = await InputUiUtil.pGetUserBoolean({
+					title: "Declare dawn",
+					fnGetShowModal: opts => CharacterSheetModal.pGetShow(opts),
+					htmlDescription: "Confirm that a new dawn has occurred in the game. This restores all dawn item uses and rolls their charge recharge once; it does not advance time. Do not declare the same dawn twice.",
+					textYes: "A new dawn occurred",
+					textNo: "Cancel",
+				});
+				if (confirmed !== true) return false;
+			}
+			if (!choice.isCurrent() || this._state.getGameTimeMinutes() !== minute) {
+				JqueryUtil.doToast({type: "warning", content: "The sheet or game time changed. Reopen the item and declare the event again."});
+				return false;
+			}
+			const result = event === "time"
+				? this._state.advanceGameTimeMinutes(minutes, {reason: "item-power-declared-time"})
+				: this._state.onDawn();
+			if (result?.ok === false) {
+				JqueryUtil.doToast({type: "warning", content: result.message || result.reason || "Game time could not be advanced."});
+				return false;
+			}
+			closeModal();
+			this.syncItemDerivedState();
+			this._renderItemList();
+			this._page?.renderCharacter?.();
+			const message = event === "time"
+				? `Declared ${minutes} minutes elapsed. Check any expired flight and resolve airborne descent manually.`
+				: `Declared dawn.${(result.itemRecharges || []).map(recharge => ` ${recharge.name}: ${recharge.breakdown}.`).join("")}`;
+			await this._pSaveItemResult(message, "success");
+			return true;
+		});
 	}
 
 	async _showItemPowersModal (itemId, {focusPowerId = null, getFocusRestoreTarget = null, combatTurn = null} = {}) {
@@ -7320,15 +7396,34 @@ class CharacterSheetInventory {
 		});
 		const root = e_({tag: "div", clazz: "charsheet__item-powers-modal cs-adaptive-panel"});
 		const status = e_({tag: "div", clazz: "charsheet__item-powers-status"});
-		const stateLabel = !item.equipped
-			? "Unequipped"
-			: item.requiresAttunement && !item.attuned
-				? "Not attuned"
+		const stateLabel = item.requiresAttunement && !item.attuned
+			? "Not attuned"
+			: !item.equipped
+				? powers.every(power => power.requiresEquipped === false)
+					? "Carried — confirm on-person eligibility when used"
+					: "Unequipped"
 				: "Ready";
 		status.textContent = item.charges
 			? `${stateLabel} · ${item.chargesCurrent ?? item.charges}/${item.charges} charges${item.recharge ? ` · recharges ${item.recharge}` : ""}`
 			: stateLabel;
 		root.append(status);
+		if (powers.some(power => power.timeBank || power.durationMinutes || power.usageType === "dawn")) {
+			const maintenance = e_({tag: "div", clazz: "charsheet__item-power-group"});
+			maintenance.append(e_({
+				tag: "div",
+				clazz: "charsheet__item-power-description",
+				txt: "Uses declared game time, not a wall-clock timer. Rests already advance time. Dawn is a separate declared event; flight expiry and airborne descent still need your attention.",
+			}));
+			const controls = e_({tag: "div", clazz: "ve-flex ve-flex-wrap gap-2"});
+			for (const [event, label] of [["time", "Declare elapsed time"], ["dawn", "Declare dawn"]]) {
+				if (event === "time" && !powers.some(power => power.timeBank || power.durationMinutes)) continue;
+				const button = e_({tag: "button", clazz: "ve-btn ve-btn-default ve-btn-sm", txt: label});
+				button.addEventListener("click", () => this._pDeclareItemPowerEvent(itemId, event, () => doClose(true)));
+				controls.append(button);
+			}
+			maintenance.append(controls);
+			root.append(maintenance);
+		}
 		const groups = [
 			{key: "action", label: "Action"},
 			{key: "bonus", label: "Bonus Action"},
@@ -7349,6 +7444,9 @@ class CharacterSheetInventory {
 				const metaParts = [];
 				if (power.chargesCost) metaParts.push(`${power.chargesCost} charge${power.chargesCost === 1 ? "" : "s"}`);
 				if (power.usesMax) metaParts.push(`${power.usesCurrent}/${power.usesMax} uses`);
+				if (power.usageType === "dawn") metaParts.push("restores at declared dawn");
+				if (power.actionLabel) metaParts.push(power.actionLabel);
+				if (power.minutesRemaining != null) metaParts.push(`${power.minutesRemaining} minutes${power.timeBank ? " banked" : " remaining"}${power.isActive ? " · flight active" : ""}`);
 				if (power.castLevel) metaParts.push(`level ${power.castLevel}`);
 				if (power.spellSaveDc) metaParts.push(`DC ${power.spellSaveDc}`);
 				if (power.spellAttackBonus != null) metaParts.push(`${power.spellAttackBonus >= 0 ? "+" : ""}${power.spellAttackBonus} attack`);
@@ -7356,12 +7454,27 @@ class CharacterSheetInventory {
 				if (power.isReferenceOnly) metaParts.push("rules reference");
 				if (metaParts.length) body.append(e_({tag: "div", clazz: "charsheet__item-power-meta", txt: metaParts.join(" · ")}));
 				if (power.description) body.append(e_({tag: "div", clazz: "charsheet__item-power-description", txt: power.description}));
+				if (power.unavailableReason && !power.isReferenceOnly) body.append(e_({tag: "div", clazz: "charsheet__item-power-description", txt: power.unavailableReason}));
 				if (power.isReferenceOnly) {
 					row.append(body);
 					section.append(row);
 					continue;
 				}
 				let chargeChoice = null;
+				let recoveryChoice = null;
+				if (power.slotRecovery && power.recoveryOptions.length) {
+					const label = e_({tag: "label", txt: "Spell slot to recover", clazz: "charsheet__item-power-description"});
+					recoveryChoice = e_({tag: "select", clazz: "form-control input-sm", "aria-label": "Spell slot to recover"});
+					for (const slot of power.recoveryOptions) {
+						recoveryChoice.append(e_({
+							tag: "option",
+							value: `${slot.pool}:${slot.level}`,
+							txt: `${slot.pool === "pact" ? "Pact " : ""}Level ${slot.level} (${slot.current}/${slot.max})${slot.level > slot.recoveredLevel ? ` → recover level ${slot.recoveredLevel}` : ""}`,
+						}));
+					}
+					label.append(recoveryChoice);
+					body.append(label);
+				}
 				if (power.chargesCostMax > power.chargesCost && !(power.isToggle && power.isActive)) {
 					chargeChoice = e_({tag: "select", clazz: "form-control input-xs", title: `Charges to spend on ${power.name}`});
 					const maxSpend = Math.min(power.chargesCostMax, power.chargesCurrent);
@@ -7381,14 +7494,17 @@ class CharacterSheetInventory {
 				use.title = power.unavailableReason || `${power.invokeLabel || (power.kind === "spell" ? "Cast" : power.kind === "storedSpell" ? "Use" : "Invoke")} ${power.name}`;
 				use.addEventListener("click", async () => {
 					const chargesCost = chargeChoice ? Number(chargeChoice.value) : null;
+					const selectedRecovery = recoveryChoice?.value;
+					const [pool, level] = selectedRecovery?.split(":") || [];
 					const guard = powerGuards.get(power.id);
 					const used = await this._pInvokeItemPower(itemId, power.id, {
 						combatTurn,
-						powerGuard: caster => chargeChoice && Number(chargeChoice.value) !== chargesCost
-							? "The selected charge cost changed. Choose again."
+						powerGuard: caster => (chargeChoice && Number(chargeChoice.value) !== chargesCost) || recoveryChoice?.value !== selectedRecovery
+							? "The selected power options changed. Choose again."
 							: guard(caster),
 						closeModal: focusPowerId ? null : () => doClose(true),
 						chargesCost,
+						slotRecovery: selectedRecovery ? {pool, level: Number(level)} : null,
 					});
 					if (focusPowerId && used) doClose(true);
 				});
@@ -7810,7 +7926,7 @@ class CharacterSheetInventory {
 			immune: [],
 			vulnerable: [],
 			conditionImmune: [],
-			combatEffects: [],
+			combatEffects: this._state.getItemCombatEffects(items),
 			spellImmunities: [],
 			regeneration: [],
 		};
@@ -7859,36 +7975,6 @@ class CharacterSheetInventory {
 			addProse("immune", item.immune?.length);
 			addProse("vulnerable", item.vulnerable?.length);
 			addProse("conditionImmune", item.conditionImmune?.length);
-
-			// Catalog effects that surface as combat display notes (not numeric modifiers)
-			if (Array.isArray(item.effects)) {
-				for (const eff of item.effects) {
-					const t = String(eff?.type || "");
-					if (!t.startsWith("combat:")) continue;
-					const parts = t.split(":"); // combat | advantage|disadvantage|note | target...
-					const kind = parts[1];
-					if (!kind) continue;
-					if (kind === "note") {
-						const noteText = eff.note || eff.name || parts.slice(2).join(":") || source;
-						defenses.combatEffects.push({
-							type: "note",
-							target: noteText,
-							source,
-							name: eff.name || source,
-						});
-						continue;
-					}
-					if (parts.length < 3) continue;
-					const target = parts.slice(2).join(":");
-					if (!target) continue;
-					defenses.combatEffects.push({
-						type: kind,
-						target,
-						source,
-						name: eff.name || source,
-					});
-				}
-			}
 
 			// Player-chosen spell-by-name immunities (Threefold Spellward, etc.)
 			if (item.spellImmunitySlots?.count && Array.isArray(item.chosenSpellImmunities)) {
@@ -7993,39 +8079,14 @@ class CharacterSheetInventory {
 		for (const item of items) {
 			if (!item.equipped) continue;
 			if (item.requiresAttunement && !item.attuned) continue;
+			const speedPower = item.itemPowers?.find(power => power.effectType === "modifySpeed");
+			// Timed movement is projected live by State so expiration cannot leave a cached speed.
+			if (speedPower?.timeBank || speedPower?.durationMinutes) continue;
 
 			if (item.modifySpeed) {
-				const speedPower = item.itemPowers?.find(power => power.effectType === "modifySpeed");
-				if (speedPower && (speedPower.isReferenceOnly || !item.itemPowerStates?.[speedPower.id]?.active)) continue;
+				if (speedPower && !this._state.isItemSpeedPowerActive(item, speedPower)) continue;
 				hasAny = true;
-
-				// Process bonus speeds (additive)
-				if (item.modifySpeed.bonus) {
-					for (const [type, value] of Object.entries(item.modifySpeed.bonus)) {
-						bonus[type] = (bonus[type] || 0) + value;
-					}
-				}
-
-				// Process static speeds (take the highest)
-				if (item.modifySpeed.static) {
-					for (const [type, value] of Object.entries(item.modifySpeed.static)) {
-						staticSpeeds[type] = Math.max(staticSpeeds[type] || 0, value);
-					}
-				}
-
-				// Process equal speeds (e.g., fly = walk) — store target type
-				if (item.modifySpeed.equal) {
-					for (const [type, equalTo] of Object.entries(item.modifySpeed.equal)) {
-						equal[type] = equalTo; // e.g., {fly: "walk", swim: "walk"}
-					}
-				}
-
-				// Process multiply speeds (e.g., walk x2) — take highest multiplier
-				if (item.modifySpeed.multiply) {
-					for (const [type, value] of Object.entries(item.modifySpeed.multiply)) {
-						multiply[type] = Math.max(multiply[type] || 1, value);
-					}
-				}
+				CharacterSheetState.mergeItemSpeedModifications({bonus, static: staticSpeeds, equal, multiply}, item.modifySpeed);
 			}
 
 			// Prose speed fills gaps where no structured modifySpeed entry exists for that type

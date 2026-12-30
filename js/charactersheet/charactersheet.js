@@ -17071,6 +17071,7 @@ class CharacterSheetPage {
 		const hit = this._lastHpChange;
 		this._saveCurrentCharacter({expectedCharacterId: owner.characterId, expectedLoadGeneration: owner.loadGeneration});
 		this._refreshHpDisplays();
+		this._combat?.renderCombatEffects?.();
 		const remaining = this._state.getActiveStates();
 		if (effects.some(it => !it.active || !remaining.includes(it))) this._refreshConcentrationDisplays(context.entries);
 

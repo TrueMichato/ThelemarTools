@@ -38,6 +38,72 @@ Each weapon's use persists through saving/loading and rests until the following
 dusk. **Recharge at dusk** asks for confirmation before resetting that weapon;
 the State `onDusk()` event resets all eligible weapons.
 
+Source-qualified raw weapon types (for example `M|XPHB`) also remain eligible
+when an older export lacks the enriched weapon category. Native catalog
+expansion and the normalized inventory path are covered separately from
+hand-authored fixtures. A correctly saved, equipped, attuned +2 True Name
+longsword already uses the existing seal mechanics; no re-add is required.
+
+### Warning weapons and Eyes of the Eagle
+
+The **DMG Weapon of Warning** grants its attuned bearer initiative advantage
+while carried, without requiring the weapon to be wielded. Its surprise
+protection is read live by the condition picker and `addCondition()`, and
+stops while incapacitated or downed. Other sources of immunity remain
+independent. Natural-sleep awakening and its exception require DM adjudication:
+the sheet does not distinguish natural from magical sleep.
+
+The **XDMG Weapon of Warning** instead offers **Supernatural Readiness** in
+the initiative roll's conditional-modifier picker. Select it when the attuned
+weapon is within reach; inventory membership alone cannot establish that.
+It does **not** grant the older edition's surprise immunity. Both editions'
+alarm and nearby-companion benefits remain source-text reminders, not
+automatic changes to other characters. Generic saved Warning items and
+expanded weapon variants are recognized by source-qualified identity.
+
+**Eyes of the Eagle** offers advantage only when a Perception roll's
+**when relying on sight** choice is selected. It never gives unconditional
+Perception advantage or a standing +5 passive bonus. Equip the lenses;
+the DMG version also requires attunement, while XDMG does not. Exceptional
+distance detail in clear visibility is descriptive, not a numeric range bonus.
+
+Old saved items rebuild their derived passive effects on load, preserving
+authored effects and avoiding duplicate modifiers. This also repairs missing
+initiative effects on saved Sentinel Shields and Helms of Awareness; it is
+not a claim that every property of those items is automated.
+Normalized attunement waivers remain authoritative over raw source requirements,
+so a bonded Ioun Blade keeps its typed effects without occupying an attunement slot.
+
+### Sentinel, Spellguard and Displacement defenses
+
+Holding an equipped **Sentinel Shield** grants Perception advantage as well as
+initiative advantage (DMG and XDMG). Unlike Eyes of the Eagle, this Perception
+benefit is unconditional, so it also raises passive Perception by 5.
+
+An equipped, attuned **Spellguard Shield** puts **Spell Attacks Against You**
+under the Combat tab's incoming-disadvantage effects. Its separate
+magic-save advantage remains a conditional choice on saving throws. It never
+imposes disadvantage on the wielder's own attacks.
+
+An equipped, attuned **Cloak of Displacement** puts **Attacks Against You**
+in that same readout. Actual damage recorded through the sheet suppresses it,
+including damage absorbed by temporary HP; zero or immune damage does not.
+The next native turn boundary (Start Combat or Next Round) clears that damage
+suppression. If turns are tracked elsewhere, **My turn starts: restore
+displacement** declares just this boundary without advancing rounds or granting
+other turn-start benefits. Unequipping or reloading does not erase the damage
+timer.
+
+DMG's cloak is also suppressed by incapacitation, Restrained, or inability to
+move; XDMG's cloak instead uses its Speed-is-0 rule, not incapacitation alone.
+Known movement and conditions are checked live. Use the labeled external-effect
+checkbox for a restriction the sheet cannot know. Clearing that checkbox does
+not override a recorded condition or the damage timer.
+
+These are player-facing incoming-defense controls: tell the attacker which
+effects apply, resolving any opposing advantage normally. The sheet does not
+silently change another creature's dice.
+
 ### CharacterSheetCombat
 
 Main combat controller that manages all combat interactions.

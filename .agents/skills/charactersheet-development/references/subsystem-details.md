@@ -3112,6 +3112,54 @@ Magic weapon bonuses are THREE separate fields on the item:
 
 Catalog items use the existing `effects[]` lifecycle for passive mechanics. `addItem()` normalizes high-confidence prose-only passives into the same schema; item-owned alternative AC formulas use `{type: "acFormula", value, addDex, requireUnarmored}` and are registered/removed with `sourceFeatureId: "item:<inventoryId>"`.
 
+Registration also normalizes older saved rows, merging derived effects without
+replacing authored effects. Reconcile on load, equip/unequip (including aliases),
+attunement and replacement. `_isItemEffectsActive(row, effect)` is per-effect:
+ordinary effects require equipped plus any required attunement; explicit
+`activation: "carried"` effects require possession plus any required attunement,
+not wielding.
+Use raw `reqAttune` only when normalized `requiresAttunement` is absent: an
+explicit normalized `false` preserves materialized waivers such as the Ioun
+Blade's bond-borne waiver. Never let a carried
+effect activate unrelated equipped-only effects on the same item.
+
+The curated registry matches exact source-qualified item/variant identity.
+Warning's DMG initiative effect is carried; XDMG's is additionally conditional
+on the weapon being within reach. Its DMG `conditionImmunity:surprised` effect
+uses `unlessIncapacitated`, so it bypasses permanent defensive-array
+registration and is evaluated live by both condition display and admission.
+Natural-sleep exceptions, alarm and nearby allies remain DM-adjudicated; do not
+infer sleep provenance or mutate other actors. Eyes of the Eagle uses the
+ordinary conditional `skill:perception` advantage pipeline, never a standing
+passive adjustment. `CharacterSheetWarningEagle.test.js` drives actual catalog
+expansion, raw/normalized/legacy rows and native initiative/skill/condition
+consumers.
+
+`combat:*` item effects share the live State projection
+`getItemCombatEffectStatuses()` / `getItemCombatEffects()`; Inventory delegates
+its combat bucket to it, and `getItemDefenses()` reads it rather than stale
+cached combat effects. Typed suppression metadata (`suppressOnDamageUntilTurnStart`,
+`suppressWhenImmobile`, `suppressWhileIncapacitated`, `suppressionConditions`)
+keeps Cloak of Displacement's source-specific rules beside its registry entry.
+Persisted `item.combatEffectStates[effectType]` separates damage suppression from
+manual external-effect suppression. Actual `takeDamage()` arms the former before
+temporary HP absorbs damage; native `applyTurnStartEffects()` resets it. The
+explicit Combat turn-start button resets only this item state, never healing or
+other feature benefits. Item eligibility is still the shared equip/attune gate.
+
+Sentinel's unconditional `skill:perception` advantage feeds normal skill rolls
+and passive scores. Spellguard's `combat:disadvantage:spellAttacksAgainst` goes
+only to incoming-defense readouts, never the wielder's d20 aggregates. Incoming
+attacks belong to another actor, so Combat states the handoff instead of claiming
+to alter its dice. `CharacterSheetItemIncomingDefenses.test.js` covers real
+DMG/XDMG entries, damage/temp HP/immunity, live condition differences, reloads,
+native turn reset and independent external-effect suppression.
+Page `_pApplyDamage()` refreshes `renderCombatEffects()` alongside its initial
+HP/condition refresh, including temp-HP-only hits. Keep this targeted refresh
+when editing the intake pipeline; a full Combat render can discard pending
+choices. `CharacterSheetDamageIntake.test.js` guards the canonical entry point,
+not a test-only manual render after `takeDamage()`.
+
 Active mechanics are normalized into `itemPowers[]`:
 
 ```javascript
@@ -3132,6 +3180,20 @@ Active mechanics are normalized into `itemPowers[]`:
 `getItemPowers({activeOnly})` is the shared read API for Inventory, Combat, and Play Mode. It adds current charge balance and explicit unavailable reasons for unequipped, unattuned, or undercharged items. `invokeItemPower(itemId, powerId, {confirmed})` is the sole charge transaction; destructive powers require confirmation before mutation. `attachedSpells` and named entry blocks with unambiguous activation prose are derived automatically. Ambiguous bespoke prose remains reference-only rather than receiving a misleading control.
 
 Current generic coverage includes attached spells with charge costs, action/bonus/reaction/on-hit named powers, shared item charge pools/recharge display, alternative unarmored AC, and conditional save advantage. Staff of Power, Gae Bolg, and Robe of the Archmagi are the regression fixtures in `CharacterSheetItemPowers.test.js`.
+
+The Pearl of Power uses the source-qualified `slotRecovery` power transaction,
+including on-person confirmation and ordinary/Pact selection. DMG can convert
+an expended higher slot into a temporary ordinary level-3 slot; XDMG cannot.
+`recoveredAsLower` counts converted deficits to prevent a second claim. Normal
+casting and pip consumers spend temporary slots without clamping them away.
+
+Winged Boots use `timeBank` (DMG) or `durationMinutes` plus charges (XDMG), not
+passive flight. Timed speed is excluded from Inventory's cached speed bonuses
+and merged live in State. `advanceGameTimeMinutes()` settles expiry and bank
+recovery; `onDawn()` separately restores dawn uses/recharges. Inventory exposes
+explicit elapsed-time and dawn declarations. Keep altitude/descent manual,
+never substitute wall-clock time, and do not count rest time twice. See
+`CharacterSheetItemRecoveryFlight.test.js` and the component/spellcasting docs.
 
 ### Item materials (TGTT)
 
@@ -5114,6 +5176,9 @@ stores its one-until-dusk counter in the existing inventory
 `resetTrueNameRecovery(id)`/`onDusk()` recharge it; a rest alone does not.
 The Interdiction panel rerenders HP/resources after the corresponding controls.
 See `CharacterSheetTrueName.test.js` for real State and Combat-handler coverage.
+`CharacterSheetTrueNameCatalog.test.js` additionally expands the indexed
+Illrigger variant metadata through the native Renderer and item normalizer for
+melee/ranged weapons and reloads sparse source-qualified-type exports.
 
 ### Optional XPHB Simulacrum Paid Repair
 

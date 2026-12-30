@@ -11,6 +11,8 @@ const JS = fs.readFileSync(new URL("js/charactersheet/charactersheet.js", ROOT),
 const MOBILE_JS = fs.readFileSync(new URL("js/charactersheet/charactersheet-mobile.js", ROOT), "utf8");
 const CSS = fs.readFileSync(new URL("css/charactersheet.css", ROOT), "utf8");
 const ARTIFICER_DATA = JSON.parse(fs.readFileSync(new URL("data/class/class-artificer.json", ROOT), "utf8"));
+const DISPLACEMENT_CLOAK = JSON.parse(fs.readFileSync(new URL("data/items.json", ROOT), "utf8"))
+	.item.find(item => item.name === "Cloak of Displacement" && item.source === "DMG");
 const FULL_EFA_ARTIFICER = {
 	...ARTIFICER_DATA.class.find(cls => cls.name === "Artificer" && cls.source === "EFA"),
 	subclasses: ARTIFICER_DATA.subclass.filter(sc => sc.className === "Artificer" && sc.classSource === "EFA"),
@@ -593,5 +595,27 @@ describe("Advanced magical-damage parity", () => {
 			damageType: "slashing",
 			isMagicalDamage: true,
 		});
+	});
+});
+
+describe("Incoming item defense refresh after canonical damage intake", () => {
+	it.each([0, 5])("shows displacement suppression before the concentration check with %i temporary HP", async tempHp => {
+		const state = new CharacterSheetState();
+		state.setHp(30, 30, tempHp);
+		state.addItem(JSON.parse(JSON.stringify(DISPLACEMENT_CLOAK)), 1, true, true);
+		state.setConcentration("Shield of Faith");
+		const page = makePage(state);
+		let displayed;
+		page._combat = {renderCombatEffects: () => { displayed = state.getItemCombatEffectStatuses()[0]; }};
+		page._promptConcentrationCheck.mockImplementation(() => {
+			expect(displayed).toMatchObject({active: false, damageSuppressed: true});
+		});
+		expect(state.getItemCombatEffectStatuses()[0]).toMatchObject({active: true, damageSuppressed: false});
+		page._damageIntakeAmount = 3;
+		await page._onDamageIntakeApply();
+		expect(state.getCurrentHp()).toBe(tempHp ? 30 : 27);
+		expect(state.getTempHp()).toBe(tempHp ? 2 : 0);
+		expect(state.getItemCombatEffectStatuses()[0]).toMatchObject({active: false, damageSuppressed: true});
+		expect(page._promptConcentrationCheck.mock.calls).toEqual([[3]]);
 	});
 });

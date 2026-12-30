@@ -848,6 +848,8 @@ describe("Catalog magic-item powers and passive normalization", () => {
 			const item = items.find(it => it.name === name && it.source === "DMG");
 			addCatalogItemViaInventory(state, inventory, item);
 		}
+		const flight = state.getItemPowers().find(power => power.effectType === "modifySpeed");
+		expect(state.invokeItemPower(flight.itemId, flight.id).ok).toBe(true);
 		inventory._updateItemBonuses(state.getItems());
 
 		expect(state.getSpeed("fly")).toBe(state.getSpeed("walk"));

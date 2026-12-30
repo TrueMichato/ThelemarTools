@@ -671,6 +671,26 @@ Gemstone buttons spend or restore the socket's uses, not the host's charges.
 If the result says **Not saved**, retry Save or export a backup instead of
 repeating the action.
 
+**Pearl of Power and Winged Boots.** Their source-qualified powers use the
+same guarded item controls as other equipment. Pearl recovery asks for an
+expended ordinary or Pact slot and confirms the attuned pearl is physically
+on your person; it need not be equipped. The DMG pearl can convert a higher
+slot to a temporary ordinary level-3 slot, whereas XDMG only restores slots
+of level 3 or lower. A rest does not restore either pearl's daily use.
+
+Winged Boots grant no passive flight. DMG boots have a 240-minute bank,
+consume at least one minute per flight, fly at walking speed, and recover
+120 minutes per 720 minutes unused. XDMG boots spend one of four charges per
+activation for 60 minutes of 30-foot flight, with `1d4` charges restored at dawn.
+Unequipping or ending attunement ends active flight, not the bank's recharge.
+
+The powers dialog shows remaining time and offers **Declare elapsed time**
+and **Declare dawn**. Time means shared, declared game minutes, not elapsed
+wall-clock time; rests already advance that clock. Stop flight before
+declaring unused time. Dawn is a separately confirmed event affecting every
+dawn-recharging item; do not declare the same dawn twice. The sheet does not
+track altitude or adjudicate the boots' 30-foot-per-round descent.
+
 ### Key Methods
 
 ```javascript

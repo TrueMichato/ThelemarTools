@@ -1253,6 +1253,19 @@ before saving, not on return from the spell dialog. Respect action receipts
 owned by armor transactions and per-holder reservations on stored effects.
 Standalone `deferCommit` retains its caller-owned publication contract.
 
+Source-qualified registry powers also support `slotRecovery`, `timeBank`, and
+`durationMinutes`. State owns eligibility, atomic payment/recovery, and persisted
+`itemPowerStates` clock anchors; Inventory owns selection/confirmation and save
+feedback. Timed speed grants are excluded from Inventory's cached speed bonuses
+and merged live in `_getSpeedCalculation` through `mergeItemSpeedModifications`,
+so expiry never depends on a render refreshing the cache. Use
+`isItemSpeedPowerActive` for the active-power mirror, not a raw saved `active`.
+`advanceGameTimeMinutes` settles timed powers in the existing clock transaction;
+`onDawn` separately restores dawn uses and calls canonical charge recharge.
+Temporary converted slots stay in the ordinary pool even at `max:0`, survive
+recalculation, and use the normal casting/pip consumers. A source slot's optional
+`recoveredAsLower` count prevents reclaiming the same converted deficit.
+
 NPC exports default to Playable mechanics assembled from complete rules.
 Represented folds are reductions; unproven build-only instructions become
 attributed report warnings without claiming their benefits applied. Unique or

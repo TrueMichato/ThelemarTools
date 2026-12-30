@@ -796,10 +796,9 @@ class CharacterSheetSpells {
 				if (!slots || slots.current <= 0) return;
 				this._state.setPactSlotsCurrent(slots.current - 1);
 			} else {
-				const max = this._state.getSpellSlotsMax(level);
 				const cur = this._state.getSpellSlotsCurrent(level);
 				if (cur <= 0) return;
-				this._state.setSpellSlots(level, max, cur - 1, {isExpenditure: true});
+				this._state.setSpellSlotCurrent(level, cur - 1, {isExpenditure: true, isAllowAboveMax: true});
 			}
 		}
 
@@ -9398,10 +9397,11 @@ class CharacterSheetSpells {
 		let slotsRendered = 0;
 		for (let level = 1; level <= 9; level++) {
 			const max = this._state.getSpellSlotsMax(level);
-			if (max <= 0) continue;
+			const current = this._state.getSpellSlotsCurrent(level);
+			const displayedMax = Math.max(max, current);
+			if (displayedMax <= 0) continue;
 
 			slotsRendered++;
-			const current = this._state.getSpellSlotsCurrent(level);
 			const bonusCount = Math.min(max, this._state.getBonusSpellSlotsForLevel?.(level) || 0);
 			const baseCount = max - bonusCount;
 
@@ -9409,12 +9409,14 @@ class CharacterSheetSpells {
 			// The last `bonusCount` pips represent slots granted by an item or
 			// ability and are shaded amber to set them apart from class slots.
 			let pipsHtml = "";
-			for (let i = 0; i < max; i++) {
+			for (let i = 0; i < displayedMax; i++) {
 				const isAvailable = i < current; // First 'current' slots are available (filled)
 				const isBonus = i >= baseCount;
 				const hue = isBonus ? "#d9a441" : "#337ab7";
 				const bonusCls = isBonus ? " charsheet__spell-slot-pip--bonus" : "";
-				const bonusTitle = isBonus ? ` title="Granted by an item or ability"` : "";
+				const bonusTitle = i >= max
+					? ` title="Temporary recovered slot; expires at long rest"`
+					: isBonus ? ` title="Granted by an item or ability"` : "";
 				pipsHtml += `<span class="charsheet__spell-slot-pip${bonusCls} ${isAvailable ? "" : "charsheet__spell-slot-pip--used"}"${bonusTitle} style="display: inline-block; width: 18px; height: 18px; border: 2px solid ${hue}; border-radius: 50%; margin: 2px; ${isAvailable ? `background: ${hue};` : "background: transparent;"}"></span>`;
 			}
 

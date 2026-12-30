@@ -1,11 +1,78 @@
 import "./setup.js";
 import {jest} from "@jest/globals";
+import {spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
 
 import {classifyItem, summarize} from "../../../node/audit-character-sheet-items.js";
 
 const CharacterSheetState = globalThis.CharacterSheetState;
 
 describe("Character sheet magic-item operational coverage audit", () => {
+	it("runs activated-item normalization without Jest's browser globals", () => {
+		const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+			import {classifyItem} from "./node/audit-character-sheet-items.js";
+			console.log(JSON.stringify(classifyItem({
+				name: "Activation audit control",
+				source: "TST",
+				entries: ["As an action, you can speak a command word to glow for 1 minute."],
+			})));
+		`], {
+			cwd: fileURLToPath(new URL("../../../", import.meta.url)),
+			encoding: "utf8",
+			timeout: 10000,
+		});
+		expect(result.stderr).toBe("");
+		expect(result.status).toBe(0);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			status: "surfacedOnly",
+			operationalStatus: "referenceOnly",
+		});
+	});
+
+	it("does not mistake saved-item zero defaults and empty fields for mechanics", () => {
+		expect(classifyItem({
+			name: "Unimplemented keepsake",
+			source: "TST",
+			bonusAc: 0,
+			bonusWeapon: "+0",
+			bonusSavingThrow: "0",
+			resist: [],
+			senses: {darkvision: 0},
+			modifySpeed: {bonus: {walk: 0}},
+			ability: {},
+			effects: [],
+			entries: ["This keepsake has a bespoke magical property."],
+		})).toMatchObject({
+			status: "surfacedOnly",
+			operationalStatus: "bespoke",
+		});
+	});
+
+	it("retains real penalties and zero-valued advantage effects as mechanics", () => {
+		for (const properties of [
+			{bonusAc: "-1"},
+			{effects: [{type: "initiative", value: 0, advantage: true}]},
+		]) {
+			expect(classifyItem({name: "Real mechanic", source: "TST", ...properties}))
+				.toMatchObject({status: "fullyFunctional"});
+		}
+	});
+
+	it("reports unresolved inheritance instead of calling a valid copy unsupported or complete", () => {
+		for (const properties of [{}, {bonusAc: "+1"}]) {
+			expect(classifyItem({
+				name: "Inherited charm",
+				source: "TST",
+				_copy: {name: "Original charm", source: "TST"},
+				...properties,
+			})).toMatchObject({
+				status: "surfacedOnly",
+				operationalStatus: "unresolvedInheritance",
+				reasons: ["catalog inheritance requires resolution"],
+			});
+		}
+	});
+
 	it("exposes the canonical schema adapter profile from production state", () => {
 		const profile = CharacterSheetState.getItemSchemaEffectProfile({
 			bonusAc: "+2",

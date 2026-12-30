@@ -60,7 +60,7 @@ To rehearse an upgrade locally, run from the candidate repository root with Chro
 ```sh
 trees=$(mktemp -d)
 mkdir "$trees/old"
-git archive 88731222b19062b3226352e20c65a7fc0d8327ee -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
+git archive c1cb9a0e2284207c71db382dcb083e986cb8df44 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
 ln -s "$PWD" "$trees/new"
 node test/test-tracker-upgrade.js "$trees"
 ```
