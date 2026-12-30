@@ -279,7 +279,12 @@ export class ItemBuilderCore {
 			&& !canonical.material?.name
 			&& !canonical.appliedUpgrades?.length
 			&& !canonical.socketedGemstones?.length
-		) return _copy(item);
+		) {
+			// Migration already made a detached copy. Only copy the original again
+			// when it had a projection wrapper or collections migration can remove.
+			if (!item || item._compositionRaw || item.appliedUpgrades !== undefined || item.socketedGemstones !== undefined) return _copy(item);
+			return canonical;
+		}
 		const draft = this.fromItem(canonical);
 		const canonicalLean = this.serialize(draft, catalogs);
 		const projected = this.projectForPreview(draft, catalogs);

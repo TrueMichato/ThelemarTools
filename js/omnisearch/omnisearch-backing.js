@@ -10,13 +10,37 @@ export class OmnisearchBacking {
 	static _searchIndex = null;
 	static _adventureBookLookup = null; // A map of `<sourceLower>: (adventureCatId|bookCatId)`
 	static _pLoadSearch = null;
+	static _indexIteration = null;
+	static _isRetry = false;
+
+	static _getIteration () {
+		return `${PrereleaseUtil.getCacheIteration()}:${BrewUtil2.getCacheIteration()}`;
+	}
 
 	static async _pInit () {
-		this._pLoadSearch ||= this._pDoSearchLoad();
-		await this._pLoadSearch;
+		if (!this._pLoadSearch) {
+			this._indexIteration = this._getIteration();
+			this._pLoadSearch = this._pDoSearchLoad()
+				.catch(error => {
+					this._pLoadSearch = null;
+					this._isRetry = true;
+					throw error;
+				});
+		}
+		const pending = this._pLoadSearch;
+		await pending;
+		// A retry/import may have changed the source set while indexing. Only
+		// one caller should rebuild, and never overlap two writers to the index.
+		if (pending === this._pLoadSearch && this._indexIteration !== this._getIteration()) this._pLoadSearch = null;
+		if (pending !== this._pLoadSearch) await this._pInit();
 	}
 
 	static async _pDoSearchLoad () {
+		const [site, partnered] = await Promise.all(["index", "index-partnered"]
+			.map(file => DataUtil.loadRawJSON(`${Renderer.get().baseUrl}search/${file}.json`, {isSilent: true, isBustCache: this._isRetry})));
+		this._CATEGORY_COUNTS = {};
+		this._RE_SYNTAX__IN_CATEGORY = null;
+		this._maxId = null;
 		elasticlunr.clearStopWords();
 		this._searchIndex = elasticlunr(function () {
 			this.addField("n");
@@ -25,7 +49,7 @@ export class OmnisearchBacking {
 		});
 		SearchUtil.removeStemmer(this._searchIndex);
 
-		const siteIndex = Omnidexer.decompressIndex(await DataUtil.loadJSON(`${Renderer.get().baseUrl}search/index.json`));
+		const siteIndex = Omnidexer.decompressIndex(site);
 		siteIndex.forEach(it => this._addToIndex(it));
 
 		const prereleaseIndex = await PrereleaseUtil.pGetSearchIndex({id: this._maxId + 1});
@@ -41,7 +65,7 @@ export class OmnisearchBacking {
 				.map(src => src.json),
 		);
 
-		const partneredIndexRaw = Omnidexer.decompressIndex(await DataUtil.loadJSON(`${Renderer.get().baseUrl}search/index-partnered.json`));
+		const partneredIndexRaw = Omnidexer.decompressIndex(partnered);
 		const partneredIndex = partneredIndexRaw
 			.filter(it => !sourcesBrew.has(it.s));
 		// Re-ID, to:
@@ -63,6 +87,7 @@ export class OmnisearchBacking {
 		});
 
 		this._initReInCategory();
+		this._isRetry = false;
 	}
 
 	static _maxId = null;
@@ -73,7 +98,18 @@ export class OmnisearchBacking {
 		d.sA ||= d.s ? Parser.sourceJsonToAbv(d.s) : null;
 		if (!this._CATEGORY_COUNTS[d.cf]) this._CATEGORY_COUNTS[d.cf] = 1;
 		else this._CATEGORY_COUNTS[d.cf]++;
-		this._searchIndex.addDoc(d);
+		// Bulk build: use elasticlunr's pipeline, document store and inverted
+		// index, but avoid a different object shape for every name's token counts
+		// and an IDF-cache reset per document before the first query.
+		const index = this._searchIndex;
+		index.documentStore.addDoc(d.id, d);
+		for (const field of ["n", "sA"]) {
+			const tokens = index.pipeline.run(elasticlunr.tokenizer(d[field]));
+			index.documentStore.addFieldLength(d.id, field, tokens.length);
+			const counts = new Map();
+			for (const token of tokens) counts.set(token, (counts.get(token) || 0) + 1);
+			for (const [token, count] of counts) index.index[field].addToken(token, {ref: d.id, tf: Math.sqrt(count)});
+		}
 	}
 
 	static _IN_CATEGORY_ALIAS = null;

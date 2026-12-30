@@ -5447,7 +5447,13 @@ globalThis.DataUtil = class {
 					// isn't in the (dependency-only) `flatDependencyData`. That miss is expected here and
 					// resolved by the `internalCopies` pass below, so tolerate it silently -- otherwise
 					// every internal `_copy` produces a bogus "missing parent" diagnostic on this pass.
-					await Promise.all(data[dataProp].map(entry => DataUtil._pDoMetaMerge_handleCopyProp(dataProp, flatDependencyData, entry, {...options, isErrorOnMissing: !isHasInternalCopies, isIgnoreMissing: isHasInternalCopies || options?.isIgnoreMissing})));
+					const copyOptions = {
+						...options,
+						isErrorOnMissing: !isHasInternalCopies,
+						isIgnoreMissing: isHasInternalCopies || options?.isIgnoreMissing,
+						dependencyIndex: {isBuilt: false},
+					};
+					await Promise.all(data[dataProp].map(entry => DataUtil._pDoMetaMerge_handleCopyProp(dataProp, flatDependencyData, entry, copyOptions)));
 				}));
 				delete data._meta.dependencies;
 			}
@@ -5866,7 +5872,7 @@ globalThis.DataUtil = class {
 			const caches = options?.brewContext?.copyCaches;
 			if (caches && !caches.has(impl)) caches.set(impl, {});
 			const cache = caches ? caches.get(impl) : (impl._mergeCache ||= {});
-			const entParent = cache[hash] || DataUtil.generic._pMergeCopy_search(cache, page, entryList, entry);
+			const entParent = cache[hash] || DataUtil.generic._pMergeCopy_search(cache, page, entryList, hash, options?.dependencyIndex);
 
 			if (!entParent) {
 				if (!options.isIgnoreMissing || options.isErrorOnMissing) {
@@ -5914,25 +5920,15 @@ globalThis.DataUtil = class {
 			return DataUtil.generic.copyApplier.getCopy(impl, MiscUtil.copyFast(entParent), entry, templates, options);
 		}
 
-		static _pMergeCopy_search (cache, page, entryList, entry) {
-			const entryHash = UrlUtil.URL_TO_HASH_BUILDER[page](entry._copy);
-
-			// Index the entire list, rather than stopping at the first match.
-			//
-			// `_pMergeCopy` only calls this on a cache miss, so stopping early leaves the cache
-			// partially built, and the next miss re-walks the list from the start -- rebuilding hashes
-			// for entries it has already seen. Over a homebrew-inflated entry list that makes `_copy`
-			// resolution quadratic in hash-building.
-			//
-			// Walking to the end means the first miss populates the cache for every entry, so every
-			// subsequent lookup is served by the `impl._mergeCache` hit in `_pMergeCopy`.
-			//
-			// `||=` preserves the existing "earlier = better" precedence, so the entry returned for
-			// `entryHash` is still the first one in `entryList` which matches it.
+		static _pMergeCopy_search (cache, page, entryList, entryHash, dependencyIndex) {
+			// A same-file parent can miss the dependency pass hundreds of times. Its
+			// fixed list was already indexed in full; do not cache misses across passes.
+			if (dependencyIndex?.isBuilt) return;
 			for (const ent of entryList) {
 				const hash = UrlUtil.URL_TO_HASH_BUILDER[page](ent);
-				cache[hash] ||= ent;
+				cache[hash] ||= ent; // First parent wins.
 			}
+			if (dependencyIndex) dependencyIndex.isBuilt = true;
 
 			return cache[entryHash];
 		}

@@ -39,6 +39,25 @@ const UPGRADES = [
 ];
 
 describe("ItemBuilderCore", () => {
+	test("plain item projection copies once without dropping empty collections or aliasing nested data", () => {
+		let copies = 0;
+		const item = {
+			...ITEMS[0],
+			entries: [{type: "entries", name: "Ordinary", entries: ["original"]}],
+			toJSON () {
+				++copies;
+				const {toJSON, ...data} = this;
+				return data;
+			},
+		};
+		const projected = ItemBuilderCore.projectItem(item);
+		expect(copies).toBe(1);
+		projected.entries[0].entries[0] = "changed";
+		expect(item.entries[0].entries).toEqual(["original"]);
+		const empty = {...ITEMS[0], appliedUpgrades: [], socketedGemstones: []};
+		expect(ItemBuilderCore.projectItem(empty)).toEqual(empty);
+	});
+
 	test("normalizes legacy canonical items into a versioned draft", () => {
 		const draft = ItemBuilderCore.normalizeDraft({name: "Legacy", source: "HB", type: "W"});
 		expect(draft.version).toBe(ItemBuilderCore.VERSION);
