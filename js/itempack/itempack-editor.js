@@ -65,7 +65,8 @@ function addLink ({container, records, dependencies, row, kind, label}) {
 	const select = element("select");
 	select.append(new Option("None", ""));
 	if (ref) {
-		select.append(new Option(records.get(current?.to)?.label ?? `Unresolved: ${labelFor(ref)}`, "current"));
+		const label = Array.isArray(ref) ? ref.map(labelFor).join(", ") : (records.get(current?.to)?.label ?? `Unresolved: ${labelFor(ref)}`);
+		select.append(new Option(label, "current"));
 		select.value = "current";
 	} else {
 		for (const [id, record] of records) {
@@ -170,8 +171,8 @@ function showChanges (container, selection) {
 		stats.append(element("dt", labels[key] ?? key), element("dd", change));
 	}
 	container.replaceChildren(element("h3", "Item preview"), stats.childElementCount ? stats : element("p", "No supported stat changes."));
-	const {material, upgrades, gemstone, resonance} = selection;
-	for (const [kind, value] of [["material", material], ...upgrades.map(it => ["upgrade", it]), ["gemstone", gemstone], ["resonance", resonance]]) {
+	const {material, upgrades, gemstone, resonances} = selection;
+	for (const [kind, value] of [["material", material], ...upgrades.map(it => ["upgrade", it]), ["gemstone", gemstone], ...resonances.map(it => ["resonance", it])]) {
 		if (!value) continue;
 		const status = element("span", definitionStatus(selection, kind, value));
 		container.append(element("details", element("summary", labelFor(value), status), element("pre", JSON.stringify(value, null, 2))));
@@ -204,7 +205,9 @@ function compositionV3 ({container, records, dependencies, row, copy}) {
 	const role = choice(pair, "Material role", roleChoices, original?.role);
 	const quantity = integer(pair, "Quantity (optional)", original?.quantity);
 	quantity.inputMode = "numeric";
-	const resonance = single("Resonance", "draconicResonance", "resonance");
+	const resonance = Array.isArray(original?.resonance)
+		? addLink({container, records, dependencies, row, kind: "draconicResonance", label: "Resonances"})
+		: single("Resonance", "draconicResonance", "resonance");
 	const resonanceNote = element("p");
 	container.append(resonanceNote, element("h3", "Upgrades"));
 	const applied = new Map(links.filter(link => link.role === "upgrade").map(link => [link.to, link.reference]));
@@ -270,7 +273,10 @@ function compositionV3 ({container, records, dependencies, row, copy}) {
 			if (box.checked) selected.push(value(id));
 		}
 		upgradeNote.textContent = added ? "Apply new upgrades before removing older ones." : removed ? "Apply removals before choosing new upgrades." : "";
-		showChanges(result, {item, material: mat, role: role.value, upgrades: selected, gemstone: value(gemstone.value), resonance: value(resonance.value)});
+		const resonances = resonance.value === "current"
+			? links.filter(link => link.role === "resonance").map(link => value(link.to))
+			: [value(resonance.value)];
+		showChanges(result, {item, material: mat, role: role.value, upgrades: selected, gemstone: value(gemstone.value), resonances});
 	}
 	for (const control of [copy, type, damage, material, role, resonance, gemstone, ...[...upgrades.values()].map(it => it.box)].filter(Boolean)) control.oninput = sync;
 	sync();
@@ -300,7 +306,7 @@ function compositionV3 ({container, records, dependencies, row, copy}) {
 			else if (!original?.resonance || ref.role !== original.role) {
 				const issue = slotIssue(item, mat, ref.role);
 				if (issue) throw new Error(`${issue} Clear resonance first.`);
-				ref.resonance = getItemReference(value(resonance.value));
+				if (resonance.value !== "current") ref.resonance = getItemReference(value(resonance.value));
 			}
 		}
 		const chosen = [...applied].filter(([id]) => upgrades.get(id).box.checked).map(([, ref]) => ref);
@@ -449,7 +455,12 @@ export function showEditor ({container, incoming, master, records, dependencies,
 			if (master.formatVersion !== 3) {
 				for (const link of links) {
 					const from = draft.item.find(it => it.id === link.from);
-					Object.assign(getReference(from, kind), getItemReference(out));
+					const current = getReference(from, kind);
+					const ref = Array.isArray(current)
+						? current.find(it => it.name.trim().toLowerCase() === value.name.trim().toLowerCase()
+							&& it.source.trim().toLowerCase() === value.source.trim().toLowerCase())
+						: current;
+					if (ref) Object.assign(ref, getItemReference(out));
 				}
 			}
 		}

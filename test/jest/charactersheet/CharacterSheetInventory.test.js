@@ -132,6 +132,20 @@ describe("Inventory Management", () => {
 			expect(state.getInventory()[0].quantity).toBe(3);
 		});
 
+		it("stacks identical resonance sets regardless of slot order without conflating different sets", () => {
+			const first = {name: "Ruinous Release", source: "TGTT"};
+			const second = {name: "Restorative Shelter", source: "TGTT"};
+			const add = resonance => state.addItem({
+				name: "Hide Armor",
+				source: "PHB",
+				material: {name: "Dragonhide", source: "TGTT", resonance},
+			});
+			add([first, second]);
+			add([second, first]);
+			add(first);
+			expect(state.getInventory().map(item => item.quantity)).toEqual([2, 1]);
+		});
+
 		it("should get items via getItems helper (flattened structure)", () => {
 			state.addItem({name: "Torch", source: "PHB", quantity: 10, weight: 1});
 			const items = state.getItems();

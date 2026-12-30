@@ -1,10 +1,10 @@
 # Item Materials — Thelemar Homebrew
 
-Covers the **Thelemar item-materials** system: 72 `itemMaterial` entities in
+Covers the **Thelemar item-materials** system: 128 `itemMaterial` entities in
 `homebrew/TravelersGuidetoThelemar.json` (source `TGTT`) and the sheet-side engine in
 `js/charactersheet/charactersheet-materials.js` that projects them onto items.
 
-The [sheet startup projection](16-crafting.md#lazy-loading) supplies these 72 materials and
+The [sheet startup projection](16-crafting.md#lazy-loading) supplies these 128 materials and
 18 resonances even without an installed brew. Installed copies are deduplicated by
 case-insensitive `name|source`, with the generated record first. The same materials are
 browsable on `crafting.html` as [item materials (`MTL`)](../crafting/05-item-materials.md).
@@ -137,10 +137,10 @@ Every type is registered in `CharacterSheetMaterials.EFFECT_HANDLING`, which nam
 place that consumes it. That registry is the contract between authoring and consumption, and it
 exists because the alternative failed: for a long stretch a new effect type could be authored,
 pass the normaliser, render a tidy sentence in the item modal, and change no number in the
-sheet — silently, forever. Thirty-four of the 72 materials were in that state. Nothing
+sheet — silently, forever. Thirty-four of the original 72 materials were in that state. Nothing
 distinguished "deliberately narrative" from "someone forgot to wire it up".
 
-`CharacterSheetMaterialEffectHandling.test.js` walks all 72 materials and fails on any type that
+`CharacterSheetMaterialEffectHandling.test.js` walks all 128 materials and fails on any type that
 is unregistered, so that failure mode is now a red build rather than a disappointed player.
 
 The six consumers:
@@ -380,19 +380,18 @@ affinity visibly wakes or sleeps before the modal is closed.
 
 ## Draconic Domain Resonance
 
-> *"An item forged from the remains of a dragon may carry a single resonance drawn from that
-> dragon's domain."*
-
-Four materials — **Dragon Bone**, **Dragonhide**, **Dragon Scales** and **Dragon Teeth and
-Claws** — carry a `draconicResonanceSlot` effect. The slot is empty by default; the wielder
-picks one of **18 resonances**, split into **9 Fear** and **9 Safety** domains.
+Five materials — **Dragon Bone**, **Dragonhide**, **Dragon Scales**, **Dragon Teeth and
+Claws**, and **Wyrmcased Steel** — carry a `draconicResonanceSlot` effect. Slots are empty by
+default; Dragonhide has two slots and the others have one. Choices come from **18 resonances**
+drawn from the source dragon's domain, split into **9 Fear** and **9 Safety** domains.
 
 ### Where the choice lives
 
-The chosen resonance is stored as a `{name, source}` reference at
-`item.material.resonance` — the same non-destructive pattern as the material itself, the
-condensate `role` and the Magic-Capacity `mcAdjust`. Because it hangs off `item.material`,
+The chosen resonance is stored at `item.material.resonance` as a `{name, source}` reference
+for one slot or an array of references for multiple slots. This keeps existing single-choice
+saves readable while supporting Dragonhide's two slots. Because it hangs off `item.material`,
 **swapping the material voids the resonance automatically**; there is no orphan cleanup pass.
+The site's item details and portable item export preserve both references.
 
 ### Catalog
 
@@ -430,19 +429,19 @@ at four list entities (MAT / CRF / RUL / MTL).
 | Method | Returns |
 |---|---|
 | `CharacterSheetMaterials.resolveResonance(item, allResonances?)` | The resonance entity on an item, or `null`. Falls back to `globalThis.__csResonanceCatalog` |
-| `state.getDraconicResonance(itemId)` | The resolved entity, or `null` |
-| `state.setDraconicResonance(itemId, ref)` | `true` on success. **Rejects** when the material grants no slot, or when the reference is not in the catalog. Pass a falsy `ref` to clear |
+| `state.getDraconicResonance(itemId)` | The first resolved entity, or `null` (legacy API) |
+| `state.getDraconicResonances(itemId)` | All resolved entities |
+| `state.setDraconicResonance(itemId, ref, slotIndex = 0)` | `true` on success. Rejects invalid slots, duplicate choices, materials without slots, and references absent from the catalog. Clearing a slot shifts later choices forward |
 | `state.setDraconicResonanceCatalog(list)` / `getDraconicResonanceCatalog()` | Install / read the catalog |
 | `state.getDraconicResonanceEntity(ref)` | Look up one reference |
 
-`getMaterialEffects(...).draconicResonanceSlots` is the slot count (currently always `1`).
+`getMaterialEffects(...).draconicResonanceSlots` is the authored slot count.
 
 ### Notes
 
-While the slot is empty the material's note reads *"May carry 1 Draconic Domain Resonance from
-its source dragon"*. Once a resonance is chosen, `getMaterialNotes` **replaces** that line with
-the resonance itself — labelled `<Domain> — <Name>`, typed `drawback` for Fear and `passive`
-for Safety. Clearing the choice restores the slot line.
+Unfilled slots are described in the material notes. Each chosen resonance appears as
+`<Domain> — <Name>`, typed `drawback` for Fear and `passive` for Safety. Clearing a choice
+restores the note for the remaining slot.
 
 ### Surfaces
 
@@ -989,7 +988,7 @@ be identical.
 
 | Quantity | Rule |
 |---|---|
-| **Weight** | `baseWeight × (density / baseline)`. Baselines: **metal 7.87** (iron), **wood 0.14**. An explicit `weightMultiplier` overrides the derivation. `density: null` ⇒ no change. |
+| **Weight** | `baseWeight × (density / baseline)`. Baselines: **metal 7.87** (iron), **wood 0.7** (seasoned ordinary wood). An explicit `weightMultiplier` overrides the derivation. `density: null` ⇒ no change. |
 | **Value** | `baseValue + (effectiveWeight × price.gp × 100)` — item `value` is **copper**, prices are **gp**. Only recomputed when `price.unit === "lb"`. |
 | **Protection** | Sets base armour AC **literally**, before the Dex modifier and any shield. |
 | **Critical** | Lowers the threshold by N, clamped so it can neither produce an impossible crit nor remove the natural-20 auto-hit. |
@@ -1031,13 +1030,13 @@ must do the same.
 | **NPC export** — attack-line qualifiers, `Armor Traits`, `Resilience` folding, and baked companion items | `charactersheet-npc-exporter.js` (see [18-npc-export.md](./18-npc-export.md#v22--a-material-is-part-of-the-weapon-so-it-belongs-on-the-attack)) |
 
 The picker only offers **eligible** materials — `isEligible(item, material)` filters on
-`appliesTo` against the item's kind, so a weapon sees 65 of the 72 and armour sees a
-different set.
+`appliesTo` against the item's kind. Some catalog entries are site/reference-only and are
+intentionally excluded from equipment pickers; the eligible count therefore depends on item
+kind.
 
 ### Picker interaction model
 
-Sixty-five options is a list, not a menu, so the picker is built around **finding** rather
-than browsing:
+The picker is built around **finding** rather than browsing:
 
 - A **filter box** takes focus on open and matches name, category, one-line summary **and**
   the material's note text — so typing `silver` finds Silver *and* Mercurial Steel, whose
@@ -1118,8 +1117,8 @@ The flag appears twice: as a chip in the picker row, so it is visible while scan
 the **first** element of the expanded detail panel — ahead of the damage and capacity numbers
 that made the material tempting.
 
-Applying still commits instantly. A confirm dialog is the wrong trade here: it would tax all
-65 eligible choices to protect against a mistake in one of them, and it demands an answer
+Applying still commits instantly. A confirm dialog is the wrong trade here: it would tax every
+selection to protect against an occasional mistake, and it demands an answer
 *before* the player can see whether they were right. Instead every apply and every clear
 raises an undo toast:
 
@@ -1469,7 +1468,7 @@ Ioun Sand matrix (effect-keyed detection, seat sizing without an invented bonus,
 restoration, idempotence, fragment exclusion, matrix-to-matrix moves, and the form-scoped MC
 rule), degradation (trigger matching, stacking vs non-stacking, axis zeroing, destruction,
 candidate scoping, short-rest repair listing, the sub-toggle and the save round-trip), and
-the two-tier risk flag (data-derived, absent for the other 67 materials), material undo
+the two-tier risk flag (data-derived, absent on materials without matching effects), material undo
 (restoring a previous material, restoring the absence of one, and the acknowledgement toast),
 the picker sort metrics (item-aware axis gating, projected damage die, `∞`/`−∞` ordering, and
 the null-not-lie rule for materials that cannot reprice or reweigh the item),
@@ -1685,7 +1684,7 @@ Graduating it would mean inventing that lifecycle, not wiring an existing one.
 
 | Phase | Status | Contents |
 |---|---|---|
-| **P1 — Core** | **done** | 72 entities, loader + settings, die ladder, projection, weight/value/penetration, all three UI entry points, the `MTL` crafting-page entity, tests, docs |
+| **P1 — Core** | **done** | 128 entities, loader + settings, die ladder, projection, weight/value/penetration, all three UI entry points, the `MTL` crafting-page entity, tests, docs |
 | **P2 — Magic Capacity** | **done** | Effect counter, `n/MC` badge, `∞`/`−∞`, DC 15 + overage roll, d8 interference table, per-material MC exceptions, manual ±1 adjustment, post-rest re-check |
 | **P3 — Draconic / Blood / Ioun** | **done** | ✅ 18 condensates (role-gated, Cloudpearl's affinity mechanised as a `rest` effect) · ✅ 18 Draconic Domain Resonances · ✅ Dragon Blood's twelve uses (pre-existing, in `charactersheet-spells.js`) · ✅ Ioun Sand matrices, fragments and geode prose |
 | **P4 — Durability & Degradation** | **done** | ✅ Object Durability + Magical Interference reference tables on the crafting page · ✅ degradation auto-detect on nat-1 / crit / fire, stacks, shatter, manual + short-rest repair |

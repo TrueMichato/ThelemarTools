@@ -149,10 +149,11 @@ function updateIncoming (master, draft) {
 		if (!renamed.has(to)) continue;
 		const {old, value} = renamed.get(to);
 		const {base, native} = items.get(from);
+		const resonance = native?.material?.resonance;
 		const refs = {
 			copy: [base._copy],
 			material: [native?.material],
-			resonance: [native?.material?.resonance],
+			resonance: Array.isArray(resonance) ? resonance : [resonance],
 			upgrade: native?.appliedUpgrades,
 			gemstone: native?.socketedGemstones,
 		}[role];

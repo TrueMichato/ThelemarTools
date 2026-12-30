@@ -1,0 +1,969 @@
+{
+  "version": 1,
+  "materialCount": 128,
+  "alloyCount": 47,
+  "siteOnly": [
+    "Collapsium",
+    "Quicksilver",
+    "Red Mercury",
+    "Wardshot"
+  ],
+  "alloys": {
+    "Aluminum Bronze": {
+      "recipe": "Copper with 10% aluminum by weight",
+      "expected": {
+        "density": 7.27,
+        "damage": 1,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 1,
+        "magicCapacity": 3,
+        "rarity": "rare",
+        "price": {
+          "gp": 10,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "10 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Argentline": {
+      "recipe": "Silver with about one-third starmetal",
+      "expected": {
+        "density": 7.9,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 5,
+        "rarity": "legendary",
+        "price": {
+          "gp": 240,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "240 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 17
+      }
+    },
+    "Aureline": {
+      "recipe": "Gold with about one-third starmetal",
+      "expected": {
+        "density": 13.8,
+        "damage": -1,
+        "protection": 13,
+        "critical": -1,
+        "penetration": 0,
+        "magicCapacity": 6,
+        "rarity": "legendary",
+        "price": {
+          "gp": 225,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "225 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 17
+      }
+    },
+    "Bane Iron": {
+      "recipe": "Cold iron with about one-quarter orichalcum, cold-forged",
+      "expected": {
+        "density": 7.1,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 2,
+        "magicCapacity": 0,
+        "rarity": "very rare",
+        "price": {
+          "gp": 300,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "300 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 21
+      }
+    },
+    "Bell Metal": {
+      "recipe": "About 4 parts copper to 1 part tin",
+      "expected": {
+        "density": 8.6,
+        "damage": -1,
+        "protection": "na",
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 3,
+        "rarity": "common",
+        "price": {
+          "gp": 1,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "1 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Candle Metal": {
+      "recipe": "Bismuth, lead, and tin, 2:1:1 by weight",
+      "expected": {
+        "density": 9.3,
+        "damage": "na",
+        "protection": "na",
+        "critical": "na",
+        "penetration": "na",
+        "magicCapacity": "-infinity",
+        "rarity": "very rare",
+        "price": {
+          "gp": 40,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "40 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 17
+      }
+    },
+    "Cast Iron": {
+      "recipe": "Iron with 3% carbon by weight",
+      "expected": {
+        "density": 7.31,
+        "damage": -1,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 3,
+        "rarity": "common",
+        "price": {
+          "gp": 1,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "1 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Crown Gold": {
+      "recipe": "Gold with about 8% copper by weight",
+      "expected": {
+        "density": 17.6,
+        "damage": 0,
+        "protection": 13,
+        "critical": -1,
+        "penetration": 0,
+        "magicCapacity": 3,
+        "rarity": "rare",
+        "price": {
+          "gp": 70,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "70 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 17
+      }
+    },
+    "Cupreline": {
+      "recipe": "Copper and starmetal, about half and half",
+      "expected": {
+        "density": 5.8,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 4,
+        "rarity": "legendary",
+        "price": {
+          "gp": 475,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "475 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 17
+      }
+    },
+    "Dusk Electrum": {
+      "recipe": "Electrum with 5% sunprism and 5% voidglass by weight",
+      "expected": {
+        "density": null,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 2,
+        "rarity": "very rare",
+        "price": {
+          "gp": 200,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "200 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 17
+      }
+    },
+    "Emberdark": {
+      "recipe": "Hihi'irokane with 30% darkmetal by volume",
+      "expected": {
+        "density": 9.03,
+        "damage": 0,
+        "protection": 0,
+        "critical": 2,
+        "penetration": 2,
+        "magicCapacity": 5,
+        "rarity": "very rare",
+        "price": {
+          "gp": 1000,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "1,000 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 21
+      }
+    },
+    "Flaymetal": {
+      "recipe": "Hihi'irokane and orichalcum, half and half, forced",
+      "expected": {
+        "density": 5.57,
+        "damage": 0,
+        "protection": 0,
+        "critical": 3,
+        "penetration": 5,
+        "magicCapacity": 4,
+        "rarity": "legendary",
+        "price": {
+          "gp": 2150,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "2,150 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 21
+      }
+    },
+    "Galvorline": {
+      "recipe": "Galvorn with one third starmetal by volume",
+      "expected": {
+        "density": 5.7,
+        "damage": 0,
+        "protection": 18,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 7,
+        "rarity": "legendary",
+        "price": {
+          "gp": 1400,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "1,400 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 21
+      }
+    },
+    "Ghostplate": {
+      "recipe": "Galvorn and quiverium, half and half by volume",
+      "expected": {
+        "density": 5.9,
+        "damage": 0,
+        "protection": 17,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 4,
+        "rarity": "legendary",
+        "price": {
+          "gp": 1475,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "1,475 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 21
+      }
+    },
+    "Gravesilver": {
+      "recipe": "Silver infused with one-tenth Gravesalt",
+      "expected": {
+        "density": 7.6,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 2,
+        "rarity": "very rare",
+        "price": {
+          "gp": 130,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "130 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 17
+      }
+    },
+    "Hard Mercury": {
+      "recipe": "Quicksilver with one third starmetal by volume",
+      "expected": {
+        "density": 9.92,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 7,
+        "rarity": "legendary",
+        "price": {
+          "gp": 275,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "275 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Hushmetal": {
+      "recipe": "Quiverium and orichalcum, half and half, forced",
+      "expected": {
+        "density": 4.77,
+        "damage": 0,
+        "protection": 21,
+        "critical": 0,
+        "penetration": 5,
+        "magicCapacity": 3,
+        "rarity": "legendary",
+        "price": {
+          "gp": 3100,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "3,100 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 23
+      }
+    },
+    "Layered Steel": {
+      "recipe": "Core and edge forge-welded",
+      "expected": {
+        "density": null,
+        "damage": null,
+        "protection": null,
+        "critical": null,
+        "penetration": null,
+        "magicCapacity": null,
+        "rarity": "uncommon or as rarer metal",
+        "price": {
+          "gp": null,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "1.5 x combined material price per lb.",
+          "isPriceless": false
+        }
+      }
+    },
+    "Leadheart Steel": {
+      "recipe": "A steel shell over a lead core",
+      "expected": {
+        "density": 9,
+        "damage": 1,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 1,
+        "magicCapacity": "-infinity",
+        "rarity": "very rare",
+        "price": {
+          "gp": 65,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "65 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Moonsilver": {
+      "recipe": "Silver with about one-third mithril",
+      "expected": {
+        "density": 7.05,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 4,
+        "rarity": "uncommon",
+        "price": {
+          "gp": 20,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "20 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 17
+      }
+    },
+    "Nightgalvorn": {
+      "recipe": "Galvorn with 10% voidglass by weight",
+      "expected": {
+        "density": null,
+        "damage": 0,
+        "protection": 17,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 4,
+        "rarity": "very rare",
+        "price": {
+          "gp": 1320,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "1,320 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 21
+      }
+    },
+    "Palladline": {
+      "recipe": "Palladium with one third starmetal by volume",
+      "expected": {
+        "density": 8.91,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 6,
+        "rarity": "legendary",
+        "price": {
+          "gp": 560,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "560 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 17
+      }
+    },
+    "Platinline": {
+      "recipe": "Platinum and about one-third starmetal",
+      "expected": {
+        "density": 15.3,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 7,
+        "rarity": "legendary",
+        "price": {
+          "gp": 1050,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "1,050 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Quench-Tempered Steel": {
+      "recipe": "Steel quenched in a condensate slurry",
+      "expected": {
+        "density": 7.85,
+        "damage": 1,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 1,
+        "magicCapacity": 3,
+        "rarity": "as the condensate",
+        "price": {
+          "gp": null,
+          "unit": "none",
+          "unitText": "One quench, added to the steel",
+          "display": "Condensate price + 50 gp per quench (added to the steel)",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Quiverline": {
+      "recipe": "Quiverium with one third starmetal by volume",
+      "expected": {
+        "density": 3.97,
+        "damage": 0,
+        "protection": 21,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 7,
+        "rarity": "legendary",
+        "price": {
+          "gp": 2775,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "2,775 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 23
+      }
+    },
+    "Ravenmail": {
+      "recipe": "Galvorn and mithril, half and half by volume",
+      "expected": {
+        "density": 3.69,
+        "damage": 0,
+        "protection": 17,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 4,
+        "rarity": "very rare",
+        "price": {
+          "gp": 975,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "975 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 21
+      }
+    },
+    "Remembering Brass": {
+      "recipe": "Brass with a trace of quicksilver, cold-worked after casting",
+      "expected": {
+        "density": 8.5,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 4,
+        "rarity": "uncommon",
+        "price": {
+          "gp": 4,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "4 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Rimesilver": {
+      "recipe": "Bronze, silver, or copper with 10% of a condensate by weight",
+      "expected": {
+        "density": 5.08,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 2,
+        "rarity": "very rare",
+        "price": {
+          "gp": 90,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "90 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 17
+      }
+    },
+    "Shadow Bronze": {
+      "recipe": "Copper with a little gold and silver, chemically patinated",
+      "expected": {
+        "density": 9.4,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 3,
+        "rarity": "uncommon",
+        "price": {
+          "gp": 5,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "5 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Skybronze": {
+      "recipe": "Bronze, silver, or copper with 10% of a condensate by weight",
+      "expected": {
+        "density": 0.91,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 3,
+        "rarity": "rare",
+        "price": {
+          "gp": 60,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "60 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Speculum": {
+      "recipe": "Copper with 33% tin by weight",
+      "expected": {
+        "density": 8.34,
+        "damage": -1,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 3,
+        "rarity": "uncommon",
+        "price": {
+          "gp": 1,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "1 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Staradamant": {
+      "recipe": "Adamant with one third starmetal by volume",
+      "expected": {
+        "density": 34.25,
+        "damage": 0,
+        "protection": 23,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 9,
+        "rarity": "legendary",
+        "price": {
+          "gp": 1500,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "1,500 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 23
+      }
+    },
+    "Starforged Steel": {
+      "recipe": "Steel with one third starmetal by volume",
+      "expected": {
+        "density": 6.14,
+        "damage": 2,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 2,
+        "magicCapacity": 6,
+        "rarity": "legendary",
+        "price": {
+          "gp": 295,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "295 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Starscarlet": {
+      "recipe": "Hihi'irokane with one third starmetal by volume",
+      "expected": {
+        "density": 5.03,
+        "damage": 0,
+        "protection": 0,
+        "critical": 3,
+        "penetration": 1,
+        "magicCapacity": 8,
+        "rarity": "legendary",
+        "price": {
+          "gp": 1675,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "1,675 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 21
+      }
+    },
+    "Sterling Silver": {
+      "recipe": "Silver with 7.5% copper by weight",
+      "expected": {
+        "density": 10.36,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 3,
+        "rarity": "uncommon",
+        "price": {
+          "gp": 7,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "7 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Stillmetal": {
+      "recipe": "Orichalcum, adamant, and electrum, in thirds",
+      "expected": {
+        "density": 23.2,
+        "damage": 0,
+        "protection": 21,
+        "critical": 0,
+        "penetration": 3,
+        "magicCapacity": 0,
+        "rarity": "legendary",
+        "price": {
+          "gp": 1150,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "1,150 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 23
+      }
+    },
+    "Stormbronze": {
+      "recipe": "Bronze, silver, or copper with 10% of a condensate by weight",
+      "expected": {
+        "density": 6.57,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 3,
+        "rarity": "very rare",
+        "price": {
+          "gp": 160,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "160 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Stormquiver": {
+      "recipe": "Quiverium with 10% stormprism by weight",
+      "expected": {
+        "density": 4.07,
+        "damage": 0,
+        "protection": 20,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 4,
+        "rarity": "legendary",
+        "price": {
+          "gp": 2860,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "2,860 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 23
+      }
+    },
+    "Sunbronze": {
+      "recipe": "Bronze infused with one-tenth Sunprism",
+      "expected": {
+        "density": 6.9,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 3,
+        "rarity": "very rare",
+        "price": {
+          "gp": 160,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "160 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Thirstmetal": {
+      "recipe": "Mithril and orichalcum, about half and half, forced",
+      "expected": {
+        "density": 2.55,
+        "damage": 0,
+        "protection": 19,
+        "critical": 0,
+        "penetration": 5,
+        "magicCapacity": 4,
+        "rarity": "legendary",
+        "price": {
+          "gp": 2000,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "2,000 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 21
+      }
+    },
+    "Tilkal": {
+      "recipe": "Copper, silver, tin, lead, iron, and gold, equal by volume",
+      "expected": {
+        "density": 10.88,
+        "damage": 1,
+        "protection": 0,
+        "critical": 1,
+        "penetration": 1,
+        "magicCapacity": 6,
+        "rarity": "legendary",
+        "price": {
+          "gp": null,
+          "unit": "none",
+          "unitText": "Not normally traded",
+          "display": "Priceless",
+          "isPriceless": true
+        },
+        "objectAc": 23
+      }
+    },
+    "Tumbaga": {
+      "recipe": "Copper and gold, depletion-gilded",
+      "expected": {
+        "density": 10.5,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 3,
+        "rarity": "rare",
+        "price": {
+          "gp": 20,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "20 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 17
+      }
+    },
+    "Vitriol Copper": {
+      "recipe": "Bronze, silver, or copper with 10% of a condensate by weight",
+      "expected": {
+        "density": 5.98,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": 1,
+        "rarity": "very rare",
+        "price": {
+          "gp": 90,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "90 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 17
+      }
+    },
+    "Wardshot": {
+      "recipe": "Lead with 10% tin by weight",
+      "expected": {
+        "density": 10.75,
+        "damage": 0,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 0,
+        "magicCapacity": "-infinity",
+        "rarity": "very rare",
+        "price": {
+          "gp": 135,
+          "unit": "lb",
+          "unitText": "1 lb., about ten sling bullets",
+          "display": "135 gp per lb. (about ten sling bullets)",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Watered Steel": {
+      "recipe": "Crucible steel with trace impurities",
+      "expected": {
+        "density": 7.85,
+        "damage": 1,
+        "protection": 0,
+        "critical": 1,
+        "penetration": 1,
+        "magicCapacity": 3,
+        "rarity": "rare",
+        "price": {
+          "gp": 15,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "15 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Whitesteel": {
+      "recipe": "Titanium with 6% aluminum by weight",
+      "expected": {
+        "density": 4.34,
+        "damage": 1,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 1,
+        "magicCapacity": 3,
+        "rarity": "rare",
+        "price": {
+          "gp": 50,
+          "unit": "lb",
+          "unitText": "1 lb.",
+          "display": "50 gp per lb.",
+          "isPriceless": false
+        },
+        "objectAc": 19
+      }
+    },
+    "Wyrmcased Steel": {
+      "recipe": "Steel case-hardened in charred dragon bone",
+      "expected": {
+        "density": 7.85,
+        "damage": 1,
+        "protection": 0,
+        "critical": 0,
+        "penetration": 1,
+        "magicCapacity": 4,
+        "rarity": "very rare",
+        "price": {
+          "gp": 550,
+          "unit": "none",
+          "unitText": "One casing, added to the steel",
+          "display": "550 gp per casing (added to the steel)",
+          "isPriceless": false
+        },
+        "objectAc": 21
+      }
+    }
+  },
+  "waivers": {
+    "Adamantine": "Legacy canon binder alloy; Protection is intentionally one below Adamant.",
+    "Brass": "Legacy canon alloy; authored values predate the documented recipe derivation rules.",
+    "Bronze": "Legacy canon alloy; its 0.75 gp price is an intentional exception to the 1 gp floor.",
+    "Cold Iron": "Legacy canon material; its rarity is a deliberate exception and its price was corrected to 5 gp/lb.",
+    "Darkeline": "Legacy canon catalyst exception; Magic Capacity remains 7 by explicit ruling.",
+    "Heart Stone": "Lost craft with no reproducible recipe; values remain canon and are not derivable.",
+    "Mercurial Steel": "Legacy canon mutagen alloy; its 250 gp price is an explicit exception.",
+    "Mithraline": "Legacy canon catalyst exception; its Magic Capacity and price are explicit exceptions.",
+    "Mirror Amalgam": "Legacy canon quicksilver amalgam; the original recipe proportions are unspecified.",
+    "Orichaline": "Legacy canon catalyst alloy; retained values are explicitly authored in the source.",
+    "Paradox Metal": "Legacy canon forced alloy; its midpoint density and special effects are intentional.",
+    "Rose Gold": "Legacy canon modifier alloy; its price and one-third Mithril composition are intentional.",
+    "Steel": "Legacy canon iron-carbon alloy; the exact original recipe proportions are unspecified.",
+    "Steeline": "Irreproducible meteor-impact alloy; its process and values remain canon.",
+    "Red Mercury": "Site-only consumable/reference entry, not an alloy; private draft rules are excluded."
+  }
+}

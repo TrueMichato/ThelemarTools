@@ -171,7 +171,7 @@ the `alsoIn` links the generator emits (~20 of 141 components have a twin).
 ### Item materials in the workbench
 
 The craft commit dialog carries a **Material** dropdown (`_getCraftMaterialPickerHtml()`),
-so a crafted item can be stamped with one of the 72 Thelemar `itemMaterial` entities at the
+so a crafted item can be stamped with one of the 128 Thelemar `itemMaterial` entities at the
 moment it enters the inventory. `_addCraftedItem` writes `base.material = {name, source}`.
 
 That is a *different* concept from the `craftingMaterial` inputs this page is otherwise

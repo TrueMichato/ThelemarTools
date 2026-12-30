@@ -57,11 +57,13 @@ function _copyCatalogValue (value) {
 }
 
 const _key = value => String(value || "").trim().toLowerCase();
+const _resonanceRefs = material => CharacterSheetMaterials.getResonanceRefs({material});
 const _materialRef = ent => {
 	const out = _ref(ent);
 	if (!out) return null;
 	if (ent.role) out.role = ent.role;
-	if (ent.resonance?.name) out.resonance = _ref(ent.resonance);
+	const resonances = _resonanceRefs(ent).map(_ref);
+	if (resonances.length) out.resonance = Array.isArray(ent.resonance) ? resonances : resonances[0];
 	if (Number.isSafeInteger(Number(ent.quantity)) && Number(ent.quantity) > 0) out.quantity = Number(ent.quantity);
 	return out;
 };
@@ -244,27 +246,26 @@ export class ItemBuilderCore {
 		const material = _findByRef(catalogs.materials, item?.material);
 		const upgrades = (item?.appliedUpgrades || []).map(ref => ({ref: _ref(ref), entity: _findByRef(catalogs.upgrades, ref)}));
 		const gemstones = (item?.socketedGemstones || []).map(ref => ({ref: _ref(ref), entity: _findByRef(catalogs.upgrades, ref)}));
-		const resonance = item?.material?.resonance
-			? _findByRef(catalogs.resonances, item.material.resonance)
-			: null;
+		const resonances = _resonanceRefs(item?.material).map(ref => ({ref: _ref(ref), entity: _findByRef(catalogs.resonances, ref)}));
 		const missing = [
 			...(!item?.material?.name || material ? [] : [{kind: "material", ref: _materialRef(item.material)}]),
 			...upgrades.filter(it => !it.entity).map(it => ({kind: "upgrade", ref: it.ref})),
 			...gemstones.filter(it => !it.entity).map(it => ({kind: "gemstone", ref: it.ref})),
-			...(!item?.material?.resonance?.name || resonance ? [] : [{kind: "resonance", ref: _ref(item.material.resonance)}]),
+			...resonances.filter(it => !it.entity).map(it => ({kind: "resonance", ref: it.ref})),
 		];
 
 		const resolved = {
 			material,
 			upgrades: upgrades.map(it => it.entity).filter(Boolean),
 			gemstones: gemstones.map(it => it.entity).filter(Boolean),
-			resonance,
+			resonance: resonances[0]?.entity ?? null,
+			resonances: resonances.map(it => it.entity).filter(Boolean),
 		};
 		const search = [
 			material?.name || item?.material?.name,
 			...upgrades.map(it => it.entity?.name || it.ref?.name),
 			...gemstones.map(it => it.entity?.name || it.ref?.name),
-			resonance?.name || item?.material?.resonance?.name,
+			...resonances.map(it => it.entity?.name || it.ref.name),
 			...resolved.upgrades.flatMap(it => it.entries || []),
 			...resolved.gemstones.flatMap(it => it.entries || []),
 			...(material?.entries || []),
@@ -287,7 +288,7 @@ export class ItemBuilderCore {
 		push("Material", item?.material, composition.resolved.material);
 		for (const ref of item?.appliedUpgrades || []) push("Upgrade", ref, _findByRef(composition.resolved.upgrades, ref));
 		for (const ref of item?.socketedGemstones || []) push("Gemstone", ref, _findByRef(composition.resolved.gemstones, ref));
-		push("Resonance", item?.material?.resonance, composition.resolved.resonance);
+		for (const ref of _resonanceRefs(item?.material)) push("Resonance", ref, _findByRef(composition.resolved.resonances, ref));
 		for (const missing of composition.missing) out.push(`{@note Unresolved ${missing.kind}: ${missing.ref.name}${missing.ref.source ? ` (${missing.ref.source})` : ""}. Install the referenced source to restore its mechanics.}`);
 		return out;
 	}
@@ -336,7 +337,7 @@ export class ItemBuilderCore {
 		for (const item of items || []) {
 			if (item?.material) materialRefs.push(item.material);
 			upgradeRefs.push(...(item?.appliedUpgrades || []), ...(item?.socketedGemstones || []));
-			if (item?.material?.resonance) resonanceRefs.push(item.material.resonance);
+			resonanceRefs.push(..._resonanceRefs(item?.material));
 		}
 		const collect = (refs, pool, kind) => {
 			const entities = [];
@@ -548,10 +549,9 @@ export class ItemBuilderCore {
 				...normalized.material,
 				source: normalized.material.source || resolvedMaterial?.source || "",
 			};
-			if (material.resonance?.name && !material.resonance.source) {
-				const resolvedResonance = _findByRef(catalogs.resonances, material.resonance);
-				material.resonance = {...material.resonance, source: resolvedResonance?.source || ""};
-			}
+			const resolveSource = ref => ({...ref, source: ref.source || _findByRef(catalogs.resonances, ref)?.source || ""});
+			const resonances = _resonanceRefs(material).map(resolveSource);
+			if (resonances.length) material.resonance = Array.isArray(material.resonance) ? resonances : resonances[0];
 			out.material = _materialRef(material);
 		} else delete out.material;
 

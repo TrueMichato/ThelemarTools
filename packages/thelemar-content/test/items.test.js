@@ -327,6 +327,28 @@ test("v3 pins survive reorder, rename, save and reload without rewriting namesak
 	expect(result.report.dependencies).toContainEqual(expect.objectContaining({...pins[4], path: "/item/2/native/socketedGemstones/0"}));
 });
 
+test("v3 pins and renames both references on a two-resonance material", () => {
+	const book = beacon();
+	const first = book.draconicResonance[0];
+	const second = {...first, name: "Storm Echo"};
+	book.draconicResonance.push(second);
+	book.itemMaterial[0].effects[0].count = 2;
+	const refs = [first, second].map(({name, source}) => ({name, source}));
+	book.item[0].material.resonance = refs;
+
+	const master = converter.convertToV3(book);
+	const pins = master.native.draconicResonance.map(({id}) => ({
+		from: master.item[0].id, kind: "draconicResonance", role: "resonance", to: id,
+	}));
+	expect(master.dependencies.filter(link => link.role === "resonance")).toEqual(pins);
+	const draft = serialized(master);
+	draft.native.draconicResonance[1].value.name = "Thunder Echo";
+	const reopened = converter.openItems(serialized(converter.editItems(master, draft)));
+	expect(reopened.dependencies.filter(link => link.role === "resonance")).toEqual(pins);
+	expect(reopened.item[0].native.material.resonance).toEqual([refs[0], {...refs[1], name: "Thunder Echo"}]);
+	expect(converter.exportItems(reopened).report.dependencyStatus).toBe("resolved");
+});
+
 test("adding an upgrade, clearing it and selecting a different source require distinct edits", () => {
 	const master = converter.convertToV3(beacon());
 	const draft = serialized(master);

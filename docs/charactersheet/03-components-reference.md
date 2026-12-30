@@ -1222,7 +1222,7 @@ Full documentation: [21-item-materials.md](./21-item-materials.md).
 
 ### Features
 
-- 72 `itemMaterial` entities from the TGTT brew, six numeric axes each (Density, Damage,
+- 128 `itemMaterial` entities from the TGTT brew, six numeric axes each (Density, Damage,
   Protection, Critical, Penetration, Magic Capacity), all tri-state (`number` / `"na"` / `null`)
 - **Material picker modal** — categorised by `materialCategory`, eligibility-filtered by
   `appliesTo`, with a live hover/focus before-after preview
