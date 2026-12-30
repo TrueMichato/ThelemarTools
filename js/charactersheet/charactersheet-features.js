@@ -1091,10 +1091,11 @@ class CharacterSheetFeatures {
 		// optional-feature combat methods (which already group correctly).
 		const {optionalFeatures, autoGrantedCombatMethods, standaloneFeatures, featureOptions} =
 			CharacterSheetClassUtils.partitionClassFeaturesForDisplay(features, this._state.getClericFeatureDisplayContext?.());
+		const entries = this._state.getActivatableFeatures?.();
 
 		// Render standalone class features
 		standaloneFeatures.forEach(feature => {
-			const featureEl = this._renderFeature(feature);
+			const featureEl = this._renderFeature(feature, entries);
 			container.append(featureEl);
 		});
 
@@ -1123,7 +1124,7 @@ class CharacterSheetFeatures {
 				const groupBody = groupContainer.querySelector(".charsheet__feature-group-body");
 
 				group.features.forEach(feature => {
-					const featureEl = this._renderFeature(feature);
+					const featureEl = this._renderFeature(feature, entries);
 					groupBody.append(featureEl);
 				});
 
@@ -1178,7 +1179,7 @@ class CharacterSheetFeatures {
 				const groupBody = groupContainer.querySelector(".charsheet__feature-group-body");
 
 				group.features.forEach(feature => {
-					const featureEl = this._renderFeature(feature);
+					const featureEl = this._renderFeature(feature, entries);
 					groupBody.append(featureEl);
 				});
 
@@ -2334,7 +2335,7 @@ class CharacterSheetFeatures {
 		return featureTypes.map(ft => ft.replace(/:/g, " ")).join(", ");
 	}
 
-	_renderFeature (feature) {
+	_renderFeature (feature, entries = null) {
 		const isExpanded = this._expandedFeatures.has(feature.id);
 		const isEfaExperimentalElixir = CharacterSheetClassUtils.isExactEfaExperimentalElixir(feature);
 		const efaExperimentalElixirUi = isEfaExperimentalElixir
@@ -2348,7 +2349,7 @@ class CharacterSheetFeatures {
 		// Tongue) get a working Use button here even when they carry no `uses` pool of their
 		// own (Guided Strike spends Channel Divinity; Forked Tongue opens the swap modal).
 		// This features-area button is the single canonical "use this ability" path.
-		const abilityEntry = this._page?._getActivatableAbilityForFeature?.(feature) || null;
+		const abilityEntry = this._page?._getActivatableAbilityForFeature?.(feature, entries) || null;
 		const isAbility = !!abilityEntry;
 		const featureUtility = CharacterSheetState.getFeatureInteractionDescriptor?.(feature)?.utilityAction || null;
 		const featureUtilityLabel = CharacterSheetState.getFeatureInteractionDescriptor?.(feature)?.utilityLabel || "Resolve";

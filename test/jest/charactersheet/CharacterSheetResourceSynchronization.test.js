@@ -762,6 +762,7 @@ describe("Resource mutations update the other rendered surfaces", () => {
 	test("a feature and its favourite use their mirrored ID, never a namesake, and refresh every control without clearing a pending attack", async () => {
 		const state = page._state;
 		state.addClass({name: "Fighter", source: "XPHB", level: 5});
+		for (const name of ["Passive A", "Passive B"]) state.addFeature({name, source: "TST", featureType: "Class", className: "Fighter", description: "You can read old maps."});
 		const other = state.addResource({name: "Shared Flash", sourceDecisionKey: "other", max: 5});
 		state.addFeature({name: "Shared Flash", source: "TST", featureType: "Class", className: "Fighter", sourceDecisionKey: "test", uses: {max: 1, recharge: "short"}, description: "As an action, send a flash."});
 		const feature = state.getFeature("Shared Flash");
@@ -772,13 +773,22 @@ describe("Resource mutations update the other rendered surfaces", () => {
 		const featureButton = () => roots["charsheet-class-features"].querySelector(".charsheet__feature-use");
 		const combatButton = () => roots["charsheet-combat-actions"].querySelector(".charsheet__combat-action-use");
 		render();
+		const activations = jest.spyOn(state, "getActivatableFeatures");
 		page._features._renderClassFeatures();
+		expect(activations).toHaveBeenCalledTimes(1);
+		activations.mockClear();
+		const actions = page._combat.getCombatActionEconomy().action.map(it => it.name);
+		expect(actions).toContain("Shared Flash");
+		expect(actions).not.toContain("Passive A");
+		expect(activations).toHaveBeenCalledTimes(1);
 		expect(featureButton().disabled).toBe(false);
 		await click(page._buildFavouriteActionButton({type: "feature"}, feature));
 		expect([other.current, pool.current, feature.uses.current]).toEqual([5, 0, 0]);
 		expect(current("charsheet-resources", pool.id)).toBe(0);
 		expect(current("charsheet-combat-resources", pool.id)).toBe(0);
 		expect(combatButton().disabled).toBe(true);
+		expect(featureButton().disabled).toBe(true);
+		page._features._renderClassFeatures();
 		expect(featureButton().disabled).toBe(true);
 		await click(resourceRow("charsheet-combat-resources", pool.id).querySelector(".charsheet__resource-pip"));
 		expect(featureButton().disabled).toBe(false);

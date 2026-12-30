@@ -333,6 +333,10 @@ to the original character generation and inventory row.
 
 **Role**: Feature display and tracking
 
+Class cards share one list of activatable abilities per render, as does
+Combat's action economy. Clicking Use still resolves the ability and its
+resource against the current character, not against the rendered list.
+
 **Responsibilities**:
 - Display class/race features
 - Feat management

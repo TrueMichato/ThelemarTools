@@ -9900,9 +9900,10 @@ class CharacterSheetCombat {
 	 * reaction/combat overrides, and resolved activatable abilities all count,
 	 * while passive traits (Darkvision, ability bumps) do not. Read-only.
 	 * @param {*} feature
+	 * @param {function} [getEntries] Resolve abilities only if classification needs them.
 	 * @returns {boolean}
 	 */
-	_isActionEconomyFeature (feature) {
+	_isActionEconomyFeature (feature, getEntries) {
 		if (!feature) return false;
 		const nameLower = feature.name?.toLowerCase() || "";
 
@@ -9922,7 +9923,7 @@ class CharacterSheetCombat {
 		} catch (e) { /* defensive: never let classification abort aggregation */ }
 
 		// Resolved limited-use / boon abilities (Guided Strike, Purge Toxins, …).
-		if (this._page?._getActivatableAbilityForFeature?.(feature)) return true;
+		if (this._page?._getActivatableAbilityForFeature?.(feature, getEntries?.())) return true;
 
 		// Fall back to explicit action-economy phrasing in the feature text.
 		const text = this._resolveFeatureText(feature);
@@ -10069,9 +10070,11 @@ class CharacterSheetCombat {
 
 		// (3) Features — positive relevance test, then classify.
 		const features = this._state.getFeatures?.() || [];
+		let entries;
+		const getEntries = () => entries ??= this._state.getActivatableFeatures?.();
 		for (const feature of features) {
 			if (this._state.isFeatureActiveForCurrentForm?.(feature) === false) continue;
-			if (!this._isActionEconomyFeature(feature)) continue;
+			if (!this._isActionEconomyFeature(feature, getEntries)) continue;
 			const type = this._classifyFeatureActionType(feature);
 			// "free" costs no action; "long" takes a minute or more. Neither belongs in a
 			// panel that answers "what can I do this turn".

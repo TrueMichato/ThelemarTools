@@ -409,6 +409,11 @@ separate existing `_isMeleeWeaponAttack()` interpretation.
 
 ### Sheet interaction costs
 
+Class feature cards and Combat's action economy each resolve activatable
+entries once per synchronous list pass. Pass those entries to Page's
+`_getActivatableAbilityForFeature`; never retain them for the next render
+or a click. Resource ownership and availability can change between events.
+
 `_initDicePicker` warms Web Audio on the first gesture only if animated
 dice and their sound are enabled, matching `pAnimateDiceSpec`. Enabling
 them later warms audio on the settings change. Avoid allocating an audio
