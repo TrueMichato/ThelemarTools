@@ -474,8 +474,9 @@ test.describe("Respec workspace", () => {
 
 		const reloadedPage = await page.context().newPage();
 		const reloadedSheet = new CharacterSheetPage(reloadedPage);
-		await reloadedPage.goto("/charactersheet.html?_brewloaded=1");
-		await reloadedSheet.selectCharacter(characterId);
+		// Selecting the auto-reopened Bard again saves it, invalidating the first tab's Undo.
+		await reloadedPage.goto(`/charactersheet.html?_brewloaded=1&id=${encodeURIComponent(characterId)}`);
+		await reloadedSheet.expectSelectedCharacter(characterId);
 		expect(await reloadedSheet.getLevelTenBardSpellEvidence()).toEqual(applied);
 		await reloadedSheet.openRespec();
 		expect(await reloadedSheet.getLevelTenBardRespecDecision()).toMatchObject({
