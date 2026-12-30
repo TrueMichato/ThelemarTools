@@ -69,6 +69,20 @@
 			}
 		},
 		{
+			"name": "too many material resonances",
+			"value": {
+				"material": {
+					"name": "Dragonhide",
+					"source": "TGTT",
+					"resonance": [
+						{"name": "Ruinous Release", "source": "TGTT"},
+						{"name": "Restorative Shelter", "source": "TGTT"},
+						{"name": "Shattering Roar", "source": "TGTT"}
+					]
+				}
+			}
+		},
+		{
 			"name": "empty upgrades",
 			"value": {
 				"appliedUpgrades": []

@@ -15,6 +15,7 @@ export function fitIssue (item, role, value) {
 	if (!item.type && !item.weapon && !item.armor && !item.shield) return "Unknown fit: choose an item type first.";
 	if (role === "material") {
 		if (!isList(value.appliesTo) || !isList(value.roles)) return "Unknown fit: check the material’s appliesTo and roles lists.";
+		if (value.appliesTo?.length === 0) return "Reference only; cannot be applied to equipment.";
 		if (!isEligible(item, value)) return `Requires: ${value.appliesTo.join(", ")}.`;
 		if (!getAvailableRoles(item, value).length) return "No material role fits this item.";
 	} else if (role === "gemstone") {

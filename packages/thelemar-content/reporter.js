@@ -235,7 +235,12 @@ function inspectLinks (book, composition, findings, indexes = {}) {
 			else findings.push({path, target: COMPOSITION_TARGET, code: "composition-shape", disposition: "unknown", reason: "Native composition shape only.", remedy: "Check links and retain the original recipe."});
 			if (Object.hasOwn(value, "material")) {
 				findings.push(checkReference(book, `${path}/material`, "itemMaterial", value.material));
-				if (value.material?.resonance != null) findings.push(checkReference(book, `${path}/material/resonance`, "draconicResonance", value.material.resonance));
+				const resonance = value.material?.resonance;
+				if (Array.isArray(resonance)) {
+					resonance.forEach((ref, i) => findings.push(checkReference(book, `${path}/material/resonance/${i}`, "draconicResonance", ref)));
+				} else if (resonance != null) {
+					findings.push(checkReference(book, `${path}/material/resonance`, "draconicResonance", resonance));
+				}
 			}
 			for (const key of ["appliedUpgrades", "socketedGemstones"]) {
 				rows(value[key]).forEach((ref, i) => findings.push(checkReference(book, `${path}/${key}/${i}`, "itemUpgrade", ref)));

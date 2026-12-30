@@ -32,7 +32,7 @@ export function getItemKind (item) {
 }
 
 export function isEligible (item, material) {
-	return !!material && (!material.appliesTo?.length || material.appliesTo.includes(getItemKind(item)));
+	return !!material && (!Array.isArray(material.appliesTo) || material.appliesTo.includes(getItemKind(item)));
 }
 
 export function getAvailableRoles (item, material) {

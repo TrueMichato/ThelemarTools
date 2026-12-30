@@ -169,10 +169,46 @@ describe("itemMaterial crafting-page registration", () => {
 
 	describe("generated data", () => {
 		const data = JSON.parse(fs.readFileSync("data/crafting.json", "utf-8"));
+		const sourceMaterials = JSON.parse(fs.readFileSync("homebrew/TravelersGuidetoThelemar.json", "utf-8")).itemMaterial;
 
 		it("emits the item materials alongside the other three props", () => {
 			expect(Array.isArray(data.itemMaterial)).toBe(true);
-			expect(data.itemMaterial.length).toBeGreaterThan(0);
+			expect(data.itemMaterial).toHaveLength(128);
+			const byUid = list => [...list].sort((a, b) => `${a.name}|${a.source}`.localeCompare(`${b.name}|${b.source}`));
+			const normalizePunctuation = value => {
+				if (typeof value === "string") return value.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, "\"");
+				if (Array.isArray(value)) return value.map(normalizePunctuation);
+				if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, normalizePunctuation(child)]));
+				return value;
+			};
+			expect(byUid(data.itemMaterial)).toEqual(byUid(normalizePunctuation(sourceMaterials)));
+		});
+
+		it("preserves corrected material facts and the site-only boundary", () => {
+			const byName = new Map(data.itemMaterial.map(material => [material.name, material]));
+
+			expect(byName.get("Mithraline")).toMatchObject({protection: 19});
+			expect(byName.get("Cold Iron")).toMatchObject({price: {gp: 5}});
+			expect(byName.get("Quicksilver")).toMatchObject({appliesTo: [], price: {gp: 50}});
+			expect(byName.get("Stout Blackwood")).toMatchObject({density: 0.7});
+			expect(byName.get("Desert Ironwood")).toMatchObject({density: 0.88});
+			expect(byName.get("Yellowwood")).toMatchObject({density: 0.35});
+			expect(byName.get("Dragonhide")).toMatchObject({
+				rarity: "legendary",
+				magicCapacity: 6,
+				price: {gp: 500},
+				effects: expect.arrayContaining([expect.objectContaining({type: "draconicResonanceSlot", count: 2})]),
+			});
+			expect(byName.get("Wyrmcased Steel")).toMatchObject({objectAc: 21});
+			expect(byName.get("Paradox Metal")?.color?.css).toBe("linear-gradient(to right, #000000, #ffe4e1, #000000)");
+			expect(byName.get("Tilkal")).toMatchObject({objectAc: 23});
+
+			for (const name of ["Collapsium", "Quicksilver", "Red Mercury", "Wardshot"]) {
+				expect(byName.get(name)?.appliesTo).toEqual([]);
+			}
+			expect(byName.get("Red Mercury")?.effects).toEqual([
+				{type: "note", text: "A fake is ordinary quicksilver, and just as poisonous."},
+			]);
 		});
 
 		describe("item-material reference rendering", () => {

@@ -44090,33 +44090,48 @@ class CharacterSheetState {
 		return true;
 	}
 
-	/**
-	 * The Draconic Domain Resonance an item carries, if any. Items made of solid dragon
-	 * remains may carry exactly one, chosen from its source dragon's domain.
-	 */
+	/** The first Draconic Domain Resonance an item carries, preserving the legacy getter. */
 	getDraconicResonance (itemId) {
 		const item = this.getItemRaw(itemId);
 		return this.getDraconicResonanceEntity(item);
 	}
 
+	/** @returns {Array<object>} All resolved resonances carried by an item. */
+	getDraconicResonances (itemId) {
+		const item = this.getItemRaw(itemId);
+		return CharacterSheetMaterials.resolveResonances(item, this._draconicResonanceCatalog || []);
+	}
+
 	/**
 	 * @param {string} itemId
 	 * @param {?{name: string, source: string}} ref Pass a falsy value to clear the resonance.
+	 * @param {number} [slotIndex] Zero-based slot; clearing one choice shifts later choices forward.
 	 * @returns {boolean} Whether anything changed.
 	 */
-	setDraconicResonance (itemId, ref) {
+	setDraconicResonance (itemId, ref, slotIndex = 0) {
 		const invItem = this._findInventoryRow(itemId);
 		if (!invItem?.item?.material) return false;
 		const material = this.getItemMaterialEntity(invItem.item);
 		if (!material) return false;
 		// A resonance rides the material's slot; without one there is nothing to carry it.
 		const slots = CharacterSheetMaterials.getMaterialEffects(invItem.item, material)?.draconicResonanceSlots || 0;
-		if (!slots) return false;
+		if (!slots || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= slots) return false;
 		if (ref?.name && !(this._draconicResonanceCatalog || []).some(r => r.name === ref.name && r.source === ref.source)) return false;
-		const cur = invItem.item.material.resonance || null;
-		if ((cur?.name || null) === (ref?.name || null)) return false;
-		if (!ref?.name) delete invItem.item.material.resonance;
-		else invItem.item.material.resonance = {name: ref.name, source: ref.source};
+		const current = CharacterSheetMaterials.getResonanceRefs(invItem.item);
+		if (slotIndex > current.length) return false;
+		const currentAtSlot = current[slotIndex] || null;
+		if ((currentAtSlot?.name || null) === (ref?.name || null) && (currentAtSlot?.source || null) === (ref?.source || null)) return false;
+		if (ref?.name && current.some((existing, index) => index !== slotIndex
+			&& existing.name === ref.name && existing.source === ref.source)) return false;
+		const next = [...current];
+		if (!ref?.name) next.splice(slotIndex, 1);
+		else if (slotIndex === next.length) next.push({name: ref.name, source: ref.source});
+		else next[slotIndex] = {name: ref.name, source: ref.source};
+		if (slots > 1) {
+			if (next.length) invItem.item.material.resonance = next;
+			else delete invItem.item.material.resonance;
+		} else if (next.length) invItem.item.material.resonance = next[0];
+		else delete invItem.item.material.resonance;
 		this._onItemMaterialChanged();
 		return true;
 	}
@@ -46807,6 +46822,8 @@ class CharacterSheetState {
 		});
 		const getCompositionUid = itemData => {
 			const refUid = ref => `${String(ref?.name || "").toLowerCase()}|${String(ref?.source || "").toLowerCase()}`;
+			const resonance = itemData.material?.resonance;
+			const resonanceUids = (Array.isArray(resonance) ? resonance : [resonance]).filter(ref => ref?.name).map(refUid).sort();
 			const stableStringify = value => {
 				if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
 				if (value && typeof value === "object") {
@@ -46820,7 +46837,7 @@ class CharacterSheetState {
 						...itemData.material,
 						name: String(itemData.material.name || "").toLowerCase(),
 						source: String(itemData.material.source || "").toLowerCase(),
-						resonance: itemData.material.resonance ? refUid(itemData.material.resonance) : null,
+						resonance: resonanceUids,
 					}
 					: null,
 				upgrades: (itemData.appliedUpgrades || []).map(refUid).sort(),
@@ -63281,10 +63298,7 @@ class CharacterSheetState {
 	 * @returns {object|null}
 	 */
 	getDraconicResonanceEntity (item) {
-		const ref = item?.material?.resonance;
-		if (!ref?.name) return null;
-		return (this._draconicResonanceCatalog || []).find(r =>
-			r.name === ref.name && (!ref.source || r.source === ref.source)) || null;
+		return CharacterSheetMaterials.resolveResonance(item, this._draconicResonanceCatalog || []);
 	}
 
 	setDivineFavorCatalog (gods) {

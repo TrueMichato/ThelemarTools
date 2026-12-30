@@ -3,13 +3,13 @@
 `itemMaterial` is the **fourth entity type** on `crafting.html`, alongside
 `craftingMaterial` (MAT), `craftingRecipe` (CRF) and `craftingRule` (RUL).
 
-It carries the 72 **Thelemar item materials** — what a thing is *made of* — as opposed to
+It carries the 128 **Thelemar item materials** — what a thing is *made of* — as opposed to
 `craftingMaterial`, which is what you *harvest or spend*. The two are deliberately separate
 props: a bar of mithril is an input you buy; **Mithril** is a property a finished sword has.
 
 | Prop | Abv | Count | Source |
 |---|---|---|---|
-| `itemMaterial` | MTL | 72 | `TGTT` — *Traveler's Guide to Thelemar* |
+| `itemMaterial` | MTL | 128 | `TGTT` — *Traveler's Guide to Thelemar* |
 
 ## Where the data comes from
 
@@ -40,8 +40,8 @@ homebrew/TravelersGuidetoThelemar.json  ──┬──▶ brew merge ──▶ 
 ### The duplicate-entity trap
 
 Because `itemMaterial` is registered in `PAGE_TO_PROPS[PG_CRAFTING]`, an installed TGTT
-brew **also** surfaces its materials on the crafting page — on top of the generated copy.
-Users with the brew saw all 72 materials twice.
+brew **also** supplies its materials to the crafting page — on top of the generated copy.
+Without deduplication, users with the brew would see each material twice.
 
 `CraftingPage._addData()` overrides `ListPage._addData` and dedupes by lowercased
 `name|source` across every prop before delegating. Generated data loads first and wins.
@@ -69,6 +69,24 @@ the full field-by-field breakdown. The page-relevant summary:
 | `magicCapacityRules` | Per-material MC exceptions (5 materials). Automated on the character sheet: `freeEffect` and `dcRiseThreshold` change the arithmetic, `opposedStatesCountAsOne` and `makerForeknowledge` are advisory |
 | `degradation` | Wear rules (5 materials) |
 | `entries` | Verbatim prose |
+
+### Site-only reference materials
+
+An explicit empty `appliesTo` array keeps a record on the Crafting page without offering it in
+the character-sheet equipment picker. This is used for **Collapsium** (a core/reference
+material), **Quicksilver** (liquid), **Red Mercury** (black-market reference), and **Wardshot**
+(ammunition rules). Red Mercury's public record contains only the player-facing legend and
+fake-warning; unpublished draft details are not part of the catalog.
+
+### Alloy and catalog validation
+
+Run `npm run test:materials` after changing the TGTT material catalog. The checker compares all
+47 recipe-backed constructed materials with the reviewed outputs and recipe descriptions in
+`tools/config/alloy_recipes.yaml`, requires an explicit reason for each legacy waiver, verifies
+both generated catalog copies, and keeps the four site-only records out of equipment pickers.
+The manifest contains only finalized material data; Red Mercury's private draft rules are not
+included. The pre-commit hook runs the catalog check when the source, either generated copy, or
+manifest changes.
 
 ## Rendering
 
@@ -99,7 +117,7 @@ the result set but sink below item materials while a material-property sort is a
 ### The inline Draconic Domain Resonance table
 
 Materials that carry a `draconicResonanceSlot` effect (Dragon Bone, Dragonhide, Dragon Scales,
-Dragon Teeth and Claws) additionally print the **whole 18-row resonance table** — Fear first,
+Dragon Teeth and Claws, and Wyrmcased Steel) additionally print the **whole 18-row resonance table** — Fear first,
 then Safety — between the magic-capacity rules and the degradation block.
 
 Resonances are **reference data, not a fifth browsable prop**. They ride along in
@@ -153,7 +171,7 @@ npm run gen:crafting     # or `npm run gen`
 Expected counts in the run report:
 
 ```
-craftingMaterial 1875 / craftingRecipe 456 / craftingRule 53 / itemMaterial 72 / draconicResonance 18
+craftingMaterial 1875 / craftingRecipe 456 / craftingRule 53 / itemMaterial 128 / draconicResonance 18
 ```
 
 ## The nine Thelemar reference rules

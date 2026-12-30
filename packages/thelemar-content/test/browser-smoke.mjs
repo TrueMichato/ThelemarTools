@@ -47,7 +47,7 @@ const inspections = cases.map(({spellFiles, subclassFiles, pinned}) => {
 	assert.equal(codes["unverified-copy"], 209 - (spellFiles.length ? 24 : 0) - (subclassFiles.length ? 167 : 0));
 	assert.equal(codes["unverified-dependency"], 38);
 	assert.equal(codes["brew-schema"], 112);
-	assert.equal(Object.values(report.entities).filter(it => it.identity && it.disposition === "blocked").length, (pinned ? 516 : 473) + near);
+	assert.equal(Object.values(report.entities).filter(it => it.identity && it.disposition === "blocked").length, (pinned ? 572 : 529) + near);
 	const differences = report.findings.filter(it => it.code === "near-subclass-parent");
 	assert.equal(differences.length, near);
 	for (const [i, finding] of differences.entries()) {

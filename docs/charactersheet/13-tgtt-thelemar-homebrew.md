@@ -18,7 +18,7 @@ This document catalogs all Thelemar homebrew content implemented in the characte
 | **Battle Tactics** | 13/13 | 0 | ✅ |
 | **Dreamwalker Abilities** | 11/11 | 0 | ✅ |
 | **Divine Favor** | 4 gods (Pan, Zeus, Horus, Thor) seeded | Extensible — more gods are data-only | ✅ |
-| **Item Materials** | 72/72 entities, P1 engine | P2 Magic Capacity, P3 draconic/blood/ioun, P4 durability/degradation | ✅ |
+| **Item Materials** | 128/128 entities with core projection, Magic Capacity, draconic resonance, Ioun, durability, and degradation support | No tracked implementation gaps | ✅ |
 | **Armor Upgrades** | Source-qualified TGTT descriptors, persisted choices, equipment-gated effects | Narrative upgrades remain reference-only | ✅ |
 | **Gemstone Empowerment** | 39/39 descriptors; host-scoped resources, standard passives, item powers, typed riders, Chalice storage | Narrative/world-state outcomes remain DM-adjudicated | ✅ |
 
@@ -1193,7 +1193,7 @@ if (raceName?.toLowerCase()?.includes("newrace") ||
 - [Toggle Abilities](./08-toggle-abilities.md) - Combat stances and modes
 - [Combat System](./06-combat-system.md) - Stamina and methods
 - [Testing Strategy](./09-testing-strategy.md) - Test patterns
-- [Item Materials](./21-item-materials.md) - The 72 Thelemar `itemMaterial` entities and the read-time projection
+- [Item Materials](./21-item-materials.md) - The 128 Thelemar `itemMaterial` entities and the read-time projection
 
 ---
 

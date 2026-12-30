@@ -825,6 +825,30 @@ describe("ItemBuilderCore", () => {
 		expect(ItemBuilderCore.serialize(draft).material).toEqual(draft.material);
 	});
 
+	test("preserves both equipped resonances in canonical data, item details, and portable exports", () => {
+		const refs = [{name: "Ember Domain", source: "TGTT"}, {name: "Storm Domain", source: "TGTT"}];
+		const resonances = refs.map(ref => ({...ref, entries: [`${ref.name} rules`]}));
+		const item = {...ITEMS[0], material: {name: "Starsteel", source: "TGTT", resonance: refs}};
+		const catalogs = {materials: MATERIALS, resonances};
+		const draft = ItemBuilderCore.fromItem(item);
+		delete draft.material.resonance[1].source;
+
+		expect(ItemBuilderCore.serialize(draft, catalogs).material.resonance).toEqual(refs);
+		const projected = ItemBuilderCore.projectItem(item, catalogs);
+		expect(projected._compositionRaw.material.resonance).toEqual(refs);
+		expect(projected._compositionSearch).toEqual(expect.arrayContaining(refs.map(ref => ref.name)));
+		expect(projected._composition.displayEntries.filter(entry => entry.name?.startsWith("Resonance:"))).toEqual(
+			resonances.map(ref => ({type: "entries", name: `Resonance: ${ref.name} (TGTT)`, entries: ref.entries})),
+		);
+		const {brew, missing} = ItemBuilderCore.getPortableBrew({items: [projected], catalogs});
+		expect(missing).toEqual([]);
+		expect(brew.item[0].material.resonance).toEqual(refs);
+		expect(brew.draconicResonance).toEqual(resonances);
+		const partial = ItemBuilderCore.resolveComposition(item, {...catalogs, resonances: [resonances[1]]});
+		expect(partial.resolved.resonances).toEqual([resonances[1]]);
+		expect(partial.missing).toEqual([{kind: "resonance", ref: refs[0]}]);
+	});
+
 	test("projects canonical composition idempotently for site rendering and search", () => {
 		const item = {
 			...ITEMS[0],

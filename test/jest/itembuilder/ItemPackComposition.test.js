@@ -63,6 +63,18 @@ test("the file editor offers only local host matches seen by the Item Builder", 
 	}
 });
 
+test("reference-only materials are excluded without excluding older unrestricted definitions", () => {
+	const reference = {name: "Quicksilver", source: "TGTT", appliesTo: [], damage: 2};
+	const unrestricted = {name: "Legacy Alloy", source: "Demo", damage: 1};
+	for (const type of ["M", "HA", "S", "G"]) {
+		const item = {type, dmg1: "1d6"};
+		expect(ItemBuilderCore.getEligibleMaterials({draft: {item}, materials: [reference, unrestricted]})).toEqual([unrestricted]);
+		expect(fitIssue(item, "material", reference)).toMatch(/Reference only/);
+		expect(fitIssue(item, "material", unrestricted)).toBeUndefined();
+		expect(projectComposition({item, material: reference})).toEqual([]);
+	}
+});
+
 test("the file fallback follows the Sheet ladder and applies material before upgrade steps", () => {
 	const upgrade = {...edge, damageDieIncrease: 1};
 	const host = {type: "M", dmg1: "2d4", dmg2: "3d6", bonusWeaponDamage: "+1"};

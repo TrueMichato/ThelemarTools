@@ -418,13 +418,13 @@ test("a complete TGTT run inventories all records and catches independent root, 
 	expect(inspect(book)).toEqual(result);
 	expect(book).toEqual(JSON.parse(raw));
 	const records = Object.values(result.entities).filter(it => it.identity);
-	expect(records.filter(it => it.disposition === "blocked")).toHaveLength(scenesPath ? 516 : 473);
+	expect(records.filter(it => it.disposition === "blocked")).toHaveLength(scenesPath ? 572 : 529);
 	expect(records.filter(it => it.disposition === "unknown")).toHaveLength(scenesPath ? 1086 : 1129);
 	expect(result.schemaStatus).toBe(scenesPath ? "invalid" : "unverified");
 	expect(result.summary).toMatchObject({
-		records: 1602,
-		unsupportedCollections: {combatMethod: 321, itemMaterial: 72, itemUpgrade: 58, draconicResonance: 18, divineFavor: 4},
-		recordsInUnsupportedCollections: 473,
+		records: 1658,
+		unsupportedCollections: {combatMethod: 321, itemMaterial: 128, itemUpgrade: 58, draconicResonance: 18, divineFavor: 4},
+		recordsInUnsupportedCollections: 529,
 		brewDiagnosticsByPath: {"/item/*/variantComponent": 15},
 	});
 	const diagnostics = result.findings.filter(it => it.code === "brew-schema");
