@@ -10718,11 +10718,7 @@ class CharacterSheetClassUtils {
 	static _deriveOptionalFeatureProgressionsFor (/** @type {*} */ entity, /** @type {*} */ own, /** @type {*} */ optionalFeatures) {
 		if (!own?.length) return false;
 
-		const optByUid = new Map();
-		(optionalFeatures || []).forEach(of => {
-			if (!of?.name) return;
-			optByUid.set(`${of.name}|${of.source || ""}`.toLowerCase(), of);
-		});
+		let optByUid;
 
 		const existingTypes = new Set(
 			(entity.optionalfeatureProgression || []).flatMap((/** @type {*} */ p) => p.featureType || []),
@@ -10780,6 +10776,13 @@ class CharacterSheetClassUtils {
 				.sort((a, b) => (Number(a.feature.level) || 0) - (Number(b.feature.level) || 0));
 			if (!enumerating.length) return;
 
+			// Most subclasses never enumerate a pick. Only those that do need a UID index.
+			if (!optByUid) {
+				optByUid = new Map();
+				for (const option of optionalFeatures || []) {
+					if (option?.name) optByUid.set(`${option.name}|${option.source || ""}`.toLowerCase(), option);
+				}
+			}
 			const featureTypes = [...new Set(enumerating
 				.flatMap(it => [...it.refs])
 				.map(uid => optByUid.get(uid.toLowerCase()))

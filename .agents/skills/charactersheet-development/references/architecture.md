@@ -1031,6 +1031,11 @@ Respec distinguishes cumulative legacy cantrips from recorded level-specific
 spells independently, so a missing Builder cantrip history cannot turn a
 Quick Build level-10 spell into a cumulative repertoire decision.
 
+The Sheet pairs `DataUtil.item.loadPrerelease({isBrewLoadedSeparately: true})`
+with `loadBrew()` in the same load. Do not enable the shortcut in isolation.
+Optional-feature derivation indexes the catalog only for classes or subclasses
+with inline references; the lookup is scoped to that derivation.
+
 ### Progression and Respec graph
 
 Read the filtered spell list once per `buildManifest`, never across builds.

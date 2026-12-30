@@ -492,6 +492,15 @@ describe("Generic optional-feature derivation (used by the Talent's pickers)", (
 		]);
 	});
 
+	it("does not scan the optional feature catalog for a subclass with no inline picks", () => {
+		const subclass = {shortName: "Chronopath", source: "TalPsi", className: "Talent"};
+		const features = [{name: "Example", subclassShortName: "Chronopath", entries: ["No options here."]}];
+		let reads = 0;
+		const catalog = [{get name () { reads++; return "Destructive Power"; }, source: "TalPsi"}];
+		expect(CharacterSheetClassUtils.deriveSubclassOptionalFeatureProgressions(subclass, features, catalog)).toBe(false);
+		expect(reads).toBe(0);
+	});
+
 	it("never shadows a hand-authored optionalfeatureProgression", () => {
 		const classFeatures = [
 			{

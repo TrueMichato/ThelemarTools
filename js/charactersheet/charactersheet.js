@@ -402,7 +402,7 @@ class CharacterSheetPage {
 			// — same path used by items.html. Otherwise brew weapons lack mastery/property fields.
 			DataUtil.item.loadJSON().then(d => d.item || []),
 			DataUtil.item.loadBrew().then(d => d.item || []).catch(e => this._onBookItemsFailed(e)),
-			DataUtil.item.loadPrerelease().then(d => d.item || []).catch(e => this._onBookItemsFailed(e)),
+			DataUtil.item.loadPrerelease({isBrewLoadedSeparately: true}).then(d => d.item || []).catch(e => this._onBookItemsFailed(e)),
 			DataUtil.action.loadJSON(),
 			DataUtil.loadJSON("data/objects.json"),
 			DataUtil.loadJSON("data/feats.json"),
