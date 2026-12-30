@@ -916,7 +916,10 @@ class IndexableFileRaces extends IndexableFile {
 
 				const site = await DataUtil.race.loadRawJSON();
 
-				return DataUtil.race.getPostProcessedPrereleaseBrewJson(site, prereleaseBrew, {isAddBaseRaces: true});
+				// The race merger deep-copies its input. Keep unrelated books, monsters
+				// and other large collections out of the indexer's working copy.
+				const {race, subrace} = prereleaseBrew;
+				return DataUtil.race.getPostProcessedPrereleaseBrewJson(site, {race, subrace}, {isAddBaseRaces: true});
 			},
 		});
 	}
