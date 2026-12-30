@@ -29,7 +29,7 @@ describe("Encounter Cockpit groups (v8)", () => {
 		state = withEncounterGroupStack(state, {name: "Riders", isStacked: true});
 		state = withEncounterGroupRename(state, {from: "Riders", to: "Wolf riders"});
 		expect(groupsOf(state)).toEqual(["Wolf riders", "Wolf riders", "Wolf riders"]);
-		expect(state.groupMeta).toEqual({"Wolf riders": {stack: true}});
+		expect(state.groupMeta).toEqual({"Wolf riders": {stack: true, turnMode: "individual", subgroupSize: 5}});
 		expect(getEncounterGroupsV8(state)).toEqual([{id: "Wolf riders", name: "Wolf riders", kind: "custom", memberIds: ["c1", "c2", "c3"], isStacked: true, sharedInit: null, sharedTurnId: null}]);
 
 		state = withEncounterUngroup(state, {ids: ["c3"]});

@@ -141,6 +141,7 @@ describe("Spellcasting flow — Bug #2: sorcery-point refund on a cancelled cast
 			getSpellSlotsMax: lvl => (lvl === 3 ? 4 : 0),
 			setSpellSlots: (lvl, max, current) => { if (lvl === 3) slotCurrent = current; },
 			getNoSlotCastResourcesForSpell: () => [],
+			getCastableActiveMetamagics: () => [{key: "twinned", cost: 2, isAvailable: true}],
 			getSorceryPoints: () => ({current: sp.current, max: sp.max}),
 			setSorceryPoints: pts => {
 				if (typeof pts === "number") { sp.current = pts; sp.max = pts; } else { if (pts.current != null) sp.current = pts.current; if (pts.max != null) sp.max = pts.max; }
@@ -169,6 +170,7 @@ describe("Spellcasting flow — Bug #2: sorcery-point refund on a cancelled cast
 
 	it("restores action, current/max SP, and the slot", async () => {
 		await spells._castSpell("fb", {withMetamagic: true});
+		expect(spells._showCastResult).toHaveBeenCalledTimes(1);
 		// Spent 2 SP for the metamagic, then cancelled → refunded back to 3/5.
 		expect(sp).toEqual({current: 3, max: 5});
 		// Slot consumed then refunded back to 2.

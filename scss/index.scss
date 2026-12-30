@@ -1,24 +1,142 @@
 @use "vars/vars";
 
 @layer vetools {
-	table.home-table {
-		padding: 0 10px 10px;
+	.home .page__header {
+		background: #005e66;
+		padding: 8px 0;
 	}
 
-	table.home-table td {
-		vertical-align: top;
-		padding: 0 5px;
-		width: 50%;
+	.home .page__title--home {
+		font: bold 32px/1.15 Georgia, serif;
+		color: #fff;
+
+		&::after {
+			content: none;
+		}
 	}
 
-	#don-wrapper {
-		position: relative;
-		margin-bottom: 7px;
-		padding: 5px 15px;
+	.home .page__subtitle {
+		color: #e1f4f3;
+		white-space: normal !important;
+		font-style: normal;
 	}
 
-	#wrp-patreon {
-		min-height: 51px;
+	// Keep optional book notifications readable without covering the shortcuts.
+	.home .toast__container {
+		top: auto;
+		bottom: 0;
+		max-height: 25dvh;
+	}
+
+	.home__start {
+		margin-bottom: 52px;
+	}
+
+	.home__tasks {
+		display: grid;
+		grid-template-columns: 1.3fr repeat(3, 1fr);
+		gap: 1px;
+		background: #7cb7b9;
+
+		a {
+			@include vars.mix-focus-visible(#fff, -4px);
+
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			gap: 10px;
+			min-height: 52px;
+			padding: 8px 12px;
+			background: #005e66;
+			color: #fff;
+			font-size: 16px;
+			font-weight: 600;
+			line-height: 1.3;
+
+			&:hover,
+			&:focus-visible {
+				background: #00474d;
+				color: #fff;
+				text-decoration: underline;
+			}
+
+			&:active {
+				background: #00383d;
+			}
+		}
+
+		.fal {
+			font-size: 22px;
+		}
+	}
+
+	.home__local {
+		margin: 8px 0 0;
+		text-align: center;
+	}
+
+	.home__guide {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		column-gap: 40px;
+		line-height: 1.5;
+
+		&::before,
+		&::after {
+			content: none;
+		}
+
+		h2 {
+			font-size: 20px;
+		}
+	}
+
+	.home footer {
+		font-size: 14px;
+	}
+
+	.home footer a {
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+
+	@media screen and (width <= #{vars.$width-screen-md}) {
+		.home__tasks {
+			grid-template-columns: 1fr 1fr;
+
+			a {
+				justify-content: flex-start;
+			}
+		}
+	}
+
+	@media screen and (width <= #{vars.$width-screen-sm}) {
+		.home:not(.is-fullscreen) .page__header {
+			display: block !important;
+		}
+
+		.home .page__title--home {
+			font-size: 26px;
+		}
+
+		.home .page__subtitle {
+			display: none;
+		}
+
+		.home__guide {
+			grid-template-columns: 1fr;
+		}
+	}
+
+	@media screen and (width <= 480px) {
+		.home__tasks a {
+			gap: 6px;
+			padding: 8px;
+		}
+
+		.home__tasks .fal {
+			font-size: 18px;
+		}
 	}
 
 	.home__btn-page {
@@ -185,29 +303,35 @@
 	.home__btn-dm,
 	.home__btn-dm:hover,
 	.home__btn-dm:active,
-	.home__btn-dm:focus,
+	.home__btn-dm:focus {
+		border-color: #9400d3;
+		color: #9400d3;
+	}
+
 	.ve-night-mode .home__btn-dm,
 	.ve-night-mode .home__btn-dm:hover,
 	.ve-night-mode .home__btn-dm:active,
 	.ve-night-mode .home__btn-dm:focus {
-		border-color: #9400d3;
-		color: #9400d3;
+		border-color: #b6f;
+		color: #b6f;
 	}
 
 	.home__stripe {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		padding-top: 55px;
+		padding: 14px 0 0;
 	}
 
 	.home__stripe-header {
 		position: absolute;
-		top: -50px;
+		top: -38px;
 		right: 0;
 		left: 0;
-		font-size: 32px;
+		margin: 0;
+		font-size: 24px;
 		font-weight: bold;
+		text-underline-offset: 4px;
 	}
 
 	.home__split {
@@ -255,6 +379,10 @@
 			margin-bottom: 45px;
 		}
 
+		.home__split:not(.home__split--players) > :last-child {
+			margin-bottom: 0;
+		}
+
 		.home__split-spaced {
 			margin-right: 0;
 			margin-bottom: 15px;
@@ -291,7 +419,7 @@
 
 	@media screen and (width <= 507px) {
 		.home__narrow-visible {
-			display: block !important;
+			display: flex !important;
 		}
 
 		.home__narrow-hidden {
@@ -300,6 +428,14 @@
 
 		.home__split-spaced--no-header {
 			margin-bottom: 15px;
+		}
+
+		.home__split:not(.home__split--players) {
+			width: 100%;
+
+			.home__btn-page {
+				width: calc(50% - 20px);
+			}
 		}
 	}
 

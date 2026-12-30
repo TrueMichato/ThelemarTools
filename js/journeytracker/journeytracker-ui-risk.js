@@ -3,6 +3,7 @@ import {RANGE, signed} from "./journeytracker-engine.js";
 import {h} from "./journeytracker-ui-dom.js";
 import {e, ui, toast, schedule, ap, fmt, dcls, segName, boardIdx, editable, riskTarget, spread, beatOf, doRiskRoll, resolveEnc, nudge, pl} from "./journeytracker-ui-core.js";
 import {rtone} from "./journeytracker-ui-board.js";
+import {openCorrection, projectedRoll} from "./journeytracker-ui-correction.js";
 
 /* ================================ RISK COLUMN ================================ */
 const BAR_MIN = -4; const BAR_MAX = 20; const CELLS = BAR_MAX - BAR_MIN + 1;
@@ -56,6 +57,7 @@ function renderRiskRoll (t, seg, rm) {
 			h("option", {value: "no", selected: answer === false}, `No — add +${heat.noWaterRisk} Risk`))));
 	}
 	if (!r) {
+		if (!ed) return h("section", {class: "rroll", "aria-labelledby": "rroll-h"}, kids, h("p", {class: "muted"}, "No roll recorded."));
 		kids.push(
 			h("button", {class: "btn btn--primary btn--lg rroll__btn", "data-fk": "risk-roll", disabled: !ed || needsWater, onclick: () => doRiskRoll()}, "🎲 Roll Risk", h("kbd", {class: "kbd"}, "R")),
 			h("form", {class: "rroll__typed",
@@ -90,20 +92,40 @@ function renderRiskRoll (t, seg, rm) {
 				h("span", {class: "rres__num display num"}, r.total),
 				h("span", {class: "rres__txt"},
 					h("strong", {class: "rres__range"}, h("span", {"aria-hidden": "true"}, RG.icon), ` ${RG.label}`),
-					h("span", {class: "mono rres__f"}, `d12 ${r.d12} ${r.rm < 0 ? "\u2212" : "+"} Risk ${Math.abs(r.rm)}${r.by === "typed" ? " · typed" : ""}`))),
-			h("p", {class: "rres__hint"}, RG.hint),
+					h("span", {class: "mono rres__f"}, r.d12 == null || r.rm == null ? "Incomplete history · roll details unknown" : `d12 ${r.d12} ${r.rm < 0 ? "\u2212" : "+"} Risk ${Math.abs(r.rm)}${r.by === "typed" ? " · typed" : ""}`))),
+			seg.riskReview ? h("p", {class: "rres__hint"}, h("strong", {}, "Review this roll. "), `With corrected Risk: ${projectedRoll(seg.riskReview)}. The recorded result stands.`) : null,
+			ed ? h("p", {class: "rres__hint"}, RG.hint) : null,
 			ev ? h("p", {class: "rres__watch"}, h("span", {"aria-hidden": "true"}, "🌙 "), `Watch ${ev.rolledShift} of ${ev.die}${ev.pid ? ` — ${pl(ev.pid).short}` : " — nobody on watch"}`) : null);
 		if (r.range === "intense") {
 			kids.push(seg.encounterResolved
 				? h("p", {class: "chip tone-ok enc-done"}, "✓ Encounter resolved · Risk reset to 0")
-				: h("div", {class: "encounter", role: "alert"},
-					h("p", {}, h("strong", {}, "● Intense — run an encounter now."), " When it's over, mark it resolved: Risk resets to 0 with a visible entry in the breakdown. You can also move on first — it stays flagged and shows at Day's end."),
-					h("button", {class: "btn btn--danger", "data-fk": "enc-resolve", disabled: !ed, onclick: () => resolveEnc(t)}, "Encounter resolved — reset Risk")));
+				: !ed ? h("button", {class: "btn", "data-fk": "enc-reopen", "aria-haspopup": "dialog", onclick: ev => openCorrection(t, ev.currentTarget.dataset.fk)}, "Reopen to resolve encounter")
+					: h("div", {class: "encounter", role: "alert"},
+						h("p", {}, h("strong", {}, "● Intense — run an encounter now."), " When it's over, mark it resolved: Risk resets to 0 with a visible entry in the breakdown. You can also move on first — it stays flagged and shows at Day's end."),
+						h("button", {class: "btn btn--danger", "data-fk": "enc-resolve", disabled: !ed, onclick: () => resolveEnc(t)}, "Encounter resolved — reset Risk")));
 		}
 		if (ed) kids.push(h("button", {class: "btn btn--ghost btn--sm", "data-fk": "clear-risk", onclick: () => { e.clearRisk(t); toast("Risk roll cleared", {undo: true}); ui.focusNext = "risk-roll"; }}, "Clear this roll"));
 	}
 	const hot = ed && !r && beatOf(t) === "risk";
 	return h("section", {class: `rroll${hot ? " is-hot" : ""}`, "aria-labelledby": "rroll-h"}, kids);
+}
+
+function manualAction (row) {
+	if (row.kind !== "manual" || !row.id) return null;
+	const manual = e.s.rmManual.find(m => m.id === row.id);
+	if (!manual) return null;
+	const i = manual.at === "camp" ? "camp" : Number(manual.at.slice(4));
+	if (!editable(i)) {
+		return h("button", {class: "btn btn--ghost btn--xs",
+			"data-fk": `reopen-${row.id}`,
+			"aria-haspopup": "dialog",
+			"aria-label": `Reopen ${segName(i)} to edit “${row.label}”`,
+			onclick: ev => openCorrection(i, ev.currentTarget.dataset.fk)}, "Reopen");
+	}
+	return h("button", {class: "btn btn--icon btn--ghost btn--xs",
+		"data-fk": `remove-${row.id}`,
+		"aria-label": `Remove “${row.label}”`,
+		onclick: () => { if (e.removeManual(row.id)) toast("Adjustment removed", {undo: true}); }}, "✕");
 }
 
 function renderLedger () {
@@ -135,10 +157,13 @@ function renderLedger () {
 				}
 				return h("div", {class: "ledger__group"},
 					h("h3", {class: "ledger__where"}, h("span", {}, g.where), h("span", {class: "num muted"}, `${signed(sub)} → ${fmt(run)}`)),
-					h("ul", {class: "ledger__list"}, g.items.map(x => h("li", {class: "ledger__item"},
-						h("span", {class: "ledger__label"}, x.label.replace(/\bRM\b/g, "Risk"), x.kind === "reset" ? h("span", {class: "tag"}, "reset") : null),
+					h("ul", {class: "ledger__list"}, g.items.map((x, ri) => h("li", {class: "ledger__item"},
+						x.kind === "history" ? h("details", {class: "ledger__label"},
+							h("summary", {"data-fk": `ledger-history-${gi}-${ri}`, "aria-label": `Saved Risk details for ${g.where}`}, "Saved Risk details"),
+							h("p", {}, x.label))
+							: h("span", {class: "ledger__label"}, x.label.replace(/\bRM\b/g, "Risk"), x.kind === "reset" ? h("span", {class: "tag"}, "reset") : null),
 						h("span", {class: `delta ${dcls(x.value)} num`}, signed(x.value)),
-						x.kind === "manual" && x.id ? h("button", {class: "btn btn--icon btn--ghost btn--xs", "aria-label": `Remove “${x.label}”`, onclick: () => { e.removeManual(x.id); toast("Adjustment removed", {undo: true}); }}, "✕") : null))));
+						manualAction(x)))));
 			}) : h("p", {class: "muted ledger__empty"}, "Nothing has changed Risk yet today."),
 			h("p", {class: "ledger__total"}, h("span", {}, "Risk now"), h("strong", {class: "num"}, fmt(now)))));
 }
@@ -154,13 +179,13 @@ export function renderRiskCol () {
 			h("div", {class: "risk__side"},
 				h("span", {class: "risk__lbl", id: "risk-lbl"}, t === a ? "Risk now" : `Risk after ${segName(t)}`),
 				h("span", {class: "muted risk__explain"}, "Added to the d12 when you roll Risk. Lower is safer."))),
-		h("section", {class: "risk", "aria-labelledby": "risk-lbl"},
+		seg.history ? null : h("section", {class: "risk", "aria-labelledby": "risk-lbl"},
 			riskBar(rm, seg.risk),
 			h("p", {class: "odds"}, h("span", {class: "odds__lead"}, "If you roll now:"),
 				Object.entries(c).filter(([, n]) => n).map(([k, n]) => h("span", {class: `odds__item odds--${k}`},
 					h("span", {"aria-hidden": "true"}, RANGE[k].icon), ` ${RANGE[k].label} `, h("strong", {class: "num"}, `${Math.round(n / 12 * 100)}%`))))),
 		renderRiskRoll(t, seg, rm),
-		h("section", {class: "adjust", "aria-labelledby": "adj-h"},
+		seg.history && !editable(t) ? null : h("section", {class: "adjust", "aria-labelledby": "adj-h"},
 			h("span", {class: "adjust__h", id: "adj-h"}, `Adjust Risk · ${segName(a)}`),
 			h("div", {class: "adjust__row"},
 				h("input", {class: "input adjust__why", name: "adj-why", "aria-label": "Reason for the adjustment (optional)", placeholder: "Reason (optional)", "data-fk": "adj-why", value: ui.nudgeReason, oninput: (ev) => { ui.nudgeReason = ev.target.value; }}),

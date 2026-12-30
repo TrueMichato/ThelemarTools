@@ -58,11 +58,27 @@ const BODY = {
 	expertise: f => `<div class="gf__v gl-exp">${f.rows.map(({c, keys}) => `<span class="gl-item">${chipHtml(c, `gl:${f.id}:${c.id}`)}${muted(keys.map(skillName).join(", "))}</span>`).join("")}</div>`,
 };
 
-/** The band's HTML for a list of facts, or `""` when there are none. */
-export function glanceHtml (facts, lens, {fade = false} = {}) {
-	if (!facts.length) return "";
+function journeyStatus (count, {save, share, dirty}) {
+	const party = `${count} character${count === 1 ? "" : "s"}`;
+	if (save === "saved" && !dirty && share === "shared") return `${party} · Live in this browser`;
+	if (save === "saving") return `${party} here · Saving before sharing…`;
+	if (dirty) return `${party} here · Not saved or shared`;
+	if (share === "failed") return `${party} here · Saved, not shared`;
+	if (share === "pending") return `${party} here · Sharing…`;
+	return `${party} here · Journey uses the last roster shared in this browser`;
+}
+
+/** Travel links the whole party, even when nobody counts towards the pace and load facts. */
+export function glanceHtml (facts, lens, {fade = false, partySize = 0, status} = {}) {
+	const journey = lens === "travel" && partySize
+		? `<div class="gf" data-gf="journey">
+			<div class="gf__v"><a class="btn" data-fk="gl-journey" href="journeytracker.html" target="_blank" rel="noopener" aria-describedby="pt-journey-status">Continue journey<span class="pt-sr-only"> (opens in a new tab)</span></a></div>
+			<span class="gf__v" id="pt-journey-status">${esc(journeyStatus(partySize, status))}</span>
+		</div>`
+		: "";
+	if (!facts.length && !journey) return "";
 	const label = LENSES.find(l => l.id === lens)?.label || "";
-	return `<div class="glance${fade ? " lens-in" : ""}" role="group" aria-label="Party at a glance, ${esc(label)}">${facts.map(f => `<div class="gf${f.grow ? " gf--grow" : ""}" data-gf="${esc(f.id)}"><span class="gf__l">${esc(f.label)}${f.note ? ` ${muted(`· ${f.note}`)}` : ""}</span>${BODY[f.kind](f)}</div>`).join("")}</div>`;
+	return `<div class="glance${fade ? " lens-in" : ""}" role="group" aria-label="Party at a glance, ${esc(label)}">${journey}${facts.map(f => `<div class="gf${f.grow ? " gf--grow" : ""}" data-gf="${esc(f.id)}"><span class="gf__l">${esc(f.label)}${f.note ? ` ${muted(`· ${f.note}`)}` : ""}</span>${BODY[f.kind](f)}</div>`).join("")}</div>`;
 }
 
 /** Mount the glance band. `registerArea(AREAS.glance, mountGlance)` passes the page context. */
@@ -77,7 +93,8 @@ export function mountGlance ({mount, store, shell, table}) {
 
 	const render = () => {
 		const lens = shell.getLens();
-		const html = glanceHtml(glanceFacts(store.getCharacters(), store.getSettings(), lens), lens, {fade});
+		const chars = store.getPresentCharacters();
+		const html = glanceHtml(glanceFacts(chars, store.getSettings(), lens), lens, {fade, partySize: chars.length, status: store.getPersistenceStatus()});
 		if (html === last) return;
 		last = html;
 		morphHtml(mount, html);
@@ -119,6 +136,7 @@ export function mountGlance ({mount, store, shell, table}) {
 	mount.addEventListener("click", onClick);
 
 	const offStore = store.addChangeListener((evt) => { if (evt?.type !== "saveError") render(); });
+	const offPersistence = store.addPersistenceListener(() => { if (shell.getLens() === "travel") render(); });
 	const offLens = shell.onLensChange(() => {
 		fade = !reduceMotion();
 		render();
@@ -133,6 +151,7 @@ export function mountGlance ({mount, store, shell, table}) {
 		render,
 		destroy () {
 			offStore?.();
+			offPersistence();
 			offLens?.();
 			offTable?.();
 			win.clearTimeout(fadeTimer);

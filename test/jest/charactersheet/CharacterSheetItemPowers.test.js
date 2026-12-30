@@ -7,6 +7,7 @@ import {jest} from "@jest/globals";
 import "../../../js/charactersheet/charactersheet-class-utils.js";
 import "../../../js/charactersheet/charactersheet-state.js";
 import "../../../js/charactersheet/charactersheet-inventory.js";
+import "../../../js/charactersheet/charactersheet-combat.js";
 import "../../../js/charactersheet/charactersheet-spells.js";
 
 if (typeof globalThis.document === "undefined") {
@@ -205,6 +206,217 @@ describe("Catalog magic-item powers and passive normalization", () => {
 			{sourceItem: "Staff of Power", castType: "item"},
 		);
 		expect(JSON.stringify(state.getSpellSlots())).toBe(slotsBefore);
+	});
+
+	describe("Inventory spell payments", () => {
+		const makeStaff = () => {
+			const state = new CharacterSheetState();
+			state.setId("owner");
+			state.addClass({name: "Wizard", source: "PHB", level: 5});
+			const staff = items.find(it => it.name === "Staff of Power" && it.source === "DMG");
+			const {id} = addActiveCatalogItem(state, staff);
+			state.setItemCharges(id, 2);
+			state.setConcentration("Detect Magic", 1);
+			const power = state.getItemPowers().find(row => row.itemId === id && row.name === "Levitate");
+			const inventory = makeInventory(state);
+			inventory._updateItemBonuses = jest.fn();
+			inventory._renderItemList = jest.fn();
+			const page = Object.assign(inventory._page, {
+				_currentCharacterId: state.getId(),
+				_characterLoadGeneration: 1,
+				_saveCurrentCharacter: jest.fn().mockResolvedValue(true),
+				_rollHistory: {addRoll: jest.fn()},
+			});
+			const spells = page._spells = new CharacterSheetSpells(page);
+			spells._allSpells = JSON.parse(readFileSync(resolve(REPO_ROOT, "data/spells/spells-phb.json"), "utf8")).spell;
+			const show = jest.spyOn(spells, "_showCastResult");
+			const pay = jest.spyOn(state, "invokeItemPower");
+			const hook = jest.spyOn(state, "pPublishCommittedSpellCast");
+			const confirm = jest.spyOn(InputUiUtil, "pGetUserBoolean").mockResolvedValue(true);
+			const invoke = () => inventory._pInvokeItemPower(id, power.id);
+			return {state, page, inventory, id, invoke, confirm, show, hook, pay};
+		};
+
+		afterEach(() => jest.restoreAllMocks());
+
+		it("will not destroy a replacement staff or open two pending confirmations", async () => {
+			const {state, page, inventory, id} = makeStaff();
+			const strike = state.getItemPowers().find(it => it.name === "Retributive Strike");
+			inventory._pConfirmDestructiveItemPower = jest.fn(async () => {
+				state._data.inventory[0] = structuredClone(state._data.inventory[0]);
+				return true;
+			});
+			const invoke = () => inventory._pInvokeItemPower(id, strike.id);
+			const results = await Promise.all([invoke(), invoke()]);
+			expect(state.getItemRaw(id)?.chargesCurrent).toBe(2);
+			expect(results).toEqual([false, false]);
+			expect(inventory._pConfirmDestructiveItemPower).toHaveBeenCalledTimes(1);
+			expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
+		});
+
+		it.each(["name", "id"])("rejects a linked payment with a duplicate pool %s", async collision => {
+			const {state, inventory, page, pay} = makeStaff();
+			const pools = ["first", "second"].map(id => state.addResource({id, name: "Battery", max: 3, recharge: "long"}));
+			if (collision === "id") {
+				pools[0].name = "Another grant";
+				pools[1].id = pools[0].id;
+			}
+			const {id} = addActiveCatalogItem(state, {
+				name: "Wand",
+				source: "TST",
+				attachedSpells: {resourceName: "Battery", resource: {"2": ["magic missile"]}},
+			});
+			const power = state.getItemPowers().find(it => it.itemId === id);
+			expect(power.isAvailable).toBe(true);
+			await inventory._pInvokeItemPower(id, power.id);
+			expect(pools.map(pool => pool.current)).toEqual([3, 3]);
+			expect(pay).not.toHaveBeenCalled();
+			expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
+		});
+
+		it.each(["confirm", "action spent", "turn changed"])("Combat saves the action and charges together: %s", async change => {
+			const {state, page, inventory, id, confirm, pay} = makeStaff();
+			state.startCombat();
+			const power = state.getItemPowers().find(it => it.itemId === id && it.name === "Levitate");
+			const combat = Object.assign(Object.create(globalThis.CharacterSheetCombat.prototype), {
+				_state: state, _page: page, renderCombatItemPowers: jest.fn(), renderCombatActionEconomy: jest.fn(),
+			});
+			page._inventory = inventory;
+			page._combat = combat;
+			let saved;
+			page._saveCurrentCharacter.mockImplementation(async () => {
+				saved = structuredClone(state.toJson());
+				return true;
+			});
+			confirm.mockImplementation(async () => {
+				if (change === "action spent") state.consumeActionType("action");
+				if (change === "turn changed") state.advanceRound();
+				return true;
+			});
+			const accepted = change === "confirm";
+			expect(await combat._pInvokeCombatItemPower(power)).toBe(accepted);
+			expect(pay).toHaveBeenCalledTimes(accepted ? 1 : 0);
+			if (!accepted) {
+				expect(saved).toBeUndefined();
+				expect(state.getItemRaw(id).chargesCurrent).toBe(2);
+				expect(state.getConcentration().name).toBe("Detect Magic");
+				return;
+			}
+			expect(page._saveCurrentCharacter).toHaveBeenCalledTimes(1);
+			const reloaded = new CharacterSheetState();
+			reloaded.loadFromJson(saved);
+			expect(reloaded.getItemRaw(id).chargesCurrent).toBe(0);
+			expect(reloaded.isActionTypeAvailable("action")).toBe(false);
+		});
+
+		it.each(["charges", "equipment", "replace", "generation", "cost", "source", "cancel"])("keeps concentration and publishes nothing when setup changes: %s", async change => {
+			const {state, page, id, invoke, confirm, show, hook, pay} = makeStaff();
+			confirm.mockImplementation(async () => {
+				const power = state.getInventory()[0].item.itemPowers.find(row => row.name === "Levitate");
+				if (change === "cost") power.chargesCost = 1;
+				if (change === "source") power.spellSource = "XPHB";
+				if (change === "charges") state.setItemCharges(id, 1);
+				if (change === "equipment") state.setItemEquipped(id, false);
+				if (change === "replace") state._data.inventory[0] = structuredClone(state._data.inventory[0]);
+				if (change === "generation") page._characterLoadGeneration++;
+				return change !== "cancel";
+			});
+			expect(await invoke()).toBe(false);
+			expect(confirm).toHaveBeenCalledWith(expect.objectContaining({title: "Break Concentration?"}));
+			expect(state.getItemRaw(id).chargesCurrent).toBe(change === "charges" ? 1 : 2);
+			expect(state.getConcentration().name).toBe("Detect Magic");
+			expect(show).not.toHaveBeenCalled();
+			expect(pay).not.toHaveBeenCalled();
+			expect(hook).not.toHaveBeenCalled();
+			expect(page._rollHistory.addRoll).not.toHaveBeenCalled();
+			expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
+		});
+
+		it("spends the last two charges once before applying Levitate and never touches a slot", async () => {
+			const {state, page, id, invoke, confirm, show, hook, pay} = makeStaff();
+			const slots = state.getSpellSlots();
+			await Promise.all([invoke(), invoke()]);
+			expect(confirm).toHaveBeenCalledTimes(1);
+			expect(pay).toHaveBeenCalledTimes(1);
+			expect(show).toHaveBeenCalledTimes(1);
+			expect(pay.mock.invocationCallOrder[0]).toBeLessThan(show.mock.invocationCallOrder[0]);
+			expect(state.getItemRaw(id).chargesCurrent).toBe(0);
+			expect(state.getSpellSlots()).toEqual(slots);
+			expect(state.getConcentration().name).toBe("Levitate");
+			expect(hook).toHaveBeenCalledTimes(1);
+			expect(page._saveCurrentCharacter).toHaveBeenCalledTimes(1);
+			expect(page._rollHistory.addRoll).toHaveBeenCalledTimes(1);
+			expect(page._rollHistory.addRoll.mock.calls[0][0].resultNote).toMatch(/Staff of Power charges 2 → 0.*Detect Magic ended.*Levitate.*Saved/);
+			expect(await invoke()).toBe(false);
+			expect(pay).toHaveBeenCalledTimes(1);
+			expect(show).toHaveBeenCalledTimes(1);
+		});
+
+		it("does not resolve or replace concentration when the actual charge writer refuses", async () => {
+			const {state, page, id, invoke, show, hook, pay} = makeStaff();
+			pay.mockReturnValueOnce({ok: false, reason: "Not enough charges"});
+			expect(await invoke()).toBe(false);
+			expect(pay).toHaveBeenCalledTimes(1);
+			expect(show).not.toHaveBeenCalled();
+			expect(hook).not.toHaveBeenCalled();
+			expect(state.getItemRaw(id).chargesCurrent).toBe(2);
+			expect(state.getConcentration().name).toBe("Detect Magic");
+			expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
+		});
+
+		it("keeps the selected charge cost through destructive re-confirmation and rolls once at the paid level", async () => {
+			const {state, page, inventory, pay, show} = makeStaff();
+			const power = {
+				id: "burst",
+				name: "Fireball",
+				kind: "spell",
+				spellName: "Fireball",
+				spellSource: "PHB",
+				isDestructive: true,
+				chargesCost: 1,
+				chargesCostMax: 3,
+				castLevel: 3,
+				isVariableChargeCast: true,
+			};
+			state.addItem({id: "wand", name: "Wand", source: "Custom", equipped: true, charges: 3, itemPowers: [power]});
+			inventory._pConfirmDestructiveItemPower = jest.fn().mockResolvedValue(true);
+			pay.mockReturnValueOnce({ok: false, needsConfirmation: true, power});
+			const roll = jest.spyOn(page._spells, "_rollSpellDamage");
+			const result = await inventory._pInvokeItemPower("wand", "burst", {chargesCost: 3, returnResult: true});
+			expect(result).toMatchObject({ok: true});
+			expect(pay.mock.calls.map(([, , options]) => options)).toEqual([{chargesCost: 3, confirmed: true}, {chargesCost: 3, confirmed: true}]);
+			expect(show).toHaveBeenCalledTimes(1);
+			expect(roll).toHaveBeenCalledTimes(1);
+			expect(roll.mock.calls[0][1]).toBe(5);
+			expect(state.getItemRaw("wand")).toBeNull();
+			expect(page._rollHistory.addRoll.mock.calls[0][0].resultNote).toMatch(/Wand charges 3 → 0.*Wand destroyed/);
+		});
+
+		it("retains an accepted payment on failed storage without a second charge or slot", async () => {
+			const {state, page, id, invoke, pay, hook} = makeStaff();
+			page._saveCurrentCharacter.mockResolvedValueOnce(false);
+			expect(await invoke()).toBeTruthy();
+			expect(pay).toHaveBeenCalledTimes(1);
+			expect(hook).toHaveBeenCalledTimes(1);
+			expect(page._saveCurrentCharacter).toHaveBeenCalledTimes(1);
+			expect(page._rollHistory.addRoll.mock.calls[0][0].resultNote).toMatch(/Staff of Power charges 2 → 0.*Not saved.*Do not cast again/);
+			expect(state.getItemRaw(id).chargesCurrent).toBe(0);
+			expect(state.getConcentration().name).toBe("Levitate");
+		});
+
+		it("saves the spent item but does not publish a cast or replace concentration after resolution fails", async () => {
+			const {state, page, id, invoke, show, pay, hook} = makeStaff();
+			show.mockRejectedValueOnce(new Error("effect failed"));
+			const toast = jest.spyOn(JqueryUtil, "doToast");
+			jest.spyOn(console, "error").mockImplementation(() => {});
+			expect(await invoke()).toMatchObject({committed: true, followUpFailed: true});
+			expect(pay).toHaveBeenCalledTimes(1);
+			expect(state.getItemRaw(id).chargesCurrent).toBe(0);
+			expect(state.getConcentration().name).toBe("Detect Magic");
+			expect(hook).not.toHaveBeenCalled();
+			expect(page._saveCurrentCharacter).toHaveBeenCalledTimes(1);
+			expect(toast).toHaveBeenCalledWith(expect.objectContaining({type: "warning", content: expect.stringMatching(/Staff of Power charges 2 → 0.*Saved.*resolution failed/)}));
+		});
 	});
 
 	it("tracks shared daily attached-spell uses and restores them on a long rest", () => {
@@ -636,6 +848,8 @@ describe("Catalog magic-item powers and passive normalization", () => {
 			const item = items.find(it => it.name === name && it.source === "DMG");
 			addCatalogItemViaInventory(state, inventory, item);
 		}
+		const flight = state.getItemPowers().find(power => power.effectType === "modifySpeed");
+		expect(state.invokeItemPower(flight.itemId, flight.id).ok).toBe(true);
 		inventory._updateItemBonuses(state.getItems());
 
 		expect(state.getSpeed("fly")).toBe(state.getSpeed("walk"));

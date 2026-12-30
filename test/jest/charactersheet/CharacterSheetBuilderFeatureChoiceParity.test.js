@@ -162,7 +162,7 @@ describe("conditional tool-choice acquisition parity", () => {
 
 	test.each(Object.entries(sources))("%s adds features through state and drains the shared pending-choice queue", (name, source) => {
 		expect(source).toMatch(/\.(?:addFeature|_state\.addFeature)\s*\(/);
-		expect(source).toMatch(/processPendingFeatureChoices\s*\(/);
+		expect(source).toMatch(name === "Quick Build" ? /CharacterSheetLevelUp\.pResolveLevelChoices\s*\(/ : /processPendingFeatureChoices\s*\(/);
 	});
 });
 

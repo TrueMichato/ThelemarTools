@@ -11,6 +11,7 @@ import {
 } from "./encounterworkspace-effects.js";
 import {getEncounterResourceDefaults, validateEncounterResources, withEncounterDailySpellDefaults} from "./encounterworkspace-resources.js";
 import {getEncounterDamageForMonster} from "./encounterworkspace-damage.js";
+import {getEncounterDamageContext, getEncounterFixedHp, getEncounterIsMinion, getEncounterMinionDamageOutcome, validateEncounterMinionRuling} from "./encounterworkspace-minions.js";
 
 const STORAGE_KEY = "encounterWorkspaceState";
 const SETTINGS_KEY = "encounterWorkspaceSettings";
@@ -40,10 +41,7 @@ function freezeSnapshot (value) {
 }
 
 function getHpDefaults (monster) {
-	const average = monster?.hp?.average;
-	const max = typeof average === "number" && Number.isFinite(average) && average >= 0 && average <= Number.MAX_SAFE_INTEGER
-		? average
-		: null;
+	const max = getEncounterFixedHp(monster);
 	return {current: max, max, temp: 0};
 }
 
@@ -111,6 +109,7 @@ export function getEncounterInstanceV8Defaults (hash) {
 		deathSaves: null,
 		deathSaveMode: "default",
 		defeated: false,
+		minionRuling: null,
 		templates: [],
 		note: "",
 		customGroup: null,
@@ -153,6 +152,7 @@ function validateV8Instance (instance, ids) {
 		|| !isCount(instance.deathSaves.successes, 3) || !isCount(instance.deathSaves.failures, 3)
 		|| typeof instance.deathSaves.stable !== "boolean" || typeof instance.deathSaves.dead !== "boolean")) invalid("death saves");
 	if (!Array.isArray(instance.templates) || instance.templates.some(it => !isRecord(it) || !isNonEmptyString(it.key))) invalid("templates");
+	validateEncounterMinionRuling(instance.minionRuling);
 	if (ids.has(instance.customGroup)) invalid("creature groups");
 }
 
@@ -170,6 +170,10 @@ function validateV8State (raw, ids) {
 		battlefieldIds.add(entry.id);
 	}
 	if (!isRecord(raw.groupMeta) || Object.values(raw.groupMeta).some(it => !isRecord(it))) invalid("group settings");
+	for (const meta of Object.values(raw.groupMeta)) {
+		if (meta.turnMode != null && !["individual", "shared", "subgroups"].includes(meta.turnMode)) invalid("group turn mode");
+		if (meta.subgroupSize != null && (!Number.isSafeInteger(meta.subgroupSize) || meta.subgroupSize < 1 || meta.subgroupSize > MAX_INSTANCES)) invalid("subgroup size");
+	}
 	if (!Array.isArray(raw.log) || raw.log.some(it => !isRecord(it) || typeof it.text !== "string")) invalid("log entries");
 	if (!Array.isArray(raw.savedEffects) || raw.savedEffects.some(it => !isRecord(it) || !isNonEmptyString(it.key) || !isNonEmptyString(it.name))) invalid("saved effects");
 	if (!isRecord(raw.combat) || !COMBAT_STATUSES.includes(raw.combat.status)) invalid("combat status");
@@ -233,6 +237,12 @@ export function validateEncounterStatblockOperations (monster, operations) {
 	for (const operation of operations) {
 		let serialized;
 		try { serialized = JSON.stringify(operation); } catch { /* Rejected below. */ }
+		const group = operation?.data?.legendaryGroup ?? operation?.legendaryGroup;
+		const isGroupRemoval = isRecord(operation?.data) && Object.hasOwn(operation.data, "legendaryGroup")
+			&& operation.data.legendaryGroup === null && !Object.hasOwn(operation, "legendaryGroup");
+		const isGroupSet = isRecord(group) && typeof group.name === "string" && !!group.name.trim()
+			&& typeof group.source === "string" && !!group.source.trim()
+			&& ["lairActions", "regionalEffects", "mythicEncounter"].every(prop => group[prop] == null || Array.isArray(group[prop]));
 		if (!isRecord(operation) || typeof operation.id !== "string" || !operation.id.trim()
 				|| ids.has(operation.id) || !serialized || serialized.length > MAX_OPERATION_SIZE
 				|| !Object.values(BestiaryQuickActionsOperationTypes).includes(operation.type)
@@ -240,7 +250,7 @@ export function validateEncounterStatblockOperations (monster, operations) {
 				|| (operation.type === "addEntry" && !isRecord(operation.data?.entry))
 				|| (operation.type === "applyAreaTrait" && !isRecord(operation.data?.entry))
 				|| (operation.type === "applyItem" && (!isRecord(operation.data) || !isRecord(operation.data.patch)))
-				|| (operation.type === "setLegendaryGroup" && !isRecord(operation.legendaryGroup ?? operation.data?.legendaryGroup))) {
+				|| (operation.type === "setLegendaryGroup" && (!isGroupRemoval && (!isGroupSet || operation.data?.legendaryGroup === null)))) {
 			throw new Error("The saved encounter contains an invalid statblock operation. It has not been changed.");
 		}
 		ids.add(operation.id);
@@ -258,7 +268,7 @@ export function getEncounterEffectiveMonster (instance) {
 		: instance.monster;
 }
 
-function getStatblockKey (instance) {
+export function getStatblockKey (instance) {
 	const normalize = value => Array.isArray(value) ? value.map(normalize)
 		: isRecord(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, normalize(value[key])]))
 			: value;
@@ -299,6 +309,29 @@ export function getEncounterViewGroups (state) {
 
 export function getEncounterSharedGroup (state, id) {
 	return state.groups.find(group => group.sharedTurn && (group.id === id || group.memberIds.includes(id)));
+}
+
+export function getEncounterTurnParticipants (state, id, {isEligible = instance => !instance.defeated} = {}) {
+	const group = getEncounterSharedGroup(state, id);
+	const memberIds = group ? [...group.memberIds] : state.instances.some(it => it.id === id) ? [id] : [];
+	const members = memberIds.map(memberId => state.instances.find(it => it.id === memberId)).filter(Boolean);
+	const names = new Set(members.map(it => it.customGroup));
+	const customGroupName = names.size === 1 ? members[0]?.customGroup ?? null : null;
+	const mode = customGroupName ? state.groupMeta[customGroupName]?.turnMode : null;
+	return {
+		entryId: group?.id ?? id,
+		memberIds: members.map(it => it.id),
+		eligibleMemberIds: members.filter(isEligible).map(it => it.id),
+		customGroupName,
+		subgroupId: group && mode === "subgroups" ? group.id : null,
+		mode: group ? mode === "subgroups" ? "subgroups" : "shared" : "individual",
+		initiative: group ? group.initiative : members[0]?.initiative ?? null,
+	};
+}
+
+export function getEncounterAreMembersCompatible (state, ids) {
+	const members = ids.map(id => state.instances.find(it => it.id === id));
+	return members.length > 0 && members.every(it => it && it.kind !== "party" && getStatblockKey(it) === getStatblockKey(members[0]));
 }
 
 export function getEncounterCompatibleGroups (state, id) {
@@ -501,6 +534,7 @@ export class EncounterWorkspaceState {
 	static _normalizeV8 (state) {
 		const ids = new Set(state.instances.map(it => it.id));
 		state.instances.forEach(instance => {
+			if (instance.hp.current !== 0 || instance.defeated || (instance.minionRuling && !getEncounterIsMinion(getEncounterEffectiveMonster(instance)))) instance.minionRuling = null;
 			const conditions = new Set(instance.conditions.map(getNpcTrackerCanonicalConditionName));
 			instance.conditionDetails = Object.fromEntries(Object.entries(instance.conditionDetails)
 				.filter(([name]) => conditions.has(getNpcTrackerCanonicalConditionName(name))));
@@ -633,7 +667,7 @@ export class EncounterWorkspaceState {
 	static withSharedTurn (state, {groupId, isShared, total = null}) {
 		const group = state.groups.find(it => it.id === groupId);
 		if (!group) throw new Error("This encounter group no longer exists.");
-		if (isShared && !Number.isSafeInteger(total)) throw new Error("Choose or roll a whole-number group initiative.");
+		if (isShared && total !== null && !Number.isSafeInteger(total)) throw new Error("Choose or roll a whole-number group initiative.");
 		return this.validate({
 			...state,
 			groups: state.groups.map(it => it === group ? {...it, sharedTurn: isShared, initiative: isShared ? total : null} : it),
@@ -673,7 +707,7 @@ export class EncounterWorkspaceState {
 			if (JSON.stringify(operations) === JSON.stringify(prior)) return instance;
 			validateEncounterStatblockOperations(instance.monster, operations);
 			const after = BestiaryQuickActionsEngine.applyOperations({monster: instance.monster, operations});
-			const hpChanged = !Object.is(before.hp?.average, after.hp?.average);
+			const hpChanged = !Object.is(getEncounterFixedHp(before), getEncounterFixedHp(after));
 			changedIds.push(instance.id);
 			if (hpChanged) resetHpIds.push(instance.id);
 			return {
@@ -717,14 +751,7 @@ export class EncounterWorkspaceState {
 			if (!targets.has(instance.id)) continue;
 			const current = getEncounterEffectiveMonster(instance);
 			let reason = null;
-			const typeTags = typeof current.type === "object" && Array.isArray(current.type?.tags)
-				? current.type.tags
-				: [];
-			if (operation.type === "minion" && (
-				instance.statblockOperations.some(it => it.type === "minion")
-				|| typeTags.some(tag => `${typeof tag === "object" ? tag.tag : tag}`.toLowerCase() === "minion")
-				|| (Array.isArray(current.trait) && current.trait.some(it => it.name?.toLowerCase() === "minion"))
-			)) reason = "already a minion";
+			if (operation.type === "minion" && getEncounterIsMinion(current)) reason = "already a minion";
 			if (operation.type === "applyAreaTrait" && instance.statblockOperations.some(it =>
 				it.type === "applyAreaTrait" && it.sourceUid === operation.sourceUid)) reason = "area trait already applied";
 			if (operation.type === "addEntry" && current[operation.data?.section]?.some(it =>
@@ -907,10 +934,14 @@ export class EncounterWorkspaceState {
 				: instance),
 		});
 	}
-	static withHpOperation (state, {operation, targetIds = state.selectedIds}) {
+	static withHpOperation (state, {operation, targetIds = state.selectedIds, damageContext, source, decisions, getExtraDefenses}) {
 		const {eligibleIds, skippedIds: missingIds} = getEncounterEffectTargets(state, {targetIds});
 		if (!["delta", "set"].includes(operation?.mode) || !Number.isSafeInteger(operation.value)) {
 			throw new Error("Choose a valid whole-number HP operation.");
+		}
+		if (damageContext != null) {
+			if (operation.mode !== "delta" || operation.value > 0) throw new Error("Damage needs a non-positive HP delta.");
+			return this._withDamage(state, {amount: -operation.value, damageType: null, targetIds, damageContext, source, decisions, getExtraDefenses});
 		}
 		const selected = new Set(eligibleIds);
 		const changedIds = [];
@@ -935,10 +966,17 @@ export class EncounterWorkspaceState {
 		return {state: next, changedIds, skippedIds, snapshots};
 	}
 
-	static withTypedDamage (state, {amount, damageType, source, decisions = {}, targetIds = state.selectedIds, getExtraDefenses = null}) {
+	static withTypedDamage (state, options) {
+		getEncounterDamageForMonster(options);
+		return this._withDamage(state, options);
+	}
+
+	static _withDamage (state, {amount, damageType, source = "unspecified", damageContext, decisions = {}, targetIds = state.selectedIds, getExtraDefenses = null}) {
 		const {eligibleIds} = getEncounterEffectTargets(state, {targetIds});
 		if (!decisions || typeof decisions !== "object" || Array.isArray(decisions)) throw new Error("Damage defense decisions must be explicit.");
-		getEncounterDamageForMonster({amount, damageType, source});
+		getEncounterDamageContext(damageContext, source);
+		if (!Number.isSafeInteger(amount) || amount < 0) throw new Error("Enter a non-negative whole-number damage amount.");
+		if (damageType) getEncounterDamageForMonster({amount, damageType, source});
 		const selected = new Set(eligibleIds);
 		const changedIds = [];
 		const skippedIds = [];
@@ -951,27 +989,35 @@ export class EncounterWorkspaceState {
 				skippedIds.push(instance.id);
 				return instance;
 			}
-			const calculation = getEncounterDamageForMonster({
-				monster: getEncounterEffectiveMonster(instance),
+			const monster = getEncounterEffectiveMonster(instance);
+			const targetDecisions = Object.hasOwn(decisions, instance.id) ? decisions[instance.id] : {};
+			const calculation = damageType ? getEncounterDamageForMonster({
+				monster,
 				amount,
 				damageType,
 				source,
-				decisions: Object.hasOwn(decisions, instance.id) ? decisions[instance.id] : {},
+				decisions: targetDecisions,
 				extraDefenses: getExtraDefenses ? getExtraDefenses(instance, damageType) : null,
-			});
+			}) : {damage: amount, defenses: {}, unresolved: []};
 			if (calculation.unresolved.length) {
 				unresolved.push(...calculation.unresolved.map(defense => ({id: instance.id, ...defense})));
 				return instance;
 			}
+			const policy = getEncounterMinionDamageOutcome({monster, hp: instance.hp, damage: calculation.damage, damageContext, source, decisions: targetDecisions});
+			if (policy.unresolved.length) {
+				unresolved.push(...policy.unresolved.map(defense => ({id: instance.id, ...defense})));
+				return instance;
+			}
 			const hp = getNpcTrackerHpAfterOperation({
 				hp: instance.hp,
-				operation: {mode: "delta", value: -calculation.damage},
+				operation: {mode: "delta", value: -policy.damage},
 			});
+			if (policy.minionDefeated) hp.current = 0;
 			validateHp(hp);
-			const concentrationDc = instance.resources?.concentration.active && calculation.damage
-				? Math.max(10, Math.floor(calculation.damage / 2))
+			const concentrationDc = instance.resources?.concentration.active && policy.damage
+				? Math.max(10, Math.floor(policy.damage / 2))
 				: null;
-			results.push({id: instance.id, damage: calculation.damage, defenses: calculation.defenses, before: {...instance.hp}, after: hp, concentrationDc});
+			results.push({id: instance.id, damage: policy.damage, adjustedDamage: calculation.damage, damageContext: policy.damageContext, minionDefeated: policy.minionDefeated, defenses: calculation.defenses, before: {...instance.hp}, after: hp, concentrationDc});
 			if (Object.keys(hp).every(prop => hp[prop] === instance.hp[prop])) return instance;
 			changedIds.push(instance.id);
 			snapshots.push({id: instance.id, before: {...instance.hp}, after: hp});
@@ -1018,7 +1064,8 @@ export class EncounterWorkspaceState {
 			if (group) {
 				if (seen.has(group.id)) return [];
 				seen.add(group.id);
-				return [{entry: {id: group.id, initiative: group.initiative, memberIds: group.memberIds}, order}];
+				const tieOrder = Math.min(...group.memberIds.map(id => state.instances.find(it => it.id === id)?.tieOrder ?? 0));
+				return [{entry: {id: group.id, initiative: group.initiative, memberIds: [...group.memberIds], tieOrder}, order}];
 			}
 			return [{entry: instance, order}];
 		});
@@ -1123,6 +1170,15 @@ export class EncounterWorkspaceState {
 	}
 
 	static withTurn (state, action) {
+		if (action?.type === "jump") {
+			if (!state.turn.round) throw new Error("Start combat before jumping to a turn.");
+			const target = getEncounterTurnParticipants(state, action.id, {isEligible: action.isEligible});
+			if (!target.memberIds.length || target.initiative == null || !target.eligibleMemberIds.length) {
+				throw new Error("Choose a creature with initiative that can still take a turn.");
+			}
+			if (state.turn.activeId === target.entryId) return state;
+			return this.validate({...state, turn: {...state.turn, activeId: target.entryId}});
+		}
 		if (action === "reset") return this.validate({...state, turn: {round: 0, activeId: null}});
 		const order = this.getInitiativeOrder(state);
 		if (!order.length) throw new Error("Enter or roll initiative before starting turns.");

@@ -135,7 +135,7 @@ export function buildCraftingGraph (materials, recipes, report) {
 				// Not every `Crafting` target is a craftable we model (many point at DMG items)
 				ref.isExternal = true;
 				if (!material.usedInRecipes.some(it => it.uid === refUid)) {
-					material.usedInRecipes.push({name: ref.name, source: ref.source, uid: refUid, isExternal: true});
+					material.usedInRecipes.push({name: ref.name, source: ref.source, uid: refUid, isExternal: true, ...(ref.displayText ? {displayText: ref.displayText} : {})});
 				}
 				continue;
 			}

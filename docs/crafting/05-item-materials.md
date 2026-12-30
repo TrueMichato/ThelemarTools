@@ -29,17 +29,19 @@ homebrew/TravelersGuidetoThelemar.json  ──┬──▶ brew merge ──▶ 
                                                     │
                                               npm run gen:crafting
                                                     │
-                                              data/crafting.json ──▶ crafting.html
+                                                    ├──▶ data/crafting.json ──▶ crafting.html
+                                                    └──▶ data/generated/gendata-item-materials.json
+                                                               └──▶ character sheet startup
 ```
 
-> `data/crafting.json` is **generated — never hand-edit it.** Correct a material in the
-> TGTT brew file and re-run `npm run gen:crafting`.
+> Both files are **generated — never hand-edit them.** Correct a material in the TGTT
+> brew file and re-run `npm run gen:crafting`.
 
 ### The duplicate-entity trap
 
 Because `itemMaterial` is registered in `PAGE_TO_PROPS[PG_CRAFTING]`, an installed TGTT
-brew **also** surfaces its materials on the crafting page — on top of the generated copy.
-Users with the brew saw all 128 materials twice.
+brew **also** supplies its materials to the crafting page — on top of the generated copy.
+Without deduplication, users with the brew would see each material twice.
 
 `CraftingPage._addData()` overrides `ListPage._addData` and dedupes by lowercased
 `name|source` across every prop before delegating. Generated data loads first and wins.
@@ -81,9 +83,9 @@ fake-warning; unpublished draft details are not part of the catalog.
 Run `npm run test:materials` after changing the TGTT material catalog. The checker compares all
 47 recipe-backed constructed materials with the reviewed outputs and recipe descriptions in
 `tools/config/alloy_recipes.yaml`, requires an explicit reason for each legacy waiver, verifies
-the generated crafting copy, and keeps the four site-only records out of the equipment picker.
+both generated catalog copies, and keeps the four site-only records out of equipment pickers.
 The manifest contains only finalized material data; Red Mercury's private draft rules are not
-included. The pre-commit hook runs the catalog check when the source, generated data, or
+included. The pre-commit hook runs the catalog check when the source, either generated copy, or
 manifest changes.
 
 ## Rendering

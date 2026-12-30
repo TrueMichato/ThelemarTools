@@ -862,10 +862,16 @@ without maintaining a second character sheet or removing capabilities.
 
 **Fixed (mobile Manager parity pass):**
 
-- **First run is productive and honest.** With no current character, mobile
-  replaces populated status/navigation chrome with direct Create Character and
-  Import Character actions delegated to the real Manager controls. It no longer
-  presents default AC/HP as if a character existed.
+- **First visit.** A plain visit [reopens the last character used in this
+  browser](04-state-management.md#character-drafts-roster-persistence-and-deletion)
+  by default. Turn off **Reopen my last character** in **Characters**, on the start screen or in
+  **More → Settings**. An untouched startup draft shows **Not saved yet** and
+  offers **Create character** (guided builder), **Import file**, and **Start
+  with a blank sheet** (Overview). **Resume** opens the most recently saved
+  character in this browser, even at level zero. Use the quick selector or
+  search by name or class in **Characters** for other saves. Phones hide the empty sheet until you choose; desktop keeps it
+  editable. Cancelling import leaves the draft and choices intact. A failed
+  save keeps the edited sheet open and shows **Save failed**.
 - **The fifth primary destination is capability-aware.** Spells, Powers, or
   Abilities fills the capability slot according to live tab availability.
   Every other available authored destination remains in More, and More rebuilds

@@ -223,15 +223,16 @@ describe("TGTT Time Domain mechanics", () => {
 			expect(state.getAppearance("age")).toBe("52");
 		});
 
-		it("rest undo restores the age captured before a Temporal Mastery shift", () => {
+		it("rest undo restores the age captured before a Temporal Mastery shift", async () => {
 			const rest = Object.create(CharacterSheetRest.prototype);
 			rest._state = state;
-			rest._page = {saveCharacter: () => {}, renderCharacter: () => {}, _lastRestSnapshot: null};
+			rest._page = {saveCharacter: () => true, renderCharacter: () => {}, _lastRestSnapshot: null};
 			state.setAppearance("age", "42");
-			rest._captureRestSnapshot("long");
+			const snapshot = rest._captureRestSnapshot("long");
 			state.adjustAge(1);
 			expect(state.getAppearance("age")).toBe("43");
-			expect(rest._onUndoRest()).toBe(true);
+			rest._sealRestSnapshot(snapshot);
+			expect(await rest._onUndoRest()).toBe(true);
 			expect(state.getAppearance("age")).toBe("42");
 		});
 	});

@@ -3,6 +3,7 @@
  * Handles attacks, weapons, and combat-related actions
  */
 import {CharacterSheetModal} from "./charactersheet-modal.js";
+import {getAttackMode, getD20Sources, getInitiativeModifiers, getInitiativeRoll, getSpellAttackRoll, isStandardWeaponAttack, replaceLowerD20, rollAttackBonusDice, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
 import {renderStrainTracker, renderActiveManifestations} from "./charactersheet-psionics-ui.js";
 
 const {e_, ee} = /** @type {*} */ (globalThis);
@@ -598,7 +599,7 @@ class CharacterSheetCombat {
 		document.getElementById("charsheet-btn-add-method")?.addEventListener("click", () => this._showMethodPicker());
 
 		// Add condition button in combat tab
-		document.getElementById("charsheet-combat-add-condition")?.addEventListener("click", () => this._onAddCondition());
+		document.getElementById("charsheet-combat-add-condition")?.addEventListener("click", event => this._onAddCondition(event.currentTarget));
 		document.getElementById("charsheet-combat-efa-cannon-create")?.addEventListener("click", (event) => {
 			void this._pShowEfaEldritchCannonCreationModal(event.currentTarget);
 		});
@@ -607,9 +608,9 @@ class CharacterSheetCombat {
 	/**
 	 * Add a condition from the combat tab
 	 */
-	async _onAddCondition () {
+	async _onAddCondition (focusRestoreTarget = null) {
 		// Delegate to main page's add condition method
-		await this._page._onAddCondition?.();
+		await this._page._onAddCondition?.(focusRestoreTarget);
 		// Sync the combat tab
 		this.renderCombatConditions();
 		this.renderCombatEffects();
@@ -1447,7 +1448,8 @@ class CharacterSheetCombat {
 		// Determine attack type for advantage/disadvantage matching.
 		// Honor an explicit ranged flag first (active-state / spell attacks set isRanged:true
 		// with a plain "60 ft." range that the heuristic below would otherwise read as melee).
-		const {isMelee} = this._getAttackRollKind(attack);
+		const classification = this._state.getAttackClassification?.(attack);
+		const {isMelee} = classification || this._getAttackRollKind(attack);
 		let abilityResolution = this._state.getWeaponAbilityResolution?.(attack) || {
 			modifier: this._state.getWeaponAbilityMod(attack),
 			ability: this._resolveAttackAbilityKey(attack, isMelee),
@@ -1455,7 +1457,8 @@ class CharacterSheetCombat {
 		};
 		const abilityUsed = abilityResolution.ability;
 		const attackType = `attack:${isMelee ? "melee" : "ranged"}:${abilityUsed}`;
-		const conditionalProbe = this._state.aggregateModifiers?.(attackType) || {};
+		const isWeaponAttack = isStandardWeaponAttack(attack, classification);
+		const conditionalProbe = this._state.aggregateModifiers?.(attackType, {isWeaponAttack}) || {};
 		let appliedConditionalIds = new Set();
 		let appliedConditionals = [];
 		if (conditionalProbe.conditionalsAvailable?.length) {
@@ -1468,7 +1471,7 @@ class CharacterSheetCombat {
 			appliedConditionals = picked?.applied || [];
 		}
 		const conditionalAggregate = appliedConditionalIds.size
-			? this._state.aggregateModifiers(attackType, {appliedConditionalIds})
+			? this._state.aggregateModifiers(attackType, {appliedConditionalIds, isWeaponAttack})
 			: conditionalProbe;
 
 		// Check for advantage/disadvantage from active states and conditions. The
@@ -1476,29 +1479,25 @@ class CharacterSheetCombat {
 		// "attack" effect from this specific query, so we must NOT also query a bare
 		// "attack" — doing so would wrongly bubble a SPECIFIC effect (e.g. Reckless's
 		// "attack:melee:str") onto every roll, granting advantage to ranged attacks.
-		let stateMode;
 		const pendingAttackStates = (this._state.getPendingAttackRiders?.() || [])
 			.filter(rider => rider.qualifier !== "nextAttackAction" || !attack.isSpell);
-		const maneuverAdvantage = !!this._pendingBattleMasterAttackAdvantage;
-		const shadowTargetAdvantage = !!this._shadowKnightDarkTarget && !!attack.isManifestShadowWeapon;
-		const pendingAttackAdvantage = pendingAttackStates.some(state => state.advantage);
+		const advantageSources = pendingAttackStates.filter(rider => rider.advantage).map(rider => rider.source);
+		if (this._pendingBattleMasterAttackAdvantage) advantageSources.push("Battle Master maneuver");
+		if (this._shadowKnightDarkTarget && attack.isManifestShadowWeapon) advantageSources.push("Shadow Knight");
+		if (summonedBenefits?.targetLightAdvantage && (
+			opts.targetInDimLightOrDarkness ?? !!this._summonedWeaponDimTargets?.has(attack.sourceItem?.id)
+		)) advantageSources.push("Dim light or darkness");
 		const barbarian = this._getBrutalStrikeBarbarian();
-		const stateAdvantage = this._state.hasAdvantageFromStatesForAttack?.(attack, attackType) ??
-			this._state.hasAdvantageFromStates?.(attackType);
-		const hasAdvantage = stateAdvantage
-			|| conditionalAggregate.advantage
-			|| maneuverAdvantage
-			|| shadowTargetAdvantage
-			|| (summonedBenefits?.targetLightAdvantage && (
-				opts.targetInDimLightOrDarkness ?? !!this._summonedWeaponDimTargets?.has(attack.sourceItem?.id)
-			))
-			|| pendingAttackAdvantage;
 		const resoluteWeaponDisadvantage = this._state.isStateTypeActive?.("resoluteStance") && !attack.isSpell;
-		const hasDisadvantage = this._state.hasDisadvantageFromStates?.(attackType)
-			|| conditionalAggregate.disadvantage
-			|| resoluteWeaponDisadvantage;
-		if (hasAdvantage && !hasDisadvantage) stateMode = "advantage";
-		else if (hasDisadvantage && !hasAdvantage) stateMode = "disadvantage";
+		const sources = getD20Sources(this._state, attackType, {
+			event,
+			attack,
+			aggregate: conditionalAggregate,
+			advantage: advantageSources.length > 0,
+			disadvantage: resoluteWeaponDisadvantage,
+			explain: true,
+		});
+		const {stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage} = sources;
 		const isBrutalRequested = opts.brutalStrike === true;
 		const brutalDescriptor = isBrutalRequested && ["XPHB", "TGTT"].includes(barbarian?.source)
 			? this._getBrutalStrikeReceipt()
@@ -1513,13 +1512,11 @@ class CharacterSheetCombat {
 			&& abilityUsed === "str"
 			&& (this._state.isStateTypeActive?.("recklessAttack") || opts.activateRecklessOnCommit)
 			&& !hasDisadvantage
-			&& !event?.ctrlKey
-			&& !event?.metaKey
 			&& !brutalUsed;
 		if (isBrutalRequested && !isBrutalEligible) {
 			const reason = brutalUsed
 				? "already used this turn"
-				: hasDisadvantage || event?.ctrlKey || event?.metaKey
+				: hasDisadvantage
 					? "a Disadvantage source is present"
 					: "this attack does not qualify";
 			JqueryUtil.doToast({type: "warning", content: `Brutal Strike unavailable: ${reason}. No attack rolled; Reckless Attack unchanged.`});
@@ -1592,11 +1589,9 @@ class CharacterSheetCombat {
 		// Brutal Strike alone removes every Advantage source before the roll.
 		let rollResult;
 		try {
-			rollResult = this._page.rollD20(brutalReceipt
-				? {mode: "normal", isAttack: true}
-				: isBrutalRequested || event?.shiftKey || event?.ctrlKey || event?.metaKey
-					? {event, stateAdvantage: !!hasAdvantage, stateDisadvantage: !!hasDisadvantage, isAttack: true}
-					: {event, mode: stateMode, isAttack: true});
+			const mode = brutalReceipt ? "normal" : CharacterSheetClassUtils.resolveD20Mode(sources);
+			const preventAdvantage = !!brutalReceipt || sources.preventAdvantage || (hasAdvantage && hasDisadvantage);
+			rollResult = this._page.rollD20({mode, isAttack: true, preventAdvantage});
 		} catch (error) {
 			if (brutalReceipt) this._state.rollbackTurnReceipt(brutalReceipt);
 			throw error;
@@ -1607,11 +1602,30 @@ class CharacterSheetCombat {
 		this._pendingBrutalStrike = null;
 		this._dismissPostAttackOffer();
 		this._pendingBattleMasterAttackAdvantage = false;
-		const stateDice = this._page._rollStateDiceBonuses?.(attackType) || null;
-		const stateDiceTotal = stateDice?.total || 0;
+		const bonusDice = rollAttackBonusDice(this._page, attackType, isWeaponAttack ? appliedConditionals : []);
 		const flatRollModifier = totalBonus - exhaustionPenalty;
-		const rollModifier = flatRollModifier + stateDiceTotal;
+		const rollModifier = flatRollModifier + bonusDice.total;
 		const total = rollResult.roll + rollModifier;
+		for (const source of advantageSources) sources.modeSources?.push({effect: "advantage", source});
+		if (resoluteWeaponDisadvantage) sources.modeSources?.push({effect: "disadvantage", source: "Resolute Stance"});
+		if (brutalReceipt) sources.modeSources?.push({effect: "removeAdvantage", source: "Brutal Strike"});
+		const localAdjustments = (localContribution.parts || []).map(({label, value}) => ({name: label, value}));
+		if (extraBonusValue) localAdjustments.push({name: extraBonus.label, value: extraBonusValue});
+		if (ammoAttackBonus) localAdjustments.push({name: selectedAmmo.name, value: ammoAttackBonus});
+		const receipt = this._page.getAttackRollReceipt?.({
+			attack,
+			attackBreakdown,
+			attackType,
+			mode: rollResult.mode,
+			modeSources: sources.modeSources,
+			flatRollModifier,
+			exhaustionPenalty,
+			probe: conditionalProbe,
+			appliedConditionalIds,
+			appliedConditionals,
+			bonusDice,
+			localAdjustments,
+		});
 
 		// Check for crit/fumble
 		const critRange = this._state.getCriticalRange?.({attack}) || 20;
@@ -1628,16 +1642,14 @@ class CharacterSheetCombat {
 			resultClass = "charsheet__dice-result-total--fumble";
 			resultNote = "Critical Miss!";
 		}
-		const conditionalNote = this._page._formatAppliedConditionalsNote?.(appliedConditionals);
+		const conditionalNote = this._page._formatAppliedConditionalsNote?.(appliedConditionals, {asSelection: !!receipt?.explanation});
 		if (conditionalNote) resultNote = resultNote ? `${resultNote}\n${conditionalNote}` : conditionalNote;
 
 		// Build state effect label for display
-		const gestureCancelled = rollResult.mode === "normal"
-			&& (hasAdvantage || event?.shiftKey)
-			&& (hasDisadvantage || event?.ctrlKey || event?.metaKey);
+		const gestureCancelled = hasAdvantage && hasDisadvantage;
 		const stateEffectLabel = brutalReceipt
 			? " (Brutal Strike: all Advantage forgone)"
-			: gestureCancelled ? " (adv+disadv cancel)" : this._getStateEffectLabel(hasAdvantage, hasDisadvantage);
+			: gestureCancelled ? " (adv+disadv cancel)" : receipt?.explanation ? "" : this._getStateEffectLabel(hasAdvantage, hasDisadvantage);
 		// Always-on prose riders ride the roll title so the player is reminded at the
 		// moment the roll resolves (e.g. "ignores half cover" on a ranged coin attack).
 		const riderNotes = this._state.getAttackRiderNotes?.(attack) || [];
@@ -1671,7 +1683,7 @@ class CharacterSheetCombat {
 
 		// Show result
 		const modeLabel = this._page.getModeLabel(rollResult.mode);
-		const diceBonusStr = stateDice?.breakdownStr ? ` ${stateDice.breakdownStr}` : "";
+		const diceBonusStr = bonusDice.breakdownStr ? ` ${bonusDice.breakdownStr}` : "";
 		const rollBreakdown = `${this._page.formatD20Breakdown(rollResult, totalBonus, exhaustionStr)}${diceBonusStr}`;
 		void this._page.pAnimateD20?.(rollResult);
 		const resultEl = this._page.showDiceResult({
@@ -1682,6 +1694,7 @@ class CharacterSheetCombat {
 			resultClass,
 			resultNote: resultNote,
 			subtitle: rollBreakdown,
+			...receipt,
 		});
 		const rollFollowup = CharacterSheetModal.buildRollFollowup({
 			label: `${attack.name} Attack`,
@@ -1775,7 +1788,7 @@ class CharacterSheetCombat {
 			totalBonus,
 			flatRollModifier,
 			rollModifier,
-			stateDice,
+			bonusDice,
 			rollFollowup,
 			isCrit: rollResult.roll >= critRange,
 			isNat20: rollResult.roll === 20,
@@ -1998,7 +2011,7 @@ class CharacterSheetCombat {
 	 * character's spell attack bonus instead of a weapon's.
 	 * @param {*} event - The triggering click/keyboard event (for shift/ctrl modifiers).
 	 */
-	_rollSpellAttack (event) {
+	async _rollSpellAttack (event) {
 		const info = this._getSpellAttackRollInfo();
 		if (info.gambler) {
 			JqueryUtil?.doToast?.({type: "info", content: "Spell attacks use a dice formula — roll it from the spell entry."});
@@ -2015,21 +2028,21 @@ class CharacterSheetCombat {
 		// generic "attack" effect (e.g. Bless) from this query, so we must NOT also
 		// query a bare "attack" — that would wrongly bubble a SPECIFIC effect (e.g.
 		// Reckless Attack's "attack:melee:str") onto spell-attack rolls.
-		const hasAdvantage = this._state.hasAdvantageFromStates?.("attack:spell");
-		const hasDisadvantage = this._state.hasDisadvantageFromStates?.("attack:spell");
-		let stateMode;
-		if (hasAdvantage && !hasDisadvantage) stateMode = "advantage";
-		else if (hasDisadvantage && !hasAdvantage) stateMode = "disadvantage";
+		const probe = this._state.aggregateModifiers?.("attack:spell");
+		const picked = probe?.conditionalsAvailable?.length
+			? await this._page._pPickConditionalModifiers({rollLabel: "Spell Attack", conditionalsAvailable: probe.conditionalsAvailable})
+			: null;
+		if (picked?.cancelled) return;
+		const {mode, stateAdvantage, stateDisadvantage, conditionalBonus, penalty: exhaustionPenalty} = getSpellAttackRoll(this._state, event, probe, picked);
 
 		// Numeric "+N to attacks" bonuses from active states (generic + spell-specific).
 		const stateAttackBonus = (this._state.getBonusFromStates?.("attack") || 0)
 			+ (this._state.getBonusFromStates?.("attack:spell") || 0);
-		const totalBonus = info.bonus + stateAttackBonus;
-		const exhaustionPenalty = this._state._getExhaustionD20Penalty?.() || 0;
+		const totalBonus = info.bonus + stateAttackBonus + conditionalBonus;
 
 		// Spell attacks ARE attacks: pass isAttack so the Thelemar Nat1/Nat20 ±5
 		// check/save rule does not leak into the breakdown.
-		const rollResult = this._page.rollD20({event, mode: stateMode, isAttack: true});
+		const rollResult = this._page.rollD20({mode, isAttack: true});
 		const stateDice = this._page._rollStateDiceBonuses?.("attack:spell") || null;
 		const stateDiceTotal = stateDice?.total || 0;
 		const rollModifier = totalBonus - exhaustionPenalty + stateDiceTotal;
@@ -2049,7 +2062,7 @@ class CharacterSheetCombat {
 			resultNote = "Critical Miss!";
 		}
 
-		const stateEffectLabel = this._getStateEffectLabel(hasAdvantage, hasDisadvantage);
+		const stateEffectLabel = this._getStateEffectLabel(stateAdvantage, stateDisadvantage);
 		const modeLabel = this._page.getModeLabel(rollResult.mode);
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
 		const diceBonusStr = stateDice?.breakdownStr ? ` ${stateDice.breakdownStr}` : "";
@@ -2409,11 +2422,12 @@ class CharacterSheetCombat {
 	 *
 	 * @param {Array<{id, name, material, spec}>} candidates
 	 */
-	async pResolveMaterialInstability (candidates, {rollFollowup = null} = {}) {
+	async pResolveMaterialInstability (candidates, {rollFollowup = null, isDamageIntake = false} = {}) {
 		if (!candidates?.length) return false;
 
 		let applied = false;
 		for (const cand of candidates) {
+			const context = isDamageIntake ? this._page._getConcentrationContext() : this._page._getResourceActionOwner?.();
 			const effect = cand.spec?.effect || {};
 			const isDamage = effect.type === "selfDamage";
 			const what = isDamage
@@ -2427,13 +2441,17 @@ class CharacterSheetCombat {
 				textNo: "Skip",
 				rollFollowup,
 			});
+			if (context && !context.isCurrent()) return applied;
 			if (!isConfirm) continue;
 
-			applied = true;
 			if (isDamage) {
 				const roll = await Renderer.dice.pRoll2(effect.damage, {isUser: false, name: `${cand.material.name} backlash`}, {isResultUsed: true});
+				if (context && !context.isCurrent()) return applied;
 				const amount = Math.max(0, Number(roll) || 0);
-				this._state.takeDamage(amount, {damageType: effect.damageType});
+				if (isDamageIntake) {
+					if (amount) await this._page._pApplyDamage(amount, {damageType: effect.damageType, isMaterialReaction: true});
+					if (!context.owner.isCurrent()) return true;
+				} else this._state.takeDamage(amount, {damageType: effect.damageType});
 				JqueryUtil.doToast({type: "warning", content: `${cand.material.name}: ${amount} ${effect.damageType} damage to you`});
 			} else if (effect.type === "save") {
 				const abil = Parser.attAbvToFull?.(effect.ability) || String(effect.ability || "").toUpperCase();
@@ -2443,7 +2461,8 @@ class CharacterSheetCombat {
 				});
 			}
 
-			this._page.renderCharacter?.();
+			applied = true;
+			if (!isDamageIntake) this._page.renderCharacter?.();
 		}
 		return applied;
 	}
@@ -2747,8 +2766,8 @@ class CharacterSheetCombat {
 	 */
 	async _pOfferFortuneIntervention (ctx) {
 		const flatRollModifier = ctx.flatRollModifier ?? ctx.rollModifier ?? ctx.totalBonus ?? 0;
-		const rollModifier = ctx.rollModifier ?? flatRollModifier + (ctx.stateDice?.total || 0);
-		const diceBonusStr = ctx.stateDice?.breakdownStr ? ` ${ctx.stateDice.breakdownStr}` : "";
+		const rollModifier = ctx.rollModifier ?? flatRollModifier + (ctx.bonusDice?.total || 0);
+		const diceBonusStr = ctx.bonusDice?.breakdownStr ? ` ${ctx.bonusDice.breakdownStr}` : "";
 		const result = await this._page._pMaybeApplyFortuneIntervention?.({
 			rollResult: ctx.rollResult,
 			effectiveRoll: ctx.rollResult.roll,
@@ -2776,6 +2795,7 @@ class CharacterSheetCombat {
 
 		this._page.showDiceResult({
 			title: `${ctx.attack?.name || "Attack"} Attack (revised)`,
+			rollType: ctx.bonusDice?.modifierParts?.length ? "ATTACK" : undefined,
 			roll: result.effectiveRoll,
 			modifier: rollModifier,
 			total: newTotal,
@@ -5293,7 +5313,9 @@ class CharacterSheetCombat {
 		this._consumeActionType(actionType);
 	}
 
-	_getFeatureActionType (feature) {
+	_getFeatureActionType (feature, entry = null) {
+		if (entry?.activationInfo?.deferredDamageMaximization) return "free";
+		if (entry?.activationInfo?.interactionKind) return entry.activationInfo.activationAction;
 		const desc = feature?.description?.toLowerCase() || "";
 		if (/bonus action/i.test(desc)) return "bonus";
 		if (/reaction/i.test(desc)) return "reaction";
@@ -5492,13 +5514,15 @@ class CharacterSheetCombat {
 		return damageDie;
 	}
 
-	_rollInitiative (event) {
-		const mod = this._state.getInitiative();
+	async _rollInitiative (event) {
+		const probe = getInitiativeModifiers(this._state);
+		const picked = probe.conditionalsAvailable.length
+			? await this._page._pPickConditionalModifiers({rollLabel: "Initiative", conditionalsAvailable: probe.conditionalsAvailable})
+			: null;
+		if (picked?.cancelled) return;
+		const {mod, sources, aggregate} = getInitiativeRoll(this._state, event, probe, picked);
 		const exhaustionPenalty = this._state._getExhaustionD20Penalty?.() || 0;
-		// Consume initiative advantage/disadvantage from the modifier pipeline (Bug #4) — mirrors
-		// the primary handler in charactersheet.js. rollD20 combines this with event keys.
-		const initMode = this._state.getInitiativeRollMode?.() || {advantage: false, disadvantage: false};
-		const rollResult = this._page.rollD20({event, stateAdvantage: initMode.advantage, stateDisadvantage: initMode.disadvantage});
+		const rollResult = this._page.rollD20(sources);
 
 		// Buff dice (e.g. Gift of Alacrity's 1d8) rolled into the total.
 		const stateDiceList = this._state.getRollBonusDice?.("initiative") || this._state.getRollBonusDiceFromStates?.("initiative") || [];
@@ -5511,7 +5535,8 @@ class CharacterSheetCombat {
 		}
 
 		const maneuverBonus = this.consumeBattleMasterCheckBonus("initiative");
-		const total = rollResult.roll + mod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0) + diceTotal + (maneuverBonus?.roll || 0);
+		const modifierDice = this._page._rollModifierDiceBonuses?.(aggregate);
+		const total = rollResult.roll + mod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0) + diceTotal + (modifierDice?.total || 0) + (maneuverBonus?.roll || 0);
 
 		const modeLabel = this._page.getModeLabel(rollResult.mode);
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
@@ -5521,8 +5546,10 @@ class CharacterSheetCombat {
 			roll: rollResult.roll,
 			modifier: mod - exhaustionPenalty,
 			total,
+			resultNote: picked?.applied.length ? this._page._formatAppliedConditionalsNote(picked.applied) : "",
 			subtitle: this._page.formatD20Breakdown(rollResult, mod, exhaustionStr)
 				+ diceStr
+				+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "")
 				+ (maneuverBonus ? ` + ${maneuverBonus.roll} [${maneuverBonus.name}]` : ""),
 		});
 
@@ -5683,29 +5710,12 @@ class CharacterSheetCombat {
 				deathSaves.failures = Math.min(3, deathSaves.failures + 1);
 			}
 		} else {
-			// Roll death save. Champion Survivor's Defy Death (XPHB L18) grants advantage
-			// via `deathSave:advantage` (see `getDeathSaveRollMode()`); Thelemar's crit-roll
-			// homebrew is suppressed (isAttack: true) since death saves already hardcode
-			// their own nat-1/nat-20(+Defy Death 18-20) special cases below.
-			const deathMode = this._state.getDeathSaveRollMode?.() || {advantage: false, disadvantage: false};
-			const rollResult = this._page.rollD20({stateAdvantage: deathMode.advantage, stateDisadvantage: deathMode.disadvantage, isAttack: true});
+			const {rollResult, profBonus, penalty: exhaustionPenalty, total, subtitle, natRange} = rollDeathSave(this._page, this._state);
 			const roll = rollResult.roll;
 			void this._page.pAnimateD20?.(rollResult);
 
 			const modeLabel = this._page.getModeLabel?.(rollResult.mode) || "";
-			// C9: Disciplined Survivor adds proficiency bonus to death saves
-			const calc = this._state.getFeatureCalculations?.() || {};
-			const profBonus = calc.hasDeathSaveProficiency ? (this._state.getProficiencyBonus?.() || 0) : 0;
-			const exhaustionPenalty = this._state._getExhaustionD20Penalty?.() || 0;
-			const total = roll + profBonus - exhaustionPenalty;
 			const profNote = profBonus > 0 ? ` (+${profBonus} prof)` : "";
-			const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
-			const subtitle = this._page.formatD20Breakdown?.(rollResult, profBonus, exhaustionStr);
-
-			// Champion Survivor's Defy Death (XPHB L18): a roll of 18-20 counts as a
-			// natural 20 (regain 1 HP, stabilize). PHB/pre-18 characters keep the strict
-			// natural-20-only rule.
-			const natRange = calc.hasChampionSurvivorDefyDeath ? (calc.championSurvivorDeathSaveNatRange || 18) : 20;
 
 			if (roll >= natRange) {
 				// Natural 20 (or Defy Death's 18-20): regain 1 HP
@@ -6016,17 +6026,16 @@ class CharacterSheetCombat {
 			JqueryUtil.doToast({type: "danger", content: "Bloodlust automatically fails: move toward the nearest creature and take the Attack action against it."});
 			return;
 		}
-		const rollResult = this._page.rollD20({mode: check.advantage ? "advantage" : "normal"});
-		const total = rollResult.roll + check.bonus;
+		const {rollResult, total, breakdown} = rollFeatureSave(this._page, this._state, "wis", check.bonus, check.advantage);
 		const failed = total < check.dc;
 		this._page.showDiceResult({
-			title: `Bloodlust Wisdom Save${check.advantage ? " (Advantage)" : ""}`,
+			title: `Bloodlust Wisdom Save${this._page.getModeLabel(rollResult.mode)}`,
 			roll: rollResult.roll,
-			modifier: check.bonus,
+			modifier: total - rollResult.roll,
 			total,
 			resultClass: failed ? "charsheet__dice-result-total--fumble" : "",
 			resultNote: failed ? "Failure — attack the nearest creature." : "Success — you retain control.",
-			subtitle: this._page.formatD20Breakdown(rollResult, check.bonus),
+			subtitle: breakdown,
 		});
 	}
 
@@ -8541,7 +8550,7 @@ class CharacterSheetCombat {
 				? `${cannon.calculations.tempHpDice}+${cannon.calculations.tempHpBonus}`
 				: cannon.calculations.damageDice;
 			const effectRoll = this._rollEfaCannonFormula(effectFormula);
-			const attackRoll = cannon.form === "forceBallista" ? this._page.rollD20({isAttack: true}) : null;
+			const attackRoll = cannon.form === "forceBallista" ? this._page.rollD20({isAttack: true, mode: getAttackMode(this._state, "attack:spell")}) : null;
 			submit.disabled = true;
 			feedback.textContent = "Activating cannon…";
 			const result = await this._pCommitEfaCannonMutation(() => this._state.activateEfaEldritchCannon({
@@ -8696,7 +8705,7 @@ class CharacterSheetCombat {
 				effect: this._rollEfaCannonFormula(cannon.form === "protector"
 					? `${cannon.calculations.tempHpDice}+${cannon.calculations.tempHpBonus}`
 					: cannon.calculations.damageDice),
-				attack: cannon.form === "forceBallista" ? this._page.rollD20({isAttack: true}) : null,
+				attack: cannon.form === "forceBallista" ? this._page.rollD20({isAttack: true, mode: getAttackMode(this._state, "attack:spell")}) : null,
 			}));
 			submit.disabled = true;
 			feedback.textContent = "Activating both cannons…";
@@ -9294,8 +9303,7 @@ class CharacterSheetCombat {
 	 * Render combat actions - race/class/feat abilities that use action economy
 	 * (e.g., Aggressive, Charge, Ram, Breath Weapon, Relentless Endurance, etc.)
 	 */
-	_renderEfaArtificerTinkerActions (container) {
-		const options = this._state.getEfaArtificerTinkerOptions?.();
+	_renderEfaArtificerTinkerActions (container, options = this._state.getEfaArtificerTinkerStatus?.()) {
 		if (!options || options.classLevel < 1) return 0;
 
 		const actionAvailable = !this._state.isInCombat() || this._state.isActionTypeAvailable("action");
@@ -9406,7 +9414,8 @@ class CharacterSheetCombat {
 
 		const features = this._state.getFeatures();
 
-		// Filter for combat-relevant features that have action economy
+		// Share the lazy scan only while filtering. Card availability and clicks read live state.
+		let entries;
 		const combatActions = features.filter(f => {
 			const nameLower = f.name?.toLowerCase() || "";
 			if (this._state.isFeatureActiveForCurrentForm?.(f) === false) return false;
@@ -9452,7 +9461,7 @@ class CharacterSheetCombat {
 			// methods / metamagic are re-checked here, so this surfaces abilities by genuine
 			// classification without flooding the list with passive features.
 			const isClassifiedAbility = classificationOverride === "ability"
-				|| !!this._page?._getActivatableAbilityForFeature?.(f);
+				|| !!this._page?._getActivatableAbilityForFeature?.(f, entries ??= this._state.getActivatableFeatures?.());
 			if (isClassifiedAbility) {
 				if (CharacterSheetClassUtils.isCombatMethod(f)) return false;
 				if (f.optionalFeatureTypes?.includes("MM")) return false;
@@ -9563,7 +9572,8 @@ class CharacterSheetCombat {
 		// Get limited-use custom abilities
 		const customAbilities = this._state.getCustomAbilities?.() || [];
 		const limitedAbilities = customAbilities.filter(a => a.mode === "limited");
-		const hasEfaArtificerTinker = (this._state.getEfaArtificerTinkerOptions?.().classLevel || 0) >= 1;
+		const tinker = this._state.getEfaArtificerTinkerStatus?.();
+		const hasEfaArtificerTinker = tinker?.classLevel >= 1;
 
 		// Hide section if no combat actions or custom abilities
 		if (!combatActions.length && !limitedAbilities.length && !hasEfaArtificerTinker) {
@@ -9573,7 +9583,7 @@ class CharacterSheetCombat {
 
 		section.style.display = "";
 		container.innerHTML = "";
-		this._renderEfaArtificerTinkerActions(container);
+		this._renderEfaArtificerTinkerActions(container, tinker);
 
 		// Render class/race/feat actions first
 		for (const feature of combatActions) {
@@ -9890,9 +9900,10 @@ class CharacterSheetCombat {
 	 * reaction/combat overrides, and resolved activatable abilities all count,
 	 * while passive traits (Darkvision, ability bumps) do not. Read-only.
 	 * @param {*} feature
+	 * @param {function} [getEntries] Resolve abilities only if classification needs them.
 	 * @returns {boolean}
 	 */
-	_isActionEconomyFeature (feature) {
+	_isActionEconomyFeature (feature, getEntries) {
 		if (!feature) return false;
 		const nameLower = feature.name?.toLowerCase() || "";
 
@@ -9912,7 +9923,7 @@ class CharacterSheetCombat {
 		} catch (e) { /* defensive: never let classification abort aggregation */ }
 
 		// Resolved limited-use / boon abilities (Guided Strike, Purge Toxins, …).
-		if (this._page?._getActivatableAbilityForFeature?.(feature)) return true;
+		if (this._page?._getActivatableAbilityForFeature?.(feature, getEntries?.())) return true;
 
 		// Fall back to explicit action-economy phrasing in the feature text.
 		const text = this._resolveFeatureText(feature);
@@ -10059,9 +10070,11 @@ class CharacterSheetCombat {
 
 		// (3) Features — positive relevance test, then classify.
 		const features = this._state.getFeatures?.() || [];
+		let entries;
+		const getEntries = () => entries ??= this._state.getActivatableFeatures?.();
 		for (const feature of features) {
 			if (this._state.isFeatureActiveForCurrentForm?.(feature) === false) continue;
-			if (!this._isActionEconomyFeature(feature)) continue;
+			if (!this._isActionEconomyFeature(feature, getEntries)) continue;
 			const type = this._classifyFeatureActionType(feature);
 			// "free" costs no action; "long" takes a minute or more. Neither belongs in a
 			// panel that answers "what can I do this turn".
@@ -10499,13 +10512,16 @@ class CharacterSheetCombat {
 			JqueryUtil.doToast({type: "warning", content: `${actionLabel} already used this turn.`});
 			return false;
 		}
+		const combatTurn = this._state?.isInCombat?.() ? {
+			usage: this._state._data.actionEconomyUsage,
+			consume: type => this._consumeActionType(type),
+		} : null;
 		if (power.chargesCostMax > power.chargesCost) {
-			await this._page?._inventory?._showItemPowersModal?.(power.itemId);
+			await this._page?._inventory?._showItemPowersModal?.(power.itemId, {combatTurn});
 			return false;
 		}
-		const used = await this._page?._inventory?._pInvokeItemPower?.(power.itemId, power.id, {returnResult: true});
+		const used = await this._page?._inventory?._pInvokeItemPower?.(power.itemId, power.id, {returnResult: true, ...(combatTurn ? {combatTurn} : {})});
 		if (!used) return false;
-		if (actionType && !used?.actionConsumed) this._consumeActionType(actionType);
 		this.renderCombatItemPowers();
 		this.renderCombatActionEconomy();
 		return true;
@@ -10625,7 +10641,7 @@ class CharacterSheetCombat {
 						<span class="charsheet__combat-action-uses-recharge" title="${uses.recharge} rest">${rechargeIcon}</span>
 					</div>
 					<button class="ve-btn ve-btn-xs ve-btn-primary charsheet__combat-action-use" 
-						${!canUse ? "disabled" : ""} title="Use this ability">Use</button>
+						${!canUse ? "disabled" : ""} title="Use this ability">${this._page?._getLimitedAbilityUseLabel?.(ability) || "Use"}</button>
 				</div>
 			</div>
 		`});
@@ -10662,6 +10678,7 @@ class CharacterSheetCombat {
 			return;
 		}
 
+		if (this._page?._pUseLimitedAbility) return this._page._pUseLimitedAbility(ability.id, {combatAction: actionType});
 		if (this._state.useCustomAbility(ability.id)) {
 			this._consumeActionType(actionType);
 			this._page?._saveCurrentCharacter?.();
@@ -10675,6 +10692,7 @@ class CharacterSheetCombat {
 	 * Show a modal with ability details
 	 */
 	_showAbilityModal (ability) {
+		const owner = this._page?._getResourceActionOwner?.();
 		const uses = this._state.getCustomAbilityUsesDisplay?.(ability.id);
 		const categories = CharacterSheetState.CUSTOM_ABILITY_CATEGORIES || {};
 		const category = categories[ability.category];
@@ -10751,8 +10769,9 @@ class CharacterSheetCombat {
 		});
 
 		modal.querySelector(".charsheet__ability-modal-use").addEventListener("click", () => {
-			this._useCustomAbility(ability);
 			modal.remove();
+			if (owner && !owner.isCurrent()) return this._page._warnResourceChange();
+			this._useCustomAbility(ability);
 		});
 
 		// Close on background click
@@ -10778,22 +10797,25 @@ class CharacterSheetCombat {
 		// the runtime render still never double-counts.
 		const isSyntheticTracked = CharacterSheetState.isSyntheticTrackedResourceFeature?.(feature.name);
 		const hasUses = !isSyntheticTracked && feature.uses && feature.uses.max > 0;
-		const actionTypeKey = this._getFeatureActionType(feature);
+		const entry = this._page?._getActivatableAbilityForFeature?.(feature);
+		const actionTypeKey = this._getFeatureActionType(feature, entry);
 		const actionIsAvailable = this._isActionTypeAvailable(actionTypeKey);
-		const usesAvailable = !hasUses || feature.uses.current > 0;
+		const usesAvailable = this._page?._canUseFeature?.(feature, entry) ?? (!hasUses || feature.uses.current > 0);
 		const canUse = usesAvailable && actionIsAvailable;
 
 		// Determine action type icon
-		const desc = feature.description?.toLowerCase() || "";
 		let actionIcon = "⚔️";
 		let actionType = "Action";
-		if (/bonus action/i.test(desc)) {
+		if (entry?.activationInfo?.deferredDamageMaximization) {
+			actionIcon = "✨";
+			actionType = "On damage";
+		} else if (actionTypeKey === "bonus") {
 			actionIcon = "⚡";
 			actionType = "Bonus Action";
-		} else if (/reaction/i.test(desc)) {
+		} else if (actionTypeKey === "reaction") {
 			actionIcon = "🔄";
 			actionType = "Reaction";
-		} else if (/no action required|free/i.test(desc)) {
+		} else if (actionTypeKey === "free") {
 			actionIcon = "✨";
 			actionType = "Free";
 		}
@@ -10840,9 +10862,11 @@ class CharacterSheetCombat {
 		// Manifestation options carry `consumes: {name: "Divine Manifestation"}`) with a badge
 		// naming the pool, so the card visually communicates which resource the Use button
 		// spends. Generic and data-driven — any option using the `consumes` convention is
-		// labelled automatically. Stamina is excluded (it has its own resource surface).
-		const poolBadge = (feature.consumes?.name && feature.consumes.name !== "Stamina")
-			? `<span class="badge badge-outline-info mr-1 ve-small" title="Consumes ${feature.consumes.name}">${feature.consumes.name}</span>`
+		// labelled automatically.
+		const poolName = entry?.resource?.name || feature.consumes?.name;
+		const price = entry?.resource?.cost ?? feature.consumes?.amount ?? entry?.activationInfo?.resourceCost ?? 1;
+		const poolBadge = poolName && poolName !== feature.name
+			? `<span class="badge badge-outline-info mr-1 ve-small">${CharacterSheetClassUtils.escapeHtml(`${price} ${poolName}`)}</span>`
 			: "";
 
 		const action = e_({outer: `
@@ -10857,7 +10881,7 @@ class CharacterSheetCombat {
 				<div class="charsheet__combat-action-info">
 					<span class="badge badge-outline-secondary ve-small mr-1">${actionIcon} ${actionType}</span>
 					${usesHtml}
-					<button class="ve-btn ve-btn-xs ve-btn-primary charsheet__combat-action-use" data-action-id="${featureId}" title="${canUse ? "Use this ability" : `No ${actionType} available`}" ${canUse ? "" : "disabled"}>Use</button>
+					<button class="ve-btn ve-btn-xs ve-btn-primary charsheet__combat-action-use" data-action-id="${featureId}" title="${canUse ? "Use this ability" : usesAvailable ? `No ${actionType} available` : "Not enough uses remaining"}" ${canUse ? "" : "disabled"}>Use</button>
 				</div>
 			</div>
 		`});
@@ -10898,12 +10922,18 @@ class CharacterSheetCombat {
 	 * Use a combat action (spend a use if applicable, deduct ki/focus/stamina)
 	 */
 	async _useCombatAction (feature) {
+		if (!this._page?._pRunResourceAction || !feature.id) return this._pUseCombatActionOnce(feature, null);
+		return this._page._pRunResourceAction(`combat:${feature.id}`, owner => this._pUseCombatActionOnce(feature, owner));
+	}
+
+	async _pUseCombatActionOnce (feature, owner) {
 		try {
 			if (this._state.isFeatureActiveForCurrentForm?.(feature) === false) {
 				JqueryUtil.doToast({type: "warning", content: `${feature.name} requires its active Zodiac Form.`});
 				return;
 			}
-			const actionType = this._getFeatureActionType(feature);
+			const activatableAbility = this._page?._getActivatableAbilityForFeature?.(feature);
+			const actionType = this._getFeatureActionType(feature, activatableAbility);
 			if (!this._isActionTypeAvailable(actionType)) {
 				const actionName = actionType === "bonus" ? "Bonus Action" : actionType === "reaction" ? "Reaction" : "Action";
 				JqueryUtil.doToast({type: "warning", content: `${actionName} already used this round.`});
@@ -10923,9 +10953,9 @@ class CharacterSheetCombat {
 			// so every current and future classified ability routes here automatically. Monk
 			// abilities (Patient Defense, Flurry of Blows, Hand of Healing/Harm, Step of the Wind,
 			// Whirlpool Strike) are NOT classified activatable abilities and fall through unchanged.
-			const activatableAbility = this._page?._getActivatableAbilityForFeature?.(feature);
 			if (activatableAbility) {
-				const handled = await this._page._pUseFeatureAbility(feature);
+				const handled = await this._page._pUseFeatureAbility(feature, {combatAction: actionType});
+				if (handled?.handledByPage || (owner && !owner.isCurrent())) return handled;
 				if (handled) {
 					const isAtomicTransaction = typeof handled === "object" && Object.hasOwn(handled, "committed");
 					const isCommitted = !isAtomicTransaction || handled.committed;
@@ -10949,6 +10979,14 @@ class CharacterSheetCombat {
 				return;
 			}
 
+			const before = feature.uses?.current;
+			const isCurrent = () => {
+				if (!owner) return true;
+				if (!owner.isCurrent() || this._page.getState() !== this._state || !this._isActionTypeAvailable(actionType)) return false;
+				const live = this._state.getFeatures().find(it => it.id === feature.id);
+				return live && live.name === feature.name && live.source === feature.source
+					&& live.description === feature.description && live.uses?.current === before;
+			};
 			let combatActionEffects = feature.combatActionEffects;
 			const damageTypeChoices = combatActionEffects?.rollDice?.damageTypeChoices;
 			if (damageTypeChoices?.length) {
@@ -10959,6 +10997,7 @@ class CharacterSheetCombat {
 					isResolveItem: true,
 				});
 				if (!chosenDamageType) return;
+				if (!isCurrent()) return this._page._warnResourceChange();
 				combatActionEffects = {
 					...combatActionEffects,
 					rollDice: {...combatActionEffects.rollDice, damageType: chosenDamageType},
@@ -10985,6 +11024,7 @@ class CharacterSheetCombat {
 				? await this._pChooseVariablePointSpend(feature, variableSpendConfig)
 				: null;
 			if (variableSpendConfig && variableSpend == null) return;
+			if (!isCurrent()) return this._page._warnResourceChange();
 
 			// Hand of Healing/Harm manage their own focus cost inside their handlers
 			const selfManagedCost = nameLower === "hand of healing"
@@ -11001,6 +11041,7 @@ class CharacterSheetCombat {
 				resourceCost = 0;
 			}
 
+			const pointsBefore = resourceCost > 0 ? this._state.getKiPointsCurrent?.() : null;
 			if (resourceCost > 0) {
 				if (variableSpendConfig || kiCost > 0 || focusCost > 0) {
 					const amount = variableSpendConfig ? variableSpend : (kiCost || focusCost);
@@ -11023,21 +11064,10 @@ class CharacterSheetCombat {
 			}
 
 			// Spend a use if this feature has uses
-			if (feature.uses) {
-				feature.uses.current--;
-			}
+			if (feature.uses && feature.id) this._state.setFeatureUses(feature.id, before - 1);
+			else if (feature.uses) feature.uses.current--;
 
 			this._consumeActionType(actionType);
-
-			// Update state
-			const features = this._state.getFeatures();
-			const idx = features.findIndex(f => f.name === feature.name && f.source === feature.source);
-			if (idx >= 0 && feature.uses) {
-				features[idx].uses = feature.uses;
-				// Keep any mirrored resource (e.g. Tireless) in sync with feature uses
-				const fid = features[idx].id;
-				if (fid) this._state.setFeatureUses(fid, feature.uses.current);
-			}
 
 			// Apply combat action effects (conditions, temp HP, state activation)
 			// Sun Soul features drive their own attack/save/damage execution
@@ -11088,7 +11118,8 @@ class CharacterSheetCombat {
 				if (flurryOk === false) {
 					// User cancelled the choice modal — refund resources
 					if (resourceCost > 0) this._state.setKiPointsCurrent(this._state.getKiPointsCurrent() + resourceCost);
-					if (feature.uses) feature.uses.current++;
+					if (feature.uses && feature.id) this._state.setFeatureUses(feature.id, before);
+					else if (feature.uses) feature.uses.current++;
 					if (this._state.isInCombat?.() && actionType && this._turnActionUsage) {
 						this._turnActionUsage[actionType] = false;
 					}
@@ -11121,6 +11152,13 @@ class CharacterSheetCombat {
 				await this._showWhirlpoolStrikeModal(feature);
 			}
 
+			if (owner && (feature.uses || resourceCost > 0)) {
+				const note = [feature.name];
+				if (feature.uses) note.push(`${before} → ${before - 1}`);
+				if (resourceCost > 0) note.push(`${variableSpendConfig?.resourceName || (kiCost ? "Ki" : "Focus")} ${pointsBefore} → ${pointsBefore - resourceCost}`);
+				await this._page._pFinishResourceAction(owner, note.join(" · "));
+				return {committed: true, handledByPage: true};
+			}
 			// Re-render
 			this.renderCombatActions();
 			this.renderCombatResources();
@@ -11277,16 +11315,21 @@ class CharacterSheetCombat {
 		if (type === "attack") {
 			const bonus = diceConfig.attackBonus || 0;
 			const critRange = diceConfig.critRange || 20;
-			const mode = diceConfig.mode || "normal";
-			const result = this._page.rollD20?.({mode}) || {roll: 10, roll1: 10, roll2: 10, mode};
-			const total = result.roll + bonus;
+			const mode = getAttackMode(this._state, diceConfig.attackType || "attack:feature", {
+				advantage: diceConfig.mode === "advantage",
+				disadvantage: diceConfig.mode === "disadvantage",
+				event: diceConfig.event,
+			});
+			const result = this._page.rollD20({mode, isAttack: true});
+			const penalty = this._state._getExhaustionD20Penalty?.() || 0;
+			const total = result.roll + bonus - penalty;
 			const bonusStr = bonus >= 0 ? `+${bonus}` : `${bonus}`;
 			const modeNote = mode !== "normal" ? ` (${mode})` : "";
 			void this._page.pAnimateD20?.(result);
 			this._page._showDiceResult?.(
 				`${feature.name} — Attack Roll`,
 				total,
-				`d20(${result.roll}) ${bonusStr}${modeNote}`,
+				this._page.formatD20Breakdown?.(result, bonus, penalty ? ` - ${penalty} (exhaustion)` : "") || `d20(${result.roll}) ${bonusStr}${modeNote}`,
 				result.roll >= critRange ? "charsheet__dice-crit" : result.roll === 1 ? "charsheet__dice-fumble" : "",
 			);
 			return {type: "attack", total, roll: result.roll, isCritical: result.roll >= critRange, isNat20: result.roll === 20, isNat1: result.roll === 1};
@@ -11496,7 +11539,7 @@ class CharacterSheetCombat {
 		// melee-scoped contributions — a ranged-only modifier (Archery) must never
 		// buff Flurry of Blows.
 		const attackBreakdown = this._state.getAttackBonusBreakdown?.(unarmedStrike);
-		const totalBonus = attackBreakdown?.total || 0;
+		const totalBonus = (attackBreakdown?.total || 0) - (this._state._getExhaustionD20Penalty?.() || 0);
 
 		// Resolve damage parameters once
 		const damageBreakdown = this._state.getWeaponDisplayDamageBreakdown?.(unarmedStrike);
@@ -11504,12 +11547,10 @@ class CharacterSheetCombat {
 			+ (damageBreakdown?.total ?? (Number(unarmedStrike.damageBonus) || 0));
 
 		// Check advantage/disadvantage
-		const hasAdvantage = this._state.hasAdvantageFromStatesForAttack(unarmedStrike, "attack:melee:str");
-		const hasDisadvantage = this._state.hasDisadvantageFromStates?.("attack:melee:str")
-			|| this._state.hasDisadvantageFromStates?.("attack");
-		let rollMode;
-		if (hasAdvantage && !hasDisadvantage) rollMode = "advantage";
-		else if (hasDisadvantage && !hasAdvantage) rollMode = "disadvantage";
+		const ability = this._state.getWeaponAbilityResolution?.(unarmedStrike)?.ability || "str";
+		const sources = getD20Sources(this._state, `attack:melee:${ability}`, {attack: unarmedStrike});
+		const {stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage} = sources;
+		const rollMode = CharacterSheetClassUtils.resolveD20Mode(sources);
 
 		// Roll all strikes and collect results
 		const results = [];
@@ -11517,7 +11558,7 @@ class CharacterSheetCombat {
 		let handOfHarmApplied = false;
 		const dmgType = unarmedStrike.damageType || "bludgeoning";
 		for (let i = 0; i < strikes; i++) {
-			const rollResult = this._page.rollD20?.({mode: rollMode}) || {roll: 10, mode: "normal"};
+			const rollResult = this._page.rollD20({mode: rollMode, isAttack: true});
 			const attackTotal = rollResult.roll + totalBonus;
 			const isCrit = rollResult.roll >= critRange;
 			const isFumble = rollResult.roll === 1;
@@ -11915,17 +11956,19 @@ class CharacterSheetCombat {
 		modalInner.append(resultArea);
 
 		const rollBtn = e_({outer: `<button class="ve-btn ve-btn-sm ve-btn-primary mb-2">🎲 Roll Attacks</button>`});
-		rollBtn.addEventListener("click", () => {
+		rollBtn.addEventListener("click", event => {
 			const numTargets = Math.max(1, Math.min(10, parseInt(numInput.value) || 2));
 			const selectedAtkId = select.value;
 			const selectedAtk = attacks.find(a => String(a.id) === String(selectedAtkId)) || attacks[0];
-			const bonus = this._state.getAttackBonusBreakdown?.(selectedAtk)?.total || 0;
+			const bonus = (this._state.getAttackBonusBreakdown?.(selectedAtk)?.total || 0) - this._state._getExhaustionD20Penalty();
+			const ability = this._state.getWeaponAbilityResolution(selectedAtk).ability;
+			const mode = getAttackMode(this._state, `attack:melee:${ability}`, {attack: selectedAtk, event});
 			const critRange = this._state.getCriticalRange?.({attack: selectedAtk}) || 20;
 
 			resultArea.innerHTML = "";
 			const rows = [];
 			for (let i = 0; i < numTargets; i++) {
-				const result = this._page.rollD20?.({mode: "normal"}) || {roll: 10};
+				const result = this._page.rollD20({mode, isAttack: true});
 				const total = result.roll + bonus;
 				const bonusDamage = i > 0 ? `+${i}d6` : "—";
 				const critClass = result.roll >= critRange ? "text-success bold" : result.roll === 1 ? "text-danger bold" : "";
@@ -12037,7 +12080,7 @@ class CharacterSheetCombat {
 		const results = [];
 		for (let ix = 0; ix < count; ++ix) {
 			results.push({
-				attack: this._rollCombatActionDice(feature, {type: "attack", attackBonus, critRange}),
+				attack: this._rollCombatActionDice(feature, {type: "attack", attackType: "attack:spell", attackBonus, critRange}),
 				damage: this._rollCombatActionDice(feature, {type: "damage", formula, label: `${attack.damageType} damage`}),
 			});
 		}
@@ -12060,6 +12103,7 @@ class CharacterSheetCombat {
 	 * interactive dice rolls, and a Use button.
 	 */
 	async _showCombatActionModal (feature) {
+		const owner = this._page?._getResourceActionOwner?.();
 		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
 			title: feature.name,
 			isMinHeight0: true,
@@ -12068,7 +12112,8 @@ class CharacterSheetCombat {
 		});
 
 		// Action type
-		const actionType = this._getFeatureActionType(feature);
+		const entry = this._page?._getActivatableAbilityForFeature?.(feature);
+		const actionType = this._getFeatureActionType(feature, entry);
 		let actionLabel = "Action";
 		let actionIcon = "⚔️";
 		if (actionType === "bonus") { actionLabel = "Bonus Action"; actionIcon = "⚡"; } else if (actionType === "reaction") { actionLabel = "Reaction"; actionIcon = "🔄"; } else if (actionType === "free") { actionLabel = "Free"; actionIcon = "✨"; }
@@ -12145,7 +12190,7 @@ class CharacterSheetCombat {
 
 		// Use + Close buttons
 		const canUse = this._isActionTypeAvailable(actionType)
-			&& (!feature.uses || feature.uses.current > 0);
+			&& (this._page?._canUseFeature?.(feature, entry) ?? (!feature.uses || feature.uses.current > 0));
 
 		const btnBar = ee`<div class="ve-flex-v-center ve-flex-h-right mt-3">
 			<button class="ve-btn ve-btn-primary mr-2 charsheet__action-modal-use" ${!canUse ? "disabled" : ""}>Use</button>
@@ -12154,6 +12199,7 @@ class CharacterSheetCombat {
 		modalInner.append(btnBar);
 		btnBar.querySelector(".charsheet__action-modal-use")?.addEventListener("click", async () => {
 			doClose(false);
+			if (owner && !owner.isCurrent()) return this._page._warnResourceChange();
 			try {
 				await this._useCombatAction(feature);
 			} catch (ex) {
@@ -12230,12 +12276,12 @@ class CharacterSheetCombat {
 		const section = e_({outer: `<div class="charsheet__action-modal-rolls mb-3 p-2" style="background: var(--bg-faint, #f8f9fa); border-radius: 4px;"></div>`});
 		section.append(e_({outer: `<div class="bold mb-2">🎲 Dice</div>`}));
 
-		// Determine advantage/disadvantage from active states
-		const hasAdvantage = this._state.hasAdvantageFromStates?.("attack") || false;
-		const hasDisadvantage = this._state.hasDisadvantageFromStates?.("attack") || false;
-		let rollMode = "normal";
-		if (hasAdvantage && !hasDisadvantage) rollMode = "advantage";
-		else if (hasDisadvantage && !hasAdvantage) rollMode = "disadvantage";
+		const rollMode = diceConfig.type === "attack"
+			? getAttackMode(this._state, diceConfig.attackType || "attack:feature", {
+				advantage: diceConfig.mode === "advantage",
+				disadvantage: diceConfig.mode === "disadvantage",
+			})
+			: "normal";
 
 		// Advantage/disadvantage indicator
 		if (rollMode !== "normal") {
@@ -12257,8 +12303,8 @@ class CharacterSheetCombat {
 			const resultArea = e_({tag: "div", clazz: "charsheet__action-modal-roll-result mt-1"});
 
 			const atkBtn = e_({outer: `<button class="ve-btn ve-btn-sm ve-btn-primary mr-2">🎯 Roll Attack (d20${bonusStr})</button>`});
-			atkBtn.addEventListener("click", () => {
-				const result = this._rollCombatActionDice(feature, {...diceConfig, mode: rollMode});
+			atkBtn.addEventListener("click", event => {
+				const result = this._rollCombatActionDice(feature, {...diceConfig, event});
 				if (result) {
 					const critClass = result.isNat20 ? "bold text-success" : result.isNat1 ? "bold text-danger" : "";
 					const critLabel = result.isNat20 ? " — Critical Hit!" : result.isNat1 ? " — Critical Miss!" : "";
@@ -13015,13 +13061,51 @@ class CharacterSheetCombat {
 	}
 
 	/**
+	 * Item suppression whose timing or external movement restriction the player must declare.
+	 */
+	_renderItemCombatEffectControls (container) {
+		const statuses = this._state.getItemCombatEffectStatuses?.().filter(effect => effect.suppressionLabel) || [];
+		if (!statuses.length) return;
+		const escape = CharacterSheetModal._escapeHtml;
+		const group = e_({outer: `<div class="charsheet__effect-group mb-2">
+			<div class="ve-small ve-muted mb-1">Incoming attacks: tell the attacker which effects apply. The sheet does not change another creature's dice.</div>
+		</div>`});
+		const refresh = itemId => {
+			this.renderCombatEffects();
+			[...container.querySelectorAll("[data-item-combat-status]")]
+				.find(row => row.dataset.itemCombatStatus === itemId)?.querySelector("input")?.focus();
+			this._page.saveCharacter();
+		};
+		for (const effect of statuses) {
+			const row = e_({outer: `<div class="mb-2" data-item-combat-status="${escape(effect.itemId)}">
+				<div><strong>${escape(effect.source)}</strong>: ${effect.active ? "Active" : `Suppressed - ${escape(effect.reasons.join("; "))}`}</div>
+				<label class="ve-flex-v-center ve-small">
+					<input type="checkbox" class="mr-1" data-item-combat-suppress ${effect.manuallySuppressed ? "checked" : ""}>
+					${escape(effect.suppressionLabel)}
+				</label>
+				${effect.damageSuppressed ? `<button type="button" class="ve-btn ve-btn-default ve-btn-xs" data-item-combat-turn-start>My turn starts: restore displacement</button>` : ""}
+			</div>`});
+			row.querySelector("[data-item-combat-suppress]").addEventListener("change", event => {
+				if (!this._state.setItemCombatEffectSuppressed(effect.itemId, effect.effectType, event.target.checked)) {
+					JqueryUtil.doToast({type: "danger", content: "This item effect is no longer available."});
+				}
+				refresh(effect.itemId);
+			});
+			row.querySelector("[data-item-combat-turn-start]")?.addEventListener("click", () => {
+				this._state.resetItemCombatEffectsAtTurnStart();
+				refresh(effect.itemId);
+			});
+			group.append(row);
+		}
+		container.append(group);
+	}
+
+	/**
 	 * Render active combat effects from states, conditions, and features
 	 */
 	renderCombatEffects () {
 		const container = document.getElementById("charsheet-combat-effects");
 		if (!container) return;
-
-		const effects = [];
 
 		// Get all active state effects
 		const stateEffects = this._state.getActiveStateEffects?.() || [];
@@ -13170,6 +13254,7 @@ class CharacterSheetCombat {
 
 		// Build HTML
 		container.innerHTML = "";
+		this._renderItemCombatEffectControls(container);
 
 		// Advantage section
 		if (advantageTypes.size > 0) {
@@ -13460,16 +13545,12 @@ class CharacterSheetCombat {
 			container.append(methodSection);
 		}
 
-		// If no effects, show placeholder
-		const hasTempHpDisplay = tempHp > 0 && tempHpSource;
-		const hasConditionals = allConditionals.length > 0;
-		const hasMethodEffects = methodEffects.length > 0;
-		const hasCriticalRangeEffects = attackCriticalRanges.size > 0 || broadCriticalRange < 20;
-		const hasAnyEffects = advantageTypes.size > 0 || disadvantageTypes.size > 0 || bonusEffects.length > 0 || otherEffects.length > 0 || enemyAdvantageAgainst.size > 0 || enemyDisadvantageAgainst.size > 0 || hasCriticalRangeEffects || hasTempHpDisplay || hasConditionals || hasItemDefenses || hasMethodEffects;
-		if (!hasAnyEffects) {
+		// A suppressed item still has controls even when it grants no active bonus.
+		const isEmpty = !container.children.length;
+		if (isEmpty) {
 			container.innerHTML = `<div class="ve-muted ve-text-center py-2">No active effects</div>`;
 		}
-		this._setCombatSectionEmpty(container, !hasAnyEffects);
+		this._setCombatSectionEmpty(container, isEmpty);
 	}
 
 	/**
@@ -13667,13 +13748,14 @@ class CharacterSheetCombat {
 	 * @param {number} pipIndex
 	 */
 	_onResourcePipClick (resourceId, pipIndex) {
-		const resource = (this._state.getResources() || []).find(r => r.id === resourceId);
+		const resource = this._page._getPaymentPool
+			? this._page._getPaymentPool(resourceId, {correction: true})
+			: this._state.getResources().find(r => r.id === resourceId);
 		if (!resource) return;
 		const next = this._computeResourcePipClickCurrent(resource, pipIndex);
 		if (next === resource.current) return;
 		this._state.setResourceCurrent(resourceId, next);
-		this._page.saveCharacter?.();
-		this._page._refreshResourceDisplays?.();
+		return this._savePipCorrection(resource, next);
 	}
 
 	/**
@@ -13707,6 +13789,13 @@ class CharacterSheetCombat {
 		const next = this._computeResourcePipClickCurrent(resource, pipIndex);
 		if (next === resource.current) return;
 		if (!this._state.setSyntheticCombatResourceRemaining?.(kind, next)) return;
+		return this._savePipCorrection(resource, next);
+	}
+
+	_savePipCorrection (resource, next) {
+		if (this._page._pFinishResourceAction) {
+			return this._page._pFinishResourceAction(this._page._getResourceActionOwner(), `${resource.name} ${resource.current} → ${next}`);
+		}
 		this._page.saveCharacter?.();
 		this._page._refreshResourceDisplays?.();
 	}
@@ -14386,6 +14475,9 @@ class CharacterSheetCombat {
 							this._state.toggleCustomAbility(customAbility.id);
 							// Sync custom abilities panel
 							this._page._customAbilitiesPanel?.render?.();
+						} else if (state.stateTypeId === "custom") {
+							if (!state.active || this._state.getActiveState(state.id) !== state) return;
+							this._state.toggleActiveState(state.id);
 						} else {
 							this._state.deactivateState(state.stateTypeId, {reason: "manual"});
 							// Bridge combat stance deactivation to the stance-specific system
@@ -14440,7 +14532,7 @@ class CharacterSheetCombat {
 					icon = customAbility?.icon || this._getCustomAbilityIcon(feature.category);
 				}
 				const resourceCost = resource?.cost || activationInfo.staminaCost || stateType?.resourceCost || 1;
-				const hasResourceAvailable = !resource || resource.current >= resourceCost;
+				const hasResourceAvailable = this._page._canUseFeature?.(feature, {activationInfo, resource}, resourceCost) ?? (!resource || resource.current >= resourceCost);
 
 				const buttonText = this._getActivationButtonText({activationInfo, customAbility});
 
@@ -14843,6 +14935,7 @@ class CharacterSheetCombat {
 				return;
 			}
 
+			const context = this._page._getConcentrationContext?.();
 			// Ask for damage amount to calculate DC
 			const damageStr = await InputUiUtil.pGetUserString({
 				title: "Concentration Save",
@@ -14853,16 +14946,16 @@ class CharacterSheetCombat {
 				`,
 			});
 
-			if (damageStr === null) return;
+			if (damageStr === null || (context && !context.isCurrent())) return;
 
 			const damage = parseInt(damageStr) || 0;
 			const concentrationCheck = typeof this._page.pGetConcentrationCheck === "function"
 				? await this._page.pGetConcentrationCheck(damage)
 				: this._state.makeConcentrationCheck(damage);
-			if (concentrationCheck === null) return;
+			if (concentrationCheck === null || (context && !context.isCurrent())) return;
 			const dc = concentrationCheck.dc;
 			const totalBonus = concentrationCheck.bonus;
-			const rolled = this._page.rollD20({stateAdvantage: concentrationCheck.advantage, stateDisadvantage: concentrationCheck.disadvantage});
+			let rolled = this._page.rollD20({stateAdvantage: concentrationCheck.advantage, stateDisadvantage: concentrationCheck.disadvantage});
 			const exhaustion = this._state._getExhaustionD20Penalty();
 			const stateDice = this._page._rollStateDiceBonuses("save:con");
 			const modifierDice = this._page._rollModifierDiceBonuses(concentrationCheck);
@@ -14872,16 +14965,7 @@ class CharacterSheetCombat {
 
 			if (!success && this._state.canUseFocusedConcentrationReroll?.()) {
 				this._state.useFocusedConcentrationReroll?.();
-				const rerolledValue = this._page.rollDice(1, 20);
-				if (rolled.roll2 != null) {
-					const replaceFirst = rolled.roll1 <= rolled.roll2;
-					if (replaceFirst) rolled.roll1 = rerolledValue;
-					else rolled.roll2 = rerolledValue;
-					rolled.roll = rolled.mode === "advantage" ? Math.max(rolled.roll1, rolled.roll2) : Math.min(rolled.roll1, rolled.roll2);
-				} else {
-					rolled.roll1 = rolled.roll = rerolledValue;
-				}
-				rolled.thelemar_critBonus = this._state.getSettings().thelemar_criticalRolls ? (rolled.roll === 20 ? 5 : rolled.roll === 1 ? -5 : 0) : 0;
+				rolled = replaceLowerD20(rolled, this._page.rollDice(1, 20), this._state.getSettings().thelemar_criticalRolls);
 				success = rolled.roll + totalBonus + extra + rolled.thelemar_critBonus >= dc;
 				rerollMessage = " Focused Spell rerolled the concentration die.";
 			}
@@ -14892,7 +14976,19 @@ class CharacterSheetCombat {
 			const sourceText = concentrationCheck.sources.map(source => CharacterSheetClassUtils.escapeHtml(source)).join(", ");
 			const resultEmoji = success ? "✅" : "❌";
 			const resultText = success ? `SUCCESS - Concentration maintained!${rerollMessage}` : `FAILED - Concentration broken!${rerollMessage}`;
+			if (!success) {
+				if (context) this._page._endCheckedConcentration(context);
+				else {
+					this._state.breakConcentration?.();
+					this.renderCombatStates();
+					this._page._renderActiveStates?.();
+					this._page._saveCurrentCharacter?.();
+					this._updateQuickButtonStates();
+				}
+			} else if (rerollMessage) this._page._saveCurrentCharacter?.();
+			const after = this._page._getConcentrationContext?.();
 			await this._page.pAnimateD20(rolled);
+			if (after && !after.isCurrent()) return;
 			this._page.showDiceResult({
 				title: "Concentration Save",
 				total,
@@ -14905,16 +15001,6 @@ class CharacterSheetCombat {
 				type: success ? "success" : "danger",
 				content: `${resultEmoji} ${CharacterSheetClassUtils.escapeHtml(breakdown)}. ${resultText}${sourceText ? ` Sources: ${sourceText}.` : ""}`,
 			});
-
-			// If failed, break concentration
-			if (!success) {
-				this._state.breakConcentration?.();
-				this.renderCombatStates();
-				this._page._renderActiveStates?.();
-				this._page._saveCurrentCharacter?.();
-				this._page._renderCharacter?.();
-				this._updateQuickButtonStates();
-			}
 		};
 
 		this._updateQuickButtonStates();
@@ -16043,42 +16129,38 @@ class CharacterSheetCombat {
 			this._page.renderCharacter();
 		};
 
-		block.querySelector(".charsheet__combat-fighter-sw-heal")?.addEventListener("click", () => {
-			if (this._state.useSecondWind?.("hp")) {
+		const secondWind = mode => this._page._pRunResourceAction("fighter:secondWind", owner => {
+			const before = this._state.getSecondWindUsesRemaining();
+			const hp = this._state.getCurrentHp();
+			const stamina = this._state.getStaminaCurrent();
+			let detail = "";
+			if (mode === "reset") this._state.restoreSecondWind();
+			else if (!this._state.useSecondWind(mode)) return this._page._warnResourceChange();
+			else if (mode === "hp") {
 				const roll = this._page.rollDice(1, 10);
-				const amount = roll + fighterLevel;
-				this._state.heal?.(amount);
-				refresh();
-				JqueryUtil.doToast({type: "success", content: `Second Wind: healed ${amount} HP (1d10 [${roll}] + ${fighterLevel})`});
-			} else {
-				JqueryUtil.doToast({type: "warning", content: "No Second Wind uses remaining! Rest to regain uses."});
-			}
+				this._state.heal(roll + fighterLevel);
+				detail = ` · HP ${hp} → ${this._state.getCurrentHp()} (1d10 [${roll}] + ${fighterLevel})`;
+			} else detail = ` · Stamina ${stamina} → ${this._state.getStaminaCurrent()}`;
+			const note = `Second Wind ${before} → ${this._state.getSecondWindUsesRemaining()}${detail}`;
+			return this._page._pFinishResourceAction(owner, note, () => {
+				this._page._refreshResourceDisplays();
+				if (mode !== "hp") return;
+				this._page._renderHp();
+				this._page._renderDeathSaves();
+				this.renderDeathSaves();
+			});
 		});
-		block.querySelector(".charsheet__combat-fighter-sw-stamina")?.addEventListener("click", () => {
-			if (this._state.useSecondWind?.("stamina")) {
-				const gain = this._state.getFeatureCalculations?.().staminaEnthusiastStaminaGain ?? 0;
-				refresh();
-				JqueryUtil.doToast({type: "success", content: `Second Wind: regained ${gain} stamina`});
-			} else {
-				JqueryUtil.doToast({type: "warning", content: "No Second Wind uses remaining! Rest to regain uses."});
-			}
+		const actionSurge = reset => this._page._pRunResourceAction("fighter:actionSurge", owner => {
+			const before = this._state.getActionSurgeUsesRemaining();
+			if (reset) this._state.restoreActionSurge();
+			else if (!this._state.useActionSurge()) return this._page._warnResourceChange();
+			return this._page._pFinishResourceAction(owner, `Action Surge ${before} → ${this._state.getActionSurgeUsesRemaining()}`);
 		});
-		block.querySelector(".charsheet__combat-fighter-sw-reset")?.addEventListener("click", () => {
-			this._state.restoreSecondWind?.();
-			refresh();
-		});
-		block.querySelector(".charsheet__combat-fighter-as-use")?.addEventListener("click", () => {
-			if (this._state.useActionSurge?.()) {
-				refresh();
-				JqueryUtil.doToast({type: "success", content: "Used Action Surge"});
-			} else {
-				JqueryUtil.doToast({type: "warning", content: "No Action Surge uses remaining! Rest to regain uses."});
-			}
-		});
-		block.querySelector(".charsheet__combat-fighter-as-reset")?.addEventListener("click", () => {
-			this._state.restoreActionSurge?.();
-			refresh();
-		});
+		block.querySelector(".charsheet__combat-fighter-sw-heal")?.addEventListener("click", () => secondWind("hp"));
+		block.querySelector(".charsheet__combat-fighter-sw-stamina")?.addEventListener("click", () => secondWind("stamina"));
+		block.querySelector(".charsheet__combat-fighter-sw-reset")?.addEventListener("click", () => secondWind("reset"));
+		block.querySelector(".charsheet__combat-fighter-as-use")?.addEventListener("click", () => actionSurge(false));
+		block.querySelector(".charsheet__combat-fighter-as-reset")?.addEventListener("click", () => actionSurge(true));
 		block.querySelector(".charsheet__combat-shadow-light")?.addEventListener("click", () => {
 			this._shadowKnightDarkTarget = !this._shadowKnightDarkTarget;
 			this.renderCombatFighter();
@@ -16418,6 +16500,20 @@ class CharacterSheetCombat {
 
 			container.append(tradGroup);
 		}
+		if (showUseButton) this._updateMethodAffordability(container);
+	}
+
+	_updateMethodAffordability (root) {
+		const stamina = this._state.getStaminaCurrent?.() ?? 0;
+		const alternate = this._state.canUseFocusForStamina?.() ? this._state.getKiPointsCurrent() : 0;
+		for (const button of root.querySelectorAll(".charsheet__method-use")) {
+			const method = button.closest(".charsheet__method-item")?._methodData;
+			if (!method || button.dataset.stanceActive || this._state.isCombatMethodFocusBlocked?.(method)) continue;
+			// Variable prices expose their minimum. Never combine two partial pools.
+			const cost = Number(button.dataset.cost);
+			button.disabled = cost > Math.max(stamina, alternate);
+			button.title = button.disabled ? `Requires ${cost} Stamina${alternate ? " or Ki/Focus" : ""}` : `${method.name} (${cost} Stamina)`;
+		}
 	}
 
 	_getMethodStaminaCost (method) {
@@ -16442,8 +16538,10 @@ class CharacterSheetCombat {
 			return result;
 		}
 
-		this._page?._refreshResourceDisplays?.();
-		if (result.outcome && result.message) JqueryUtil.doToast({type: "success", content: result.message});
+		if (!result.handledByPage) {
+			this._page?._refreshResourceDisplays?.();
+			if (result.outcome && result.message) JqueryUtil.doToast({type: "success", content: result.message});
+		}
 		if (btn) {
 			btn.classList.add("ve-btn-success");
 			setTimeout(() => btn.classList.remove("ve-btn-success"), 200);
@@ -16457,10 +16555,21 @@ class CharacterSheetCombat {
 	 * @param {{button?:*, surface?:string, requestedCost?:number}} [opts]
 	 * @returns {Promise<*>}
 	 */
-	async _pUseCombatMethod (method, {button = null, surface = "combat", requestedCost = null} = {}) {
-		const resolvedMethod = method?.name
-			? (this._state._findCombatMethodFeature?.(method.name) || method)
-			: null;
+	async _pUseCombatMethod (method, opts = {}) {
+		const perform = owner => this._pUseCombatMethodOnce(owner, method, opts);
+		if (!this._page?._pRunResourceAction) return perform(null);
+		return this._page._pRunResourceAction(`method:${method?.id || `${method?.name}|${method?.source}`}`, perform, {ok: false, reason: "pending"});
+	}
+
+	async _pUseCombatMethodOnce (owner, method, {button = null, surface = "combat", requestedCost = null}) {
+		const resolve = () => {
+			if (!method?.name) return null;
+			if (!owner) return this._state._findCombatMethodFeature?.(method.name) || method;
+			const matches = this._state.getFeatures().filter(it => CharacterSheetClassUtils.isCombatMethod(it)
+				&& (method.id ? it.id === method.id : it.name === method.name && it.source === method.source));
+			return matches.length === 1 ? matches[0] : null;
+		};
+		const resolvedMethod = resolve();
 		if (!resolvedMethod) return {ok: false, reason: "method-not-found"};
 
 		if (this._state.isStanceActive?.(resolvedMethod.name)) {
@@ -16474,6 +16583,8 @@ class CharacterSheetCombat {
 		}
 
 		const costMeta = CharacterSheetClassUtils.getMethodStaminaCostMeta(resolvedMethod);
+		const staminaBefore = this._state.getStaminaCurrent?.() ?? 0;
+		const kiBefore = this._state.getKiPointsCurrent?.() ?? 0;
 		let cost = costMeta.cost;
 		if (costMeta.isVariable) {
 			let selected = requestedCost;
@@ -16488,13 +16599,22 @@ class CharacterSheetCombat {
 				});
 			}
 			if (selected == null || typeof selected === "symbol") return {ok: false, reason: "cancelled", cost: null};
+			const live = owner?.isCurrent() ? resolve() : null;
+			if (owner && (!live
+				|| this._state !== this._page.getState()
+				|| this._state.getStaminaCurrent() !== staminaBefore
+				|| this._state.getKiPointsCurrent() !== kiBefore
+				|| live.id !== resolvedMethod.id || live.source !== resolvedMethod.source || live.name !== resolvedMethod.name
+				|| this._state.isCombatMethodFocusBlocked(live)
+				|| JSON.stringify(CharacterSheetClassUtils.getMethodStaminaCostMeta(live)) !== JSON.stringify(costMeta))) {
+				this._page._warnResourceChange();
+				return {ok: false, reason: "changed"};
+			}
 			cost = Number(selected);
 			if (!Number.isInteger(cost) || cost < costMeta.min || cost > costMeta.max) return {ok: false, reason: "invalid-cost", cost};
 		}
 		cost = Number.isFinite(cost) ? cost : 0;
 
-		const staminaBefore = this._state.getStaminaCurrent?.() ?? 0;
-		const kiBefore = this._state.getKiPointsCurrent?.() ?? 0;
 		let resource = "stamina";
 		if (staminaBefore < cost) {
 			if (!this._state.canUseFocusForStamina?.() || kiBefore < cost) {
@@ -16553,10 +16673,15 @@ class CharacterSheetCombat {
 		}
 
 		if (!message) message = `Used ${resolvedMethod.name}! (${cost ? `−${cost} ${resource}` : "no Stamina cost"})`;
-		if (this._page?._saveCurrentCharacter) await this._page._saveCurrentCharacter();
+		if (owner) {
+			const before = resource === "stamina" ? staminaBefore : kiBefore;
+			const after = resource === "stamina" ? this._state.getStaminaCurrent() : this._state.getKiPointsCurrent();
+			const costNote = cost ? `${resource === "stamina" ? "Stamina" : "Ki/Focus"} ${before} → ${after}` : "No Stamina cost";
+			await this._page._pFinishResourceAction(owner, `${outcome ? message : resolvedMethod.name} · ${costNote}`);
+		} else if (this._page?._saveCurrentCharacter) await this._page._saveCurrentCharacter();
 		else await this._page?.saveCharacter?.();
 
-		return {ok: true, cost, resource, outcome, methodDc, message, surface};
+		return {ok: true, cost, resource, outcome, methodDc, message, surface, handledByPage: !!owner};
 	}
 
 	/**
@@ -16887,6 +17012,7 @@ class CharacterSheetCombat {
 	}
 
 	_modifyStamina (delta) {
+		if (this._page?._pAdjustStamina) return this._page._pAdjustStamina(delta);
 		const current = this._state.getStaminaCurrent() || 0;
 		const max = this._state.getStaminaMax() || 0;
 		const newValue = Math.max(0, Math.min(max, current + delta));
@@ -16899,6 +17025,7 @@ class CharacterSheetCombat {
 	_updateStaminaDisplay () {
 		const current = this._state.getStaminaCurrent() || 0;
 		const max = this._state.getStaminaMax() || 0;
+		this._updateMethodAffordability(document);
 
 		const elCurrent = document.getElementById("charsheet-stamina-current");
 		if (elCurrent) elCurrent.textContent = current;

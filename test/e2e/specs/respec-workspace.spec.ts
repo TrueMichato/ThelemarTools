@@ -516,33 +516,54 @@ test.describe("Respec workspace", () => {
 
 	test("repairs a skipped decision atomically and supports cancel, apply, undo, and mobile controls", async ({page}) => {
 		const {charSheet} = await createCharacterViaWizard(page, {...PRESET_FIGHTER, bgSource: "PHB", name: "Respec Fighter"});
+		const original = await charSheet.getRespecSkillSnapshot();
 		const removedSkills = await charSheet.makeFirstClassSkillDecisionMissing();
-		expect(removedSkills.length).toBeGreaterThan(0);
+		expect(removedSkills).toHaveLength(1);
+		const removedKey = removedSkills[0].toLowerCase().replace(/\s+/g, "");
+		expect(original.live).toContain(removedKey);
 
 		await charSheet.openRespec();
-		expect(await charSheet.getRespecDraftStatus()).toMatch(/need attention|Ready to apply/);
+		const status = "Changes may be applied · 2 unchanged issues will remain";
+		expect(await charSheet.getRespecDraftStatus()).toBe(status);
 		const missing = await charSheet.getRespecSkillSnapshot();
+		expect(missing.live).toEqual(original.live.filter(skill => skill !== removedKey));
+		expect(missing.draft).toEqual(missing.live);
+		const {validation} = await charSheet.getRespecValidationSnapshot();
+		expect(validation).toMatchObject({isValid: false, canApply: true, blockingErrors: []});
+		expect(validation.carriedForwardIssues).toHaveLength(2);
+		expect(validation.carriedForwardIssues).toEqual(expect.arrayContaining([
+			expect.objectContaining({code: "decision-missing", message: "Species Ability Distribution is missing.", carriedForward: true}),
+			expect.objectContaining({code: "decision-invalid", message: "languageProficiencies is invalid.", carriedForward: true}),
+		]));
 
-		await charSheet.stageFirstMissingRespecSkillChoice(removedSkills);
+		const selected = await charSheet.stageFirstMissingRespecSkillChoice(removedSkills);
+		expect(selected).toEqual(removedSkills);
+		await charSheet.expectRespecSkillReview(selected[0]);
 		const staged = await charSheet.getRespecSkillSnapshot();
 		expect(staged.live).toEqual(missing.live);
-		expect(staged.draft.length).toBeGreaterThan(staged.live.length);
+		expect(staged.draft).toEqual(original.live);
+		expect(await charSheet.getRespecDraftStatus()).toBe(`${status} · 1 staged change`);
+		expect((await charSheet.getRespecValidationSnapshot()).validation.carriedForwardIssues).toEqual(validation.carriedForwardIssues);
 
 		await charSheet.cancelRespecDraft();
-		const cancelled = await charSheet.getRespecSkillSnapshot();
-		expect(cancelled.live).toEqual(missing.live);
-		expect(cancelled.draft).toEqual(missing.live);
+		expect(await charSheet.getRespecSkillSnapshot()).toEqual(missing);
+		expect(await charSheet.getRespecDraftStatus()).toBe(status);
 
 		await charSheet.stageFirstMissingRespecSkillChoice(removedSkills);
 		const beforeApply = await charSheet.getRespecSkillSnapshot();
+		expect(beforeApply).toEqual(staged);
 		await charSheet.applyRespecDraft();
 		expect((await charSheet.getRespecSkillSnapshot()).live).toEqual(beforeApply.draft);
+		expect(await charSheet.getSavedRespecSkills()).toEqual(beforeApply.draft);
+		expect((await charSheet.getRespecValidationSnapshot()).validation.carriedForwardIssues).toEqual(validation.carriedForwardIssues);
 
 		await charSheet.undoAppliedRespec();
-		expect((await charSheet.getRespecSkillSnapshot()).live).toEqual(missing.live);
+		expect(await charSheet.getRespecSkillSnapshot()).toEqual(missing);
+		expect(await charSheet.getSavedRespecSkills()).toEqual(missing.live);
 
 		await page.setViewportSize({width: 390, height: 844});
 		await charSheet.openRespec();
+		expect(await charSheet.getRespecDraftStatus()).toBe(status);
 		await charSheet.expectRespecToolbarFitsViewport();
 	});
 

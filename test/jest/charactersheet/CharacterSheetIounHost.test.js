@@ -302,6 +302,29 @@ describe("The bond-borne attunement waiver", () => {
 		expect(state.getAttunedCount()).toBe(0);
 	});
 
+	it.each(["equipped", "carried"])("keeps %s typed effects active when the waiver overrides raw reqAttune", activation => {
+		let state = new CharacterSheetState();
+		const blade = add(state, {
+			...makeIounBlade(),
+			reqAttune: true,
+			effects: [{type: "save:str", value: 2, ...(activation === "carried" ? {activation} : {})}],
+		}, {equipped: true, attuned: true});
+		expect(state.getSaveMod("str")).toBe(2);
+
+		add(state, makeStone(), {equipped: true, attuned: true});
+		const read = () => state.getItems().find(item => item.id === blade.id);
+		expect(read()).toMatchObject({requiresAttunement: false, reqAttune: true, attuned: false});
+		expect(state.getSaveMod("str")).toBe(2);
+
+		const saved = state.toJson();
+		state = new CharacterSheetState();
+		state.loadFromJson(saved);
+		expect(read()).toMatchObject({requiresAttunement: false, reqAttune: true, attuned: false});
+		expect(state.getSaveMod("str")).toBe(2);
+		state.removeItem(blade.id);
+		expect(state.getSaveMod("str")).toBe(0);
+	});
+
 	it("leaves items with no waiver alone", () => {
 		const state = new CharacterSheetState();
 		const ring = add(state, {name: "Ring of Protection", source: "DMG", requiresAttunement: true, entries: ["+1 AC."]}, {equipped: true});

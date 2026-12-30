@@ -1,4 +1,7 @@
 import {SITE_STYLE__CLASSIC} from "../consts.js";
+import {EXHAUSTION_RULES, getExhaustionEffects} from "../partytracker/partytracker-engine.js";
+import {explainSkillCheck} from "../shared/check-explanation.js";
+import {getD20Sources, getExhaustionLabel, getInitiativeModifiers, getInitiativeRoll, hasExhaustionDisadvantage, isStandardWeaponAttack, rollAttackBonusDice, rollDeathSave, rollFeatureSave} from "./charactersheet-d20.js";
 import {CharacterSheetState} from "./charactersheet-state.js";
 import {CharacterSheetBuilder} from "./charactersheet-builder.js";
 import {CharacterSheetCombat} from "./charactersheet-combat.js";
@@ -15,6 +18,7 @@ import {CharacterSheetLayout} from "./charactersheet-layout.js";
 import {CharacterSheetNotes} from "./charactersheet-notes.js";
 import {CharacterSheetRollHistory} from "./charactersheet-rollhistory.js";
 import {CharacterSheetModal} from "./charactersheet-modal.js";
+import {CharacterSheetLibrary} from "./charactersheet-library.js";
 import {CharacterSheetSimulacrum} from "./charactersheet-simulacrum.js";
 import {CharacterSheetCustomAbilities} from "./charactersheet-customabilities.js";
 import * as FilterPickerHelpers from "./charactersheet-filter-picker-helpers.js";
@@ -27,6 +31,7 @@ import {CharacterSheetCompanionRules} from "./charactersheet-companion-rules.js"
 import {CharacterSheetUpgrades} from "./charactersheet-upgrades.js";
 import {CharacterSheetMaterials} from "./charactersheet-materials.js";
 import {CharacterSheetPlayMode} from "./charactersheet-playmode.js";
+import {CharacterSheetEntityTransfer} from "./charactersheet-entity-transfer.js";
 import {CharacterSheetItemTransfer} from "./charactersheet-item-transfer.js";
 import {CharacterSheetSpellTransfer} from "./charactersheet-spell-transfer.js";
 import * as CharacterSheetBuffPickerHelpers from "./charactersheet-buffpicker-helpers.js";
@@ -45,7 +50,7 @@ import {CharacterSheetIoun} from "./charactersheet-ioun.js";
 import {CharacterSheetSpawnSpec, CharacterSheetSpawnRng} from "./charactersheet-spawn.js";
 import {CharacterSheetSpawner} from "./charactersheet-spawn-drivers.js";
 
-const {e_, ee, Parser, Renderer, JqueryUtil, UiUtil, InputUiUtil, MiscUtil, UrlUtil, StorageUtil, DataUtil, BrewUtil2, PrereleaseUtil} = /** @type {*} */ (globalThis);
+const {e_, ee, Parser, Renderer, JqueryUtil, UiUtil, InputUiUtil, MiscUtil, CollectionUtil, UrlUtil, StorageUtil, DataUtil, BrewUtil2, PrereleaseUtil} = /** @type {*} */ (globalThis);
 
 /**
  * Character Sheet - Main Controller
@@ -53,6 +58,8 @@ const {e_, ee, Parser, Renderer, JqueryUtil, UiUtil, InputUiUtil, MiscUtil, UrlU
  */
 class CharacterSheetPage {
 	static _STORAGE_KEY_ACTIVE_TAB = "charsheet-active-tab";
+	static _REOPEN_CHARACTER_KEY = "charsheet-reopen-last-character";
+	static _LAST_CHARACTER_KEY = "charsheet-last-character-id";
 	static _DEFAULT_TAB_ID = "#charsheet-tab-overview";
 	static _LIVE_TRANSFER_MAX_CONFLICT_RETRIES = 3;
 	static _CHARACTER_STORAGE_LOCK = "charsheet-characters";
@@ -105,8 +112,14 @@ class CharacterSheetPage {
 		this._selCharacter = /** @type {*} */ (null);
 		this._currentCharacterId = null;
 		this._characterLoadGeneration = 0;
+		this._isCharacterStorageTemporary = false;
+		this._hasReportedReopenError = false;
 		this._savedCharacters = [];
+		this._characterRosterStatus = "loading";
+		this._characterSaveStatus = "draft";
+		this._characterLibrary = null;
 		this._draftCharacter = null;
+		this._elFirstRun = null;
 		this._isLevelUpBannerDismissed = false;
 		/** @type {?*} Lazily created on first spawn — see `get spawner`. */
 		this._spawner = null;
@@ -139,15 +152,11 @@ class CharacterSheetPage {
 		this._psionicsData = [];
 		this._combatMethodsData = [];
 		this._itemUpgradesData = [];
-		// `data/crafting.json` is ~2.5 MB, so it is fetched on first use rather than at load.
-		// See `pGetCraftingCatalog()`.
+		// Keep the generated projection separate from brew additions for the first-use comparison.
+		this._siteItemMaterials = null;
 		this._pCraftingCatalog = null;
 		this._craftingMaterialsBrewData = [];
-		// Homebrew-only brew catalogs (no site data file). `_pLoadData` also resets
-		// these before `_mergeBrewData` runs, but initialize them here too so the
-		// spreads in `_mergeBrewData` can never hit an undefined value (guards
-		// against `X is not iterable` if the merge is ever reached before the
-		// `_pLoadData` reset block).
+		// Initialize before any prerelease or brew merges.
 		this._itemMaterialsData = [];
 		this._brewMonstersData = [];
 		this._draconicResonancesData = [];
@@ -158,15 +167,7 @@ class CharacterSheetPage {
 		this._dialectParentMap = {};
 	}
 
-	async pInit () {
-		// eslint-disable-next-line no-console
-		this._pInitLoadingTip().catch(err => console.warn("Failed to init loading tip:", err));
-		await this._pLoadData();
-		this._installHoverNormalizationHook();
-		this._initUi();
-		this._initEventListeners();
-		await this._pLoadCharacters();
-
+	_initModules () {
 		// Initialize sub-modules with error handling
 		/* eslint-disable no-console */
 		try {
@@ -257,6 +258,39 @@ class CharacterSheetPage {
 			this._iounEnabled = true;
 		} catch (e) { console.error("Failed to init ioun:", e); this._iounEnabled = false; }
 		/* eslint-enable no-console */
+	}
+
+	async pInit () {
+		const urlParams = new URLSearchParams(window.location.search);
+		const isSpawn = urlParams.has("spawn") || urlParams.has("spawnJson");
+		const charId = isSpawn ? null : urlParams.get("id");
+		const reopenId = !isSpawn && !urlParams.has("id") ? this._getReopenPreference()?.id : null;
+		const startupGeneration = this._characterLoadGeneration;
+		const startupGuard = reopenId ? this._guardPendingReopen(startupGeneration) : null;
+
+		// eslint-disable-next-line no-console
+		this._pInitLoadingTip().catch(err => console.warn("Failed to init loading tip:", err));
+		try {
+			await this._pLoadData();
+			if (BrewUtil2?.pAcceptSheetCatalog) {
+				const isUsable = !!(this._classes?.length && this._classFeatures?.length && this._spellsData?.length && this._itemsData?.length)
+					&& !this._bookItemsFailed
+					&& !this._classes.some(it => it._copy && !it.classFeatures)
+					&& !this._subclasses.some(it => it._copy && !it.subclassFeatures);
+				if (!await BrewUtil2.pAcceptSheetCatalog(isUsable)) return false;
+			}
+		} catch (e) {
+			if (!BrewUtil2?.rejectStagedBooks?.()) throw e;
+			// eslint-disable-next-line no-console
+			console.warn("[CharSheet] Reopening with previous books:", e);
+			return false;
+		}
+		this._installHoverNormalizationHook();
+		this._initUi();
+		this._initEventListeners();
+		startupGuard?.ready();
+		const rosterLoaded = await this._pLoadCharacters();
+		this._initModules();
 
 		// Pass loaded data to modules
 		if (this._inventory) this._inventory.setItems(this._itemsData);
@@ -277,21 +311,32 @@ class CharacterSheetPage {
 		this._state.setClassCatalog(this._classes || []);
 		this._initItemTransferListener();
 
-		// Check for character in URL
-		const urlParams = new URLSearchParams(window.location.search);
-		const charId = urlParams.get("id");
-		if (charId) {
-			await this._pLoadCharacter(charId);
+		const canLoad = rosterLoaded && !this._isCharacterStorageTemporary;
+		let retryId = canLoad ? null : charId || reopenId;
+		if (canLoad && this._characterLoadGeneration === startupGeneration && !this._currentCharacterId) {
+			if (charId) {
+				if (await this._pLoadCharacter(charId) === false && !this._currentCharacterId) retryId = charId;
+			} else if (reopenId) {
+				const result = await this._pLoadCharacter(reopenId, {loadGeneration: startupGeneration, isAutomatic: true});
+				if (result === false && this._getReopenPreference()?.id === reopenId) retryId = reopenId;
+			}
 		}
-		if (!this._currentCharacterId) this._createNewCharacter();
-
-		await this._pHandleSpawnUrl(urlParams);
+		startupGuard?.abort();
+		const hasManualIntent = !charId && this._characterLoadGeneration !== startupGeneration;
+		if (!hasManualIntent && !this._currentCharacterId) {
+			this._createNewCharacter();
+			if (isSpawn) await this._pHandleSpawnUrl(urlParams);
+			else if (charId === "") JqueryUtil.doToast({type: "warning", content: "The link has no character ID. Choose a character or start a new one."});
+		}
 
 		// Tab availability depends on the loaded character and settings. Restore only after
 		// those gates are final so stale choices (e.g. Builder/Powers/Abilities) safely fall
 		// back to Overview instead of revealing a hidden pane.
 		this._updateTabVisibility();
-		this._restoreActiveTab();
+		if (!hasManualIntent) {
+			this._restoreActiveTab();
+			if (this._draftCharacter) this._initFirstRun({retryId, rosterLoaded});
+		}
 
 		// Apply background theme (will use default if no character loaded)
 		this._applyBackgroundTheme(this._state.getBackgroundTheme());
@@ -356,8 +401,8 @@ class CharacterSheetPage {
 			// full enhancement pipeline (generic variant generation + property/mastery merging)
 			// — same path used by items.html. Otherwise brew weapons lack mastery/property fields.
 			DataUtil.item.loadJSON().then(d => d.item || []),
-			DataUtil.item.loadBrew().then(d => d.item || []).catch(() => []),
-			DataUtil.item.loadPrerelease().then(d => d.item || []).catch(() => []),
+			DataUtil.item.loadBrew().then(d => d.item || []).catch(e => this._onBookItemsFailed(e)),
+			DataUtil.item.loadPrerelease().then(d => d.item || []).catch(e => this._onBookItemsFailed(e)),
 			DataUtil.action.loadJSON(),
 			DataUtil.loadJSON("data/objects.json"),
 			DataUtil.loadJSON("data/feats.json"),
@@ -367,7 +412,12 @@ class CharacterSheetPage {
 			DataUtil.loadJSON("data/languages.json"),
 			DataUtil.combatmethod.loadJSON().catch(() => ({combatMethod: []})),
 			DataUtil.itemUpgrade.loadJSON().catch(() => ({itemUpgrade: []})),
-			DataUtil.itemMaterial.loadJSON().catch(() => ({itemMaterial: []})),
+			this._pLoadCraftingData({isMaterialsOnly: true}).catch(err => {
+				// eslint-disable-next-line no-console
+				console.warn("[CharSheet] Failed to load item materials and resonances:", err);
+				JqueryUtil.doToast({type: "warning", isAutoHide: false, content: "Could not load the item materials and resonances file. Equipment effects may be missing. Reload to retry."});
+				return null;
+			}),
 			// Load homebrew/prerelease data (for non-item entities)
 			PrereleaseUtil.pGetBrewProcessed(),
 			BrewUtil2.pGetBrewProcessed(),
@@ -397,10 +447,11 @@ class CharacterSheetPage {
 		this._combatMethodsData = (combatMethods.combatMethod || []).map(m => ({...m, _entityType: "combatMethod"}));
 		this._state.setCombatMethodCatalog(this._combatMethodsData);
 		this._itemUpgradesData = (itemUpgrades.itemUpgrade || []).map(u => ({...u, _entityType: "itemUpgrade"}));
-		this._itemMaterialsData = (itemMaterials.itemMaterial || []).map(m => ({...m, _entityType: "itemMaterial"}));
+		this._siteItemMaterials = itemMaterials;
+		this._itemMaterialsData = (itemMaterials?.itemMaterial || []).map(m => ({...m, _entityType: "itemMaterial"}));
 		// Feature-granted companion stat blocks are homebrew-only too.
 		this._brewMonstersData = [];
-		this._draconicResonancesData = (itemMaterials.draconicResonance || []).map(r => ({...r, _entityType: "draconicResonance"}));
+		this._draconicResonancesData = (itemMaterials?.draconicResonance || []).map(r => ({...r, _entityType: "draconicResonance"}));
 		// Divine Favor gods are homebrew-only (no site data file); the catalog starts
 		// empty and is populated from brew in _mergeBrewData.
 		this._divineFavorData = [];
@@ -524,6 +575,13 @@ class CharacterSheetPage {
 				return false;
 			});
 		});
+	}
+
+	_onBookItemsFailed (error) {
+		this._bookItemsFailed = true;
+		// eslint-disable-next-line no-console
+		console.warn("[CharSheet] Book equipment unavailable:", error);
+		return [];
 	}
 
 	/**
@@ -1319,6 +1377,8 @@ class CharacterSheetPage {
 
 		if (!link || !target || !tabContent || link.parentElement?.classList.contains("ve-hidden")) return false;
 
+		this._dismissFirstRun({isEditing: true});
+
 		// Update tab nav
 		for (const li of tabs.querySelectorAll("li")) li.classList.remove("ve-active");
 		link.parentElement.classList.add("ve-active");
@@ -1425,6 +1485,7 @@ class CharacterSheetPage {
 
 		// Character selection
 		bind(this._selCharacter, "change", () => this._onCharacterSelect());
+		bind("charsheet-btn-characters", "click", event => this._pShowCharacterLibrary(event.currentTarget));
 
 		// Header buttons
 		bind("charsheet-btn-new", "click", () => this._onNewCharacter());
@@ -1462,8 +1523,7 @@ class CharacterSheetPage {
 			this._clearLastHpChange();
 			this._state.setCurrentHp(parseInt((/** @type {*} */ (e.target)).value) || 0);
 			this._saveCurrentCharacter();
-			this._renderHp(); // Update HP bar
-			this._renderConditions(); // Update bloodied condition display
+			this._refreshHpDisplays();
 		});
 
 		bind("charsheet-ipt-hp-temp", "change", (e) => {
@@ -1588,7 +1648,7 @@ class CharacterSheetPage {
 		const boxInitiative = bind("charsheet-box-initiative", "click", (e) => this._rollInitiative(e));
 		if (boxInitiative) this._bindActivate(boxInitiative, {label: "Roll initiative"});
 		bind("charsheet-btn-use-hitdie", "click", (e) => this._onUseHitDie(e));
-		bind("charsheet-btn-deathsave", "click", () => this._onDeathSave());
+		bind("charsheet-btn-deathsave", "click", e => this._onDeathSave(e));
 
 		// Rest - handled by CharacterSheetRest module
 
@@ -1629,7 +1689,7 @@ class CharacterSheetPage {
 		this._initSecondaryHeader();
 
 		// Conditions
-		bind("charsheet-btn-add-condition", "click", () => this._onAddCondition());
+		bind("charsheet-btn-add-condition", "click", event => this._onAddCondition(event.currentTarget));
 
 		// Exhaustion
 		bind("charsheet-btn-exhaustion-add", "click", () => this._addExhaustion());
@@ -1691,6 +1751,170 @@ class CharacterSheetPage {
 	}
 
 	// #region Character Management
+	// Device preferences, like text size, are deliberately outside StorageUtil's site backups.
+	_getReopenPreference () {
+		try {
+			const enabled = window.localStorage.getItem(CharacterSheetPage._REOPEN_CHARACTER_KEY) !== "false";
+			return {enabled, id: enabled ? window.localStorage.getItem(CharacterSheetPage._LAST_CHARACTER_KEY) : null};
+		} catch (error) {
+			if (!this._hasReportedReopenError) {
+				this._hasReportedReopenError = true;
+				this._reportCharacterStorageError("This browser can't read the reopen preference. Choose a character manually.", error);
+			}
+			return null;
+		}
+	}
+
+	_rememberCharacter (id) {
+		if (this._isCharacterStorageTemporary || !this._getReopenPreference()?.enabled) return;
+		try {
+			window.localStorage.setItem(CharacterSheetPage._LAST_CHARACTER_KEY, id);
+		} catch (error) {
+			this._reportCharacterStorageError("This browser couldn't remember the character. Use the character selector next time.", error);
+		}
+	}
+
+	_forgetDeletedCharacters (ids) {
+		if (this._isCharacterStorageTemporary) return;
+		const id = this._getReopenPreference()?.id;
+		if (!id || !ids.has(id)) return;
+		try {
+			window.localStorage.removeItem(CharacterSheetPage._LAST_CHARACTER_KEY);
+		} catch (error) {
+			this._reportCharacterStorageError("This browser couldn't clear the missing character from the reopen preference.", error);
+		}
+	}
+
+	_setReopenPreference (enabled) {
+		try {
+			window.localStorage.setItem(CharacterSheetPage._REOPEN_CHARACTER_KEY, String(enabled));
+			if (!enabled) window.localStorage.removeItem(CharacterSheetPage._LAST_CHARACTER_KEY);
+			else if (this._savedCharacters.some(c => c.id === this._currentCharacterId)) this._rememberCharacter(this._currentCharacterId);
+			return true;
+		} catch (error) {
+			this._reportCharacterStorageError("This browser couldn't save the reopen preference. Check site storage and try again.", error);
+			return false;
+		} finally {
+			const start = document.getElementById("charsheet-reopen-last");
+			if (start) start.checked = !!this._getReopenPreference()?.enabled;
+		}
+	}
+
+	_bindReopenPreference (checkbox) {
+		if (!checkbox) return;
+		const refresh = () => {
+			const preference = this._getReopenPreference();
+			checkbox.disabled = !preference;
+			checkbox.checked = !!preference?.enabled;
+		};
+		refresh();
+		checkbox.addEventListener("change", () => {
+			this._setReopenPreference(checkbox.checked);
+			refresh();
+		});
+	}
+
+	_guardPendingReopen (loadGeneration) {
+		const guard = new AbortController();
+		const sheet = document.querySelector(".charsheet-page");
+		let isReady = false;
+		let hasIntent = false;
+		const edits = new Map();
+		const startDraft = () => {
+			guard.abort();
+			this._createNewCharacter();
+			for (const [field, {value, checked, committed}] of edits) {
+				if (value != null && field.type !== "file") field.value = value;
+				if (checked != null) field.checked = checked;
+				if (committed) field.dispatchEvent(new Event("change", {bubbles: true}));
+			}
+		};
+		const onIntent = event => {
+			if (this._currentCharacterId || this._characterLoadGeneration !== loadGeneration) return;
+			const field = event.target;
+			if (event.type === "click") {
+				if (!field.closest("#charsheet-btn-characters, #charsheet-btn-import, #charsheet-tabs a, .tab-content button, [data-mobile-first-run-action]")) return;
+			} else {
+				if (!field.closest(".tab-content")) return;
+				// Draft rendering resets fields. Restore their typed values, replaying
+				// only changes that predate the sheet's own change handlers.
+				edits.set(field, {value: field.value, checked: field.checked, committed: !isReady && event.type === "change"});
+			}
+			hasIntent = true;
+			if (isReady) startDraft();
+		};
+		for (const type of ["beforeinput", "input", "change", "click"]) {
+			sheet?.addEventListener(type, onIntent, {capture: true, signal: guard.signal});
+		}
+		return {
+			ready: () => {
+				isReady = true;
+				if (hasIntent && !this._currentCharacterId && this._characterLoadGeneration === loadGeneration) startDraft();
+			},
+			abort: () => guard.abort(),
+		};
+	}
+
+	_initFirstRun ({retryId = null, rosterLoaded = true} = {}) {
+		// Only the normalized startup draft is eligible. Never re-open over an
+		// intentional blank sheet or Builder step, even if it still matches defaults.
+		if (!this._isPristineCharacterDraft()) return;
+		const el = document.getElementById("charsheet-first-run");
+		if (!el) return;
+		this._elFirstRun = el;
+		this._bindReopenPreference(el.querySelector("#charsheet-reopen-last"));
+		const retry = el.querySelector("#charsheet-retry-open");
+		if (retry && (retryId || !rosterLoaded)) {
+			retry.href = retryId ? `?id=${encodeURIComponent(retryId)}` : "charactersheet.html";
+			retry.hidden = false;
+		}
+		this._updateFirstRunResume();
+		el.hidden = false;
+		document.body.classList.add("charsheet-mobile__is-empty");
+		document.querySelector(".charsheet-page .tab-content")?.addEventListener("input", () => this._dismissFirstRun({isEditing: true}), {once: true});
+		el.addEventListener("click", async e => {
+			const button = (/** @type {Element} */ (e.target)).closest("button");
+			if (!button || !this._elFirstRun) return;
+			switch (button.dataset.mobileFirstRunAction) {
+				case "create": await this._onNewCharacter(); break;
+				case "import": document.getElementById("charsheet-btn-import")?.click(); break;
+				case "blank":
+					this.switchToTab(CharacterSheetPage._DEFAULT_TAB_ID);
+					document.getElementById("charsheet-ipt-name")?.focus();
+					break;
+				case "resume": {
+					const id = button.value;
+					await this._onCharacterSelect(id);
+					if (this._currentCharacterId === id) this._selCharacter.focus();
+					break;
+				}
+			}
+		});
+	}
+
+	_updateFirstRunResume () {
+		if (!this._elFirstRun) return;
+		let latest;
+		for (const row of this._savedCharacters) {
+			if (!row.id) continue;
+			if (!latest || (Number(row._savedAt) || 0) > (Number(latest._savedAt) || 0)) latest = row;
+		}
+		const resume = this._elFirstRun.querySelector("[data-mobile-first-run-action=\"resume\"]");
+		resume.hidden = !latest;
+		this._elFirstRun.querySelector("#charsheet-resume-source").hidden = !latest;
+		resume.value = latest?.id || "";
+		resume.textContent = latest ? `Resume ${latest.name || "Unnamed Character"}` : "";
+	}
+
+	_dismissFirstRun ({isEditing = false} = {}) {
+		if (!this._elFirstRun) return;
+		// A late Resume must not replace a draft the player started in the meantime.
+		if (isEditing) this._beginCharacterNavigation();
+		this._elFirstRun.hidden = true;
+		this._elFirstRun = null;
+		document.body.classList.remove("charsheet-mobile__is-empty");
+	}
+
 	async _pWithCharacterStorageLock (fn) {
 		if (globalThis.navigator?.locks?.request) {
 			return globalThis.navigator.locks.request(CharacterSheetPage._CHARACTER_STORAGE_LOCK, fn);
@@ -1709,45 +1933,187 @@ class CharacterSheetPage {
 	async _pReadCharacterRoster () {
 		const characters = await StorageUtil.pGet("charsheet-characters");
 		if (characters == null) return [];
-		if (!Array.isArray(characters)) throw new Error("The saved character list is malformed.");
+		if (!Array.isArray(characters) || characters.some(c => !c?.id) || new Set(characters.map(c => c.id)).size !== characters.length) {
+			throw new Error("The saved character list is malformed.");
+		}
 		return characters;
 	}
 
 	async _pLoadCharacters () {
+		this._characterRosterStatus = "loading";
+		this._characterLibrary?.render();
 		try {
+			this._isCharacterStorageTemporary = StorageUtil.isSyncFake() || await StorageUtil.pIsAsyncFake();
+			if (this._isCharacterStorageTemporary) {
+				JqueryUtil.doToast({type: "warning", isAutoHide: false, content: "Browser storage is limited. Automatic reopening is paused. Check site storage and reload, or export your edits before leaving."});
+			}
 			await this._pWithCharacterStorageLock(async () => {
 				this._updateCharacterDropdown(await this._pReadCharacterRoster());
 			});
 			return true;
 		} catch (error) {
+			this._characterRosterStatus = "error";
+			this._characterLibrary?.render();
 			this._reportCharacterStorageError("Could not read the saved character list. Retry before switching characters.", error);
 			return false;
 		}
 	}
 
 	_updateCharacterDropdown (characters) {
-		if (characters) this._savedCharacters = characters;
+		if (characters) {
+			this._savedCharacters = characters;
+			this._characterRosterStatus = "ready";
+			this._characterLibrary?.render();
+		}
+		this._updateFirstRunResume();
 		characters = this._savedCharacters || [];
 		if (!this._selCharacter) return;
 
 		this._selCharacter.innerHTML = "";
-		this._selCharacter.insertAdjacentHTML("beforeend", `<option value="">➕ Create New Character</option>`);
+		this._selCharacter.insertAdjacentHTML("beforeend", `<option value="">New draft</option>`);
 
 		if (characters.length) {
 			this._selCharacter.insertAdjacentHTML("beforeend", `<option disabled>────── Saved Characters ──────</option>`);
 		}
 
+		const escape = CharacterSheetModal._escapeHtml;
 		characters.forEach(char => {
-			const name = char.name || "Unnamed Character";
-			// Show class info with total level
-			const totalLevel = char.classes?.reduce((sum, c) => sum + (c.level || 0), 0) || 0;
-			const classNames = char.classes?.map(c => c.name).join("/") || "";
-			const classInfo = classNames ? `${classNames} ${totalLevel}` : "";
-			const label = classInfo ? `${name} — ${classInfo}` : name;
-			this._selCharacter.insertAdjacentHTML("beforeend", `<option value="${char.id}">${label}</option>`);
+			this._selCharacter.insertAdjacentHTML("beforeend", `<option value="${escape(char.id)}">${escape(CharacterSheetEntityTransfer.getCharacterLabel(char))}</option>`);
 		});
 
 		this._selCharacter.value = characters.some(c => c.id === this._currentCharacterId) ? this._currentCharacterId : "";
+	}
+
+	_getCharacterSnapshot (id, canonical) {
+		const deleted = !canonical && this._readCharacterDeletionMarker(id);
+		const mirror = deleted ? null : this._readActiveCharacterMirror(id, {isStrict: true});
+		return {canonical, mirror, ...this._reconcilePersistedCharacter(canonical, mirror)};
+	}
+
+	_getCharacterLibraryView () {
+		const id = this._currentCharacterId;
+		const preference = this._getReopenPreference();
+		const view = {
+			active: id ? {id, name: this._state.getName(), classes: this._state.getClasses()} : null,
+			savedCharacters: this._savedCharacters,
+			rosterStatus: this._characterRosterStatus,
+			saveStatus: this._characterSaveStatus,
+			reopen: preference?.enabled ?? null,
+			isTemporary: this._isCharacterStorageTemporary,
+			recoveryCharacters: [],
+		};
+		if (view.rosterStatus !== "ready") return view;
+
+		try {
+			// Include interrupted first saves, even with no canonical row. Read just
+			// the tracked keys, never a full dump of unrelated site data.
+			const prefix = this._getActiveMirrorKey("");
+			const records = new Map(this._savedCharacters.map(c => [c.id, c]));
+			const ids = new Set([...records.keys(), id, preference?.id]);
+			for (const key of StorageUtil._syncGetPresentKeys()) {
+				if (key.startsWith(prefix)) ids.add(key.slice(prefix.length));
+			}
+			for (const key of ids) {
+				if (!key) continue;
+				const {chosen, mirrorWon} = this._getCharacterSnapshot(key, records.get(key) || null);
+				if (mirrorWon) view.recoveryCharacters.push(chosen);
+			}
+		} catch (error) {
+			this._characterRosterStatus = view.rosterStatus = "error";
+			this._reportCharacterStorageError("Could not verify recovery copies. Retry before changing saved characters.", error);
+		}
+		return view;
+	}
+
+	async _pShowCharacterLibrary (trigger) {
+		if (this._characterLibrary) return;
+		const library = await CharacterSheetLibrary.pShow({
+			focusRestoreTarget: trigger,
+			getView: () => this._getCharacterLibraryView(),
+			pRun: command => this._pRunCharacterLibraryCommand(command),
+		});
+		this._characterLibrary = library;
+		const [accepted, action] = await library.pGetResolved().finally(() => { this._characterLibrary = null; });
+		if (accepted && action === "new") {
+			// The shared modal restores its trigger on the next turn.
+			setTimeout(() => {
+				if (document.activeElement === trigger) document.getElementById("builder-name-step")?.focus();
+			}, 0);
+		}
+	}
+
+	_matchesLibraryTarget ({id, expected, source}, {chosen, mirrorWon}) {
+		return (source === "current") === (this._currentCharacterId === id)
+			&& (chosen == null || chosen.id === id)
+			&& (source === "current" || (source === "recovery") === mirrorWon)
+			&& JSON.stringify(chosen) === JSON.stringify(expected);
+	}
+
+	async _pRunCharacterLibraryCommand (command) {
+		const {action, id, source} = command;
+		switch (action) {
+			case "reopen": return this._setReopenPreference(command.enabled) ? null : {error: "Could not save the reopen preference."};
+			case "retry": await this._pLoadCharacters(); return;
+			case "retrySave": {
+				if (id !== this._currentCharacterId) return {error: "The current sheet changed. Check it before retrying."};
+				await this._saveCurrentCharacter({expectedCharacterId: id});
+				return;
+			}
+			case "new": return await this._onNewCharacter() ? {isClose: true} : {error: "Could not start a new character. Check the current sheet."};
+			case "import": {
+				if (!this._export) return {error: "Import is unavailable. Reload the sheet and try again."};
+				const {fileInput, pGetResolved} = await this._export._showImportDialog({focusRestoreTarget: command.focusRestoreTarget});
+				fileInput.focus();
+				const [imported] = await pGetResolved();
+				return {isClose: !!imported};
+			}
+			case "open": return await this._onCharacterSelect(id, {libraryTarget: command})
+				? {isClose: true}
+				: {error: "Could not open this character. Check the current sheet and the refreshed list before trying again."};
+			case "bulkDelete": return this._onManageCharacters();
+			case "delete": return this._pConfirmCharacterDeletion(id, command);
+			case "export":
+				if (source === "current") {
+					if (id !== this._currentCharacterId) return {error: "The current sheet changed. Choose the character again."};
+					this._onExportCharacter();
+					return {message: "Exported the current sheet."};
+				}
+				return this._pCopyOrExportCharacter(command);
+			case "duplicate": return this._pCopyOrExportCharacter(command);
+			default: throw new Error(`Unknown character library action: ${action}`);
+		}
+	}
+
+	async _pCopyOrExportCharacter (command) {
+		const {id, source, action} = command;
+		// Do not load the target into State: that runs migrations and consumes
+		// transfers. A copy is a new saved row, not an activation.
+		return this._pWithCharacterStorageLock(async () => {
+			const characters = await this._pReadCharacterRoster();
+			const snapshot = this._getCharacterSnapshot(id, characters.find(c => c.id === id) || null);
+			if (!this._matchesLibraryTarget(command, snapshot) || (source !== "current" && !snapshot.chosen)) {
+				this._updateCharacterDropdown(characters);
+				return {error: "This character changed or was deleted. Check the refreshed list and choose again."};
+			}
+
+			const record = source === "current" ? this._state.toJson() : snapshot.chosen;
+			const origin = source === "current" ? "current sheet" : snapshot.mirrorWon ? "recovery copy" : "saved copy";
+			const name = record.name || "Character";
+			if (action === "export") {
+				DataUtil.userDownload(DataUtil.getCleanFilename(name).slice(0, 120), record, {isSkipAdditionalMetadata: true});
+				return {message: `Exported ${name} from the ${origin}.`};
+			}
+
+			const newId = CryptUtil.uid();
+			if (newId === this._currentCharacterId || characters.some(c => c.id === newId) || this._readCharacterDeletionMarker(newId) || this._readActiveCharacterMirror(newId, {isStrict: true})) {
+				return {error: "Could not assign a new character ID. Try duplicating again."};
+			}
+			const copy = this._stampCharacterSnapshot({...record, id: newId, name: `${name} (Copy)`});
+			const next = [...characters, copy];
+			await StorageUtil.pSet("charsheet-characters", next);
+			this._updateCharacterDropdown(next);
+			return {message: `Created ${copy.name} from the ${origin}.`};
+		});
 	}
 
 	_beginCharacterNavigation () {
@@ -1759,9 +2125,13 @@ class CharacterSheetPage {
 			&& this._draftCharacter.signature === JSON.stringify(this._state.toJson());
 	}
 
+	_isTemporaryCharacter () {
+		return !!this._draftCharacter?.isTemporary && this._draftCharacter.id === this._currentCharacterId;
+	}
+
 	async _pSaveBeforeLeavingCharacter () {
 		const characterId = this._currentCharacterId;
-		if (!characterId || this._isPristineCharacterDraft()) return true;
+		if (!characterId || this._isTemporaryCharacter() || this._isPristineCharacterDraft()) return true;
 		for (let attempt = 0; attempt < 3; ++attempt) {
 			const signature = JSON.stringify(this._state.toJson());
 			if (!await this._saveCurrentCharacter({isReturnStatus: true})) return false;
@@ -1779,8 +2149,7 @@ class CharacterSheetPage {
 		window.history.replaceState({}, "", url);
 	}
 
-	async _onCharacterSelect () {
-		const charId = this._selCharacter.value;
+	async _onCharacterSelect (charId = this._selCharacter.value, {libraryTarget = null} = {}) {
 		const loadGeneration = this._beginCharacterNavigation();
 
 		if (!await this._pSaveBeforeLeavingCharacter()) {
@@ -1791,38 +2160,128 @@ class CharacterSheetPage {
 		this._clearLastHpChange();
 
 		if (charId) {
-			await this._pLoadCharacter(charId, {loadGeneration});
+			const result = await this._pLoadCharacter(charId, {loadGeneration, libraryTarget});
+			return result !== false && this._isCharacterTransactionCurrent({characterId: charId, loadGeneration});
 		} else {
 			this._createNewCharacter();
 		}
 	}
 
-	async _pLoadCharacter (charId, {loadGeneration = this._beginCharacterNavigation()} = {}) {
-		const isCurrentLoad = () => this._characterLoadGeneration === loadGeneration;
+	async _pLoadCharacter (charId, {loadGeneration = this._beginCharacterNavigation(), isAutomatic = false, libraryTarget = null} = {}) {
+		const isCurrentLoad = () => this._characterLoadGeneration === loadGeneration
+			&& (!isAutomatic || this._getReopenPreference()?.id === charId);
 		try {
-			return await this._pLoadCharacter_({charId, loadGeneration, isCurrentLoad});
+			return await this._pLoadCharacter_({charId, loadGeneration, isCurrentLoad, isAutomatic, libraryTarget});
 		} catch (error) {
-			if (isCurrentLoad()) this._updateCharacterDropdown();
-			this._reportCharacterStorageError("Could not load this character. Your current sheet has been kept; retry loading.", error);
+			if (isCurrentLoad()) {
+				this._updateCharacterDropdown();
+				this._reportCharacterStorageError("Could not load this character. Your current sheet has been kept; retry loading.", error);
+			}
 			return false;
 		}
 	}
 
-	async _pLoadCharacter_ ({charId, loadGeneration, isCurrentLoad, attempt = 0}) {
-		const {characters, canonical, mirror} = await this._pWithCharacterStorageLock(async () => {
+	getMissingClassRules (snapshot) {
+		const data = snapshot?.version && snapshot.data ? snapshot.data : snapshot;
+		if (!Array.isArray(data?.classes) || !data.classes.length) return [];
+
+		const norm = value => typeof value === "string" ? value.trim().toLowerCase() : "";
+		const qualified = ref => norm(ref?.source)
+			&& !ref.isCustom && !ref._isCustom && !ref.isManual && !["custom", "manual", "paper"].includes(norm(ref.source));
+		const matches = (ref, entry) => norm(entry?.source) === norm(ref.source) && norm(ref.name) === norm(entry.name);
+		const matchesSubclass = (ref, entry) => norm(entry?.source) === norm(ref.source)
+			&& [norm(ref.name), norm(ref.shortName)].some(name => name && (name === norm(entry.name) || name === norm(entry.shortName)));
+
+		// Failed URLs don't identify a source. Corroborate lean references with a declared
+		// book ID or the character's own build records, never an unrelated load failure.
+		let declaredSources;
+		const hasEvidence = (cls, sub = null) => {
+			if (Array.isArray(data.levelHistory) && data.levelHistory.some(row =>
+				matches(cls, row?.class) && (!sub || matchesSubclass(sub, row.choices?.subclass)))) return true;
+			if (Array.isArray(data.features) && data.features.some(feature =>
+				matches(cls, {name: feature?.className, source: feature?.classSource})
+				&& (!sub || matchesSubclass(sub, {
+					name: feature.subclassName,
+					shortName: feature.subclassShortName,
+					source: feature.subclassSource || (feature.isSubclassFeature ? feature.source || feature.classSource : null),
+				})))) return true;
+			declaredSources ??= new Set([BrewUtil2, PrereleaseUtil].flatMap(util =>
+				(util?.getLocalBrewLoadStatus?.()?.loaded || []).flatMap(book => book.sources.map(norm))));
+			return declaredSources.has(norm((sub || cls).source));
+		};
+
+		const missing = [];
+		for (const cls of data.classes) {
+			if (!qualified(cls) || !norm(cls.name)) continue;
+			const parent = this._classes?.find(it => matches(cls, it));
+			if (!parent || (parent._copy && !parent.classFeatures)) {
+				if (parent || hasEvidence(cls)) missing.push(`${cls.name} (${cls.source})`);
+				continue;
+			}
+			// Predict the same feature-only repair loadFromJson would make, without
+			// touching the original or reviving a choice from old history alone.
+			const sub = CharacterSheetClassUtils.getSubclassFromFeatures(cls, data.features);
+			if (!qualified(sub) || !norm(sub.name || sub.shortName)) continue;
+			const child = CharacterSheetClassUtils.findSubclassForReconciliation(sub, parent);
+			if (child ? child._copy && !child.subclassFeatures : hasEvidence(cls, sub)) {
+				missing.push(`${cls.name}: ${sub.name || sub.shortName} (${sub.source})`);
+			}
+		}
+		return missing;
+	}
+
+	async pShowMissingClassRules (snapshot, missing, {charId = null, isWaitForClose = false} = {}) {
+		const {eleModalInner, pGetResolved} = await CharacterSheetModal.pGetShow({title: "Class rules unavailable", isMinHeight0: true});
+		const name = snapshot.name || "Unnamed Character";
+		eleModalInner.append(
+			e_({tag: "p", style: "overflow-wrap: anywhere;", txt: `Couldn't ${charId ? "open" : "import"} “${name}”. Your original data is unchanged.`}),
+			e_({tag: "p", style: "overflow-wrap: anywhere;", txt: `The sheet can't calculate features, spell grants or resource limits for ${missing.join("; ")}.`}),
+			e_({tag: "p", txt: `Restore the listed books, save any other edits, then reload and ${charId ? "choose this character again" : "retry the import"}.`}),
+		);
+		const actions = e_({tag: "div", clazz: "ve-flex-v-center ve-flex-wrap ve-flex-h-right", style: "gap: 6px;"});
+		// A mirror-only rescue has no roster entry to select after startup clears the URL.
+		if (charId) {
+			actions.append(e_({
+				tag: "a",
+				clazz: "ve-btn ve-btn-default ve-flex-v-center",
+				style: "min-height: 44px;",
+				txt: "Retry in new tab",
+				attrs: {href: `?id=${encodeURIComponent(charId)}`, target: "_blank", rel: "noopener"},
+			}));
+		}
+		actions.append(e_({
+			tag: "button",
+			clazz: "ve-btn ve-btn-primary",
+			style: "min-height: 44px;",
+			txt: "Download original JSON",
+			click: () => DataUtil.userDownload(`${String(name).replace(/[^a-zA-Z0-9]/g, "_")}-backup`, snapshot, {isSkipAdditionalMetadata: true}),
+		}));
+		eleModalInner.append(actions);
+		CharacterSheetModal.focusFirst(eleModalInner);
+		if (isWaitForClose) await pGetResolved();
+	}
+
+	async _pLoadCharacter_ ({charId, loadGeneration, isCurrentLoad, isAutomatic, libraryTarget, attempt = 0}) {
+		const {characters, canonical, mirror, chosen: character, mirrorWon} = await this._pWithCharacterStorageLock(async () => {
 			const characters = await this._pReadCharacterRoster();
 			const canonical = characters.find(c => c.id === charId) || null;
-			const deleted = this._readCharacterDeletionMarker(charId) && !canonical;
-			return {characters, canonical, mirror: deleted ? null : this._readActiveCharacterMirror(charId)};
+			return {characters, ...this._getCharacterSnapshot(charId, canonical)};
 		});
 		if (!isCurrentLoad()) return;
 
-		// Reconcile against the synchronous rescue mirror: if a mutation was mirrored but its
-		// async IndexedDB write never settled (fast refresh / character-switch race), the mirror
-		// carries the newer `_savedAt` and is preferred here.
-		const {chosen: character, mirrorWon} = this._reconcilePersistedCharacter(canonical, mirror);
+		if (character && libraryTarget && !this._matchesLibraryTarget(libraryTarget, {chosen: character, mirrorWon})) {
+			this._updateCharacterDropdown(characters);
+			return false;
+		}
 
 		if (character) {
+			// Even the isolated transfer State runs migrations and re-applies effects.
+			const missing = this.getMissingClassRules(character);
+			if (missing.length) {
+				this._updateCharacterDropdown(characters);
+				await this.pShowMissingClassRules(character, missing, libraryTarget ? {charId, isWaitForClose: true} : {charId});
+				return false;
+			}
 			const loadState = this._getIsolatedCharacterTransferState({snapshot: character});
 			const transferResults = await this._pApplyPendingCharacterTransfers({
 				characterId: charId,
@@ -1834,24 +2293,24 @@ class CharacterSheetPage {
 				const latest = await this._pReadCharacterRoster();
 				if (!isCurrentLoad()) return false;
 				const latestCanonical = latest.find(c => c.id === charId) || null;
-				if (this._readCharacterDeletionMarker(charId) && !latestCanonical) return false;
+				if (this._readCharacterDeletionMarker(charId) && !latestCanonical) return "retry";
 				if (JSON.stringify(latestCanonical) !== JSON.stringify(canonical)
-					|| JSON.stringify(this._readActiveCharacterMirror(charId)) !== JSON.stringify(mirror)) return "retry";
+					|| JSON.stringify(this._readActiveCharacterMirror(charId, {isStrict: true})) !== JSON.stringify(mirror)) return "retry";
 				this._currentCharacterId = charId;
 				this._draftCharacter = null;
+				this._activeCharacterRecord = canonical;
+				this._characterCommitConflict = null;
 				this._isLevelUpBannerDismissed = false;
 				this._state.loadFromJson(loadState.toJson());
 				this._updateCharacterDropdown(latest.some(c => c.id === charId) ? latest : [...latest, character]);
+				this._updateSaveIndicator(mirrorWon ? "saving" : "saved");
 				return true;
 			});
 			if (activated === "retry") {
 				if (attempt >= 2) throw new Error("This character kept changing while loading. Retry after the other save finishes.");
-				return this._pLoadCharacter_({charId, loadGeneration, isCurrentLoad, attempt: attempt + 1});
+				return this._pLoadCharacter_({charId, loadGeneration, isCurrentLoad, isAutomatic, libraryTarget, attempt: attempt + 1});
 			}
-			if (!activated) {
-				if (isCurrentLoad()) this._createNewCharacter();
-				return false;
-			}
+			if (!activated) return false;
 
 			// Backfill any class features missing from `_data.features` (e.g. on
 			// saves migrated from older formats). Idempotent. The result tells us whether
@@ -1877,8 +2336,9 @@ class CharacterSheetPage {
 					|| reconcileResult.backfilled > 0
 					|| reconcileResult.featureCompanionChanged
 				));
+			let isSaved = !needsSave;
 			if (needsSave && this._isCharacterTransactionCurrent({characterId: charId, loadGeneration})) {
-				const isSaved = await this._saveCurrentCharacter({
+				isSaved = await this._saveCurrentCharacter({
 					isReturnStatus: true,
 					expectedCharacterId: charId,
 					expectedLoadGeneration: loadGeneration,
@@ -1927,16 +2387,19 @@ class CharacterSheetPage {
 
 			// Update URL
 			this._setCharacterUrl(charId);
+			if (isSaved && !isAutomatic) this._rememberCharacter(charId);
 			return;
 		}
 		if (isCurrentLoad()) {
-			JqueryUtil.doToast({type: "warning", content: "This character is no longer saved. A new unsaved draft has been opened."});
-			this._createNewCharacter();
+			this._forgetDeletedCharacters(new Set([charId]));
+			this._updateCharacterDropdown(characters);
+			JqueryUtil.doToast({type: "warning", content: "This character is no longer saved. Choose another character or start a new one."});
+			if (!this._currentCharacterId && !isAutomatic) this._createNewCharacter();
 		}
 		return false;
 	}
 
-	_createNewCharacter () {
+	_createNewCharacter ({isTemporary = false} = {}) {
 		this._beginCharacterNavigation();
 		this._clearLastHpChange();
 		this._currentCharacterId = CryptUtil.uid();
@@ -1944,10 +2407,13 @@ class CharacterSheetPage {
 		this._state.reset();
 		this._state.setClassFeatureCatalog(this._classFeatures || [], this._subclassFeatures || [], this._optionalFeaturesData || []);
 		this._state.setId(this._currentCharacterId);
+		this._draftCharacter = {id: this._currentCharacterId, signature: null};
+		if (isTemporary) this._draftCharacter.isTemporary = true;
 		this._builder?.resetSelections();
 		this._builder?._goToStep(0);
 		this._renderCharacter();
-		this._draftCharacter = {id: this._currentCharacterId, signature: JSON.stringify(this._state.toJson())};
+		this._draftCharacter.signature = JSON.stringify(this._state.toJson());
+		this._updateSaveIndicator("draft");
 		this._updateCharacterDropdown();
 		this._setCharacterUrl(null);
 	}
@@ -2014,10 +2480,11 @@ class CharacterSheetPage {
 	 * @param {URLSearchParams} urlParams
 	 */
 	async _pHandleSpawnUrl (urlParams) {
-		const raw = urlParams.get("spawnJson") || urlParams.get("spawn");
-		if (!raw) return;
+		const raw = urlParams.has("spawnJson") ? urlParams.get("spawnJson") : urlParams.get("spawn");
+		if (raw == null) return;
 
 		try {
+			if (!raw.trim()) throw new Error("The link has no character specification.");
 			const spec = CharacterSheetSpawnSpec.parse(raw);
 			// Convenience params so a spec stays readable in a URL.
 			if (urlParams.get("race")) spec.race = urlParams.get("race");
@@ -2051,6 +2518,8 @@ class CharacterSheetPage {
 
 		// Switch to builder tab
 		this.switchToTab("#charsheet-tab-builder");
+		document.getElementById("builder-name-step")?.focus();
+		return true;
 	}
 
 	/**
@@ -2222,7 +2691,7 @@ class CharacterSheetPage {
 
 		this._clearLastHpChange();
 		this._currentCharacterId = newId;
-		this._draftCharacter = null;
+		this._draftCharacter = {id: newId, signature: null};
 		this._isLevelUpBannerDismissed = false;
 		this._state.loadFromJson(charData);
 		this._reconcileClassFeatures();
@@ -2239,11 +2708,17 @@ class CharacterSheetPage {
 	 * @param {CharacterSheetState} state - The state object to add as a new character
 	 */
 	async addCharacter (state) {
+		const snapshot = state.toJson();
+		const missing = this.getMissingClassRules(snapshot);
+		if (missing.length) {
+			await this.pShowMissingClassRules(snapshot, missing);
+			return false;
+		}
 		const loadGeneration = this._beginCharacterNavigation();
 		if (!await this._pSaveBeforeLeavingCharacter()) return false;
 		if (this._characterLoadGeneration !== loadGeneration) return false;
 		const newId = CryptUtil.uid();
-		const charData = this._stampCharacterSnapshot({...state.toJson(), id: newId});
+		const charData = this._stampCharacterSnapshot({...snapshot, id: newId});
 		this._writeActiveCharacterMirror(charData);
 		try {
 			await this._pWithCharacterStorageLock(async () => {
@@ -2264,12 +2739,15 @@ class CharacterSheetPage {
 		this._clearLastHpChange();
 		this._currentCharacterId = newId;
 		this._draftCharacter = null;
+		this._activeCharacterRecord = charData;
 		this._isLevelUpBannerDismissed = false;
 		this._state.loadFromJson(charData);
 		this._reconcileClassFeatures();
 		this._renderCharacter();
+		this._updateSaveIndicator("saved");
 		this._selCharacter.value = newId;
 		this._setCharacterUrl(newId);
+		this._rememberCharacter(newId);
 		return true;
 	}
 
@@ -2312,46 +2790,78 @@ class CharacterSheetPage {
 
 	async _onDeleteCharacter () {
 		if (!this._currentCharacterId) return;
-		const deletedCharacterId = this._currentCharacterId;
+		await this._pConfirmCharacterDeletion(this._currentCharacterId);
+	}
 
-		const confirm = await InputUiUtil.pGetUserBoolean({
+	async _pConfirmCharacterDeletion (id, libraryTarget = null) {
+		let target;
+		try {
+			target = await this._pWithCharacterStorageLock(async () => {
+				const characters = await this._pReadCharacterRoster();
+				const snapshot = this._getCharacterSnapshot(id, characters.find(c => c.id === id) || null);
+				if ((!snapshot.chosen && (libraryTarget || this._draftCharacter?.id !== id))
+					|| (libraryTarget && !this._matchesLibraryTarget(libraryTarget, snapshot))) {
+					this._updateCharacterDropdown(characters);
+					return null;
+				}
+				return snapshot;
+			});
+		} catch (error) {
+			this._reportCharacterStorageError("Could not verify the character. Nothing was deleted.", error);
+			return {error: "Could not verify the character. Retry before deleting."};
+		}
+		if (!target) {
+			const message = "This character changed or was deleted. Check the refreshed list and choose again.";
+			if (!libraryTarget) JqueryUtil.doToast({type: "warning", content: message});
+			return {error: message};
+		}
+		const label = target.chosen ? CharacterSheetEntityTransfer.getCharacterLabel(target.chosen) : "Unsaved draft";
+		const escape = CharacterSheetModal._escapeHtml;
+		const confirm = await CharacterSheetModal.pGetUserBoolean({
 			title: "Delete Character",
-			htmlDescription: "Are you sure you want to delete this character? This cannot be undone.",
+			fnGetShowModal: opts => CharacterSheetModal.pGetShow({...opts, isWidth100: true}),
+			htmlDescription: `<p class="charsheet__delete-confirm">Permanently delete <strong>${escape(label)}</strong> (ID ${escape(id)})${target.mirrorWon ? " and its recovery copy" : ""}? This cannot be undone.</p>`,
 			textYes: "Delete",
 			textNo: "Cancel",
 		});
 
 		if (!confirm) return;
-		await this._pDeleteCharacters([deletedCharacterId]);
+		return this._pDeleteCharacters(new Map([[id, target]]));
 	}
 
 	async _onManageCharacters () {
-		let characters;
+		let targets;
 		try {
-			characters = await this._pWithCharacterStorageLock(() => this._pReadCharacterRoster());
+			targets = await this._pWithCharacterStorageLock(async () => {
+				const characters = await this._pReadCharacterRoster();
+				return new Map(characters.map(c => [c.id, this._getCharacterSnapshot(c.id, c)]));
+			});
 		} catch (error) {
 			this._reportCharacterStorageError("Could not read characters for bulk deletion. Retry; nothing was deleted.", error);
-			return;
+			return {error: "Could not read characters for bulk deletion. Retry; nothing was deleted."};
 		}
 
+		const characters = [...targets.values()].map(target => target.chosen);
 		if (characters.length === 0) {
 			JqueryUtil.doToast({type: "warning", content: "No saved characters to manage."});
 			return;
 		}
 
 		// Stage 1: Character selection via checkbox list
-		const fnGetLabel = (char) => {
-			const name = char.name || "Unnamed Character";
-			const totalLevel = char.classes?.reduce((sum, c) => sum + (c.level || 0), 0) || 0;
-			const classNames = char.classes?.map(c => c.name).join("/") || "";
-			const classInfo = classNames ? `${classNames} ${totalLevel}` : "";
-			return classInfo ? `${name} — ${classInfo}` : name;
+		const labels = new Map(characters.map(c => [c.id, CharacterSheetEntityTransfer.getCharacterLabel(c)]));
+		const counts = new Map();
+		for (const label of labels.values()) counts.set(label, (counts.get(label) || 0) + 1);
+		const fnGetLabel = ({id}) => {
+			const label = labels.get(id);
+			const recovery = targets.get(id).mirrorWon ? " · Recovery copy" : "";
+			return CharacterSheetModal._escapeHtml(`${label}${recovery}${counts.get(label) > 1 ? ` · ID ${id}` : ""}`);
 		};
 
 		const selected = await InputUiUtil.pGetUserMultipleChoice({
 			title: "Bulk Delete Characters",
+			modalOpts: {isWidth100: true, isMinWidth0: true},
 			values: characters,
-			fnDisplay: (char) => fnGetLabel(char),
+			fnDisplay: fnGetLabel,
 			isResolveItems: true,
 			min: 1,
 			max: characters.length,
@@ -2361,12 +2871,13 @@ class CharacterSheetPage {
 		if (!selected?.length) return;
 
 		// Stage 2: Confirmation listing selected characters
-		const selectedNames = selected.map(c => `<li>${fnGetLabel(c).escapeQuotes()}</li>`).join("");
+		const selectedNames = selected.map(c => `<li>${fnGetLabel(c)}</li>`).join("");
 		const countText = selected.length === 1 ? "1 character" : `${selected.length} characters`;
 
-		const isConfirmed = await InputUiUtil.pGetUserBoolean({
+		const isConfirmed = await CharacterSheetModal.pGetUserBoolean({
 			title: "Confirm Bulk Delete",
-			htmlDescription: `<div class="ve-flex-col">
+			fnGetShowModal: opts => CharacterSheetModal.pGetShow({...opts, isWidth100: true}),
+			htmlDescription: `<div class="ve-flex-col charsheet__delete-confirm">
 				<div class="alert alert-danger mb-3">
 					<b>You are about to permanently delete ${countText}:</b>
 					<ul class="mt-2 mb-0">${selectedNames}</ul>
@@ -2381,7 +2892,7 @@ class CharacterSheetPage {
 
 		// Stage 3: Type-to-confirm for 3+ characters
 		if (selected.length >= 3) {
-			const typed = await InputUiUtil.pGetUserString({
+			const typed = await CharacterSheetModal.pGetUserString({
 				title: "Final Confirmation",
 				htmlDescription: `<div class="ve-flex-col">
 					<div class="alert alert-danger mb-2">
@@ -2396,10 +2907,9 @@ class CharacterSheetPage {
 		}
 
 		// Execute deletion
-		const selectedIds = new Set(selected.map(c => c.id));
-		if (await this._pDeleteCharacters(selectedIds)) {
-			JqueryUtil.doToast({type: "success", content: `Deleted ${countText}.`});
-		}
+		const result = await this._pDeleteCharacters(new Map(selected.map(({id}) => [id, targets.get(id)])));
+		if (result.message) JqueryUtil.doToast({type: "success", content: result.message});
+		return result;
 	}
 
 	_getCharacterDeletionKey (charId) { return `charsheet-deleted__${charId}`; }
@@ -2414,12 +2924,23 @@ class CharacterSheetPage {
 		JqueryUtil.doToast({type: "danger", content});
 	}
 
-	async _pDeleteCharacters (characterIds) {
-		const ids = new Set(characterIds);
+	async _pDeleteCharacters (targets) {
+		const ids = new Set(targets.keys());
 		let isCommitted = false;
 		try {
 			await this._pWithCharacterStorageLock(async () => {
 				const characters = await this._pReadCharacterRoster();
+				const byId = new Map(characters.map(c => [c.id, c]));
+				// No lock spans a prompt. Compare both copies before staging even one
+				// marker, including legacy data without timestamps or revision IDs.
+				for (const [id, expected] of targets) {
+					const latest = this._getCharacterSnapshot(id, byId.get(id) || null);
+					if (JSON.stringify(latest.canonical) !== JSON.stringify(expected.canonical)
+						|| JSON.stringify(latest.mirror) !== JSON.stringify(expected.mirror)) {
+						this._updateCharacterDropdown(characters);
+						return;
+					}
+				}
 				const staged = [];
 				try {
 					for (const id of ids) {
@@ -2433,6 +2954,7 @@ class CharacterSheetPage {
 					await StorageUtil.pSet("charsheet-characters", remaining);
 					isCommitted = true;
 					this._beginCharacterNavigation();
+					this._forgetDeletedCharacters(ids);
 					for (const id of ids) this._clearActiveCharacterMirror(id);
 					if (ids.has(this._currentCharacterId)) this._createNewCharacter();
 					this._updateCharacterDropdown(remaining);
@@ -2450,20 +2972,27 @@ class CharacterSheetPage {
 				}
 			});
 		} catch (error) {
-			this._reportCharacterStorageError(isCommitted
+			const message = isCommitted
 				? "The characters were deleted, but the sheet could not refresh. Reload to refresh the list."
-				: "Could not safely delete the selected characters. Nothing was deleted; retry or export a backup.", error);
-			return false;
+				: "Could not safely delete the selected characters. Nothing was deleted; retry or export a backup.";
+			this._reportCharacterStorageError(message, error);
+			return {error: message};
+		}
+		if (!isCommitted) {
+			const message = "A selected character changed or was deleted during confirmation. Nothing was deleted. Review the refreshed list.";
+			JqueryUtil.doToast({type: "warning", content: message});
+			return {error: message};
 		}
 
 		const results = await Promise.allSettled(this._getCharacterTransferTypes()
 			.map(({Transfer}) => Transfer.pRemoveForCharacters({characterIds: ids})));
 		const failed = results.find(result => result.status === "rejected");
 		if (failed) {
-			this._reportCharacterStorageError("The characters were deleted, but queued transfers could not be cleared. Retry deleting those IDs to clear the queue; they will not be recovered.", failed.reason);
-			return false;
+			const message = "The characters were deleted, but queued transfers could not be cleared. They will not be recovered.";
+			this._reportCharacterStorageError(message, failed.reason);
+			return {error: message};
 		}
-		return true;
+		return {message: `Deleted ${ids.size} character${ids.size === 1 ? "" : "s"}.`};
 	}
 
 	async _onSummonFamiliar () {
@@ -4570,9 +5099,11 @@ class CharacterSheetPage {
 	}
 
 	_mirrorCurrentCharacterOnUnload () {
-		if (!this._currentCharacterId || this._isPristineCharacterDraft()) return;
+		if (!this._currentCharacterId || this._isTemporaryCharacter() || this._isCharacterCommitProtected() || this._isPristineCharacterDraft()) return;
+		const snapshot = this._state.toJson();
+		if (this.getMissingClassRules(snapshot).length) return;
 		this._writeActiveCharacterMirror(this._stampCharacterSnapshot({
-			...this._state.toJson(),
+			...snapshot,
 			id: this._currentCharacterId,
 		}));
 	}
@@ -4606,12 +5137,16 @@ class CharacterSheetPage {
 	/**
 	 * Read the synchronous rescue mirror for a character, or null if absent/unreadable.
 	 * @param {string} charId
+	 * @param {{isStrict?: boolean}} [opts] Fail loading rather than overwriting an unreadable rescue.
 	 * @returns {object|null}
 	 */
-	_readActiveCharacterMirror (charId) {
+	_readActiveCharacterMirror (charId, {isStrict = false} = {}) {
 		try {
-			return StorageUtil.syncGet(this._getActiveMirrorKey(charId)) || null;
+			const mirror = StorageUtil.syncGet(this._getActiveMirrorKey(charId));
+			if (isStrict && mirror != null && mirror.id !== charId) throw new Error("The recovery copy has no matching character ID.");
+			return mirror || null;
 		} catch (err) {
+			if (isStrict) throw err;
 			// eslint-disable-next-line no-console
 			console.warn("[CharSheet] Sync rescue-mirror read failed:", err);
 			return null;
@@ -4651,29 +5186,193 @@ class CharacterSheetPage {
 		return {chosen: mirrorWon ? mirror : canonical, mirrorWon};
 	}
 
+	_canPersistCharacter (snapshot) {
+		const missing = this.getMissingClassRules(snapshot);
+		if (!missing.length) return true;
+		this._updateSaveIndicator("error");
+		JqueryUtil.doToast({
+			type: "danger",
+			content: e_({tag: "span", txt: `Not saved. Feature and spell calculations are unavailable for ${missing.join("; ")}. Export your edits, restore the books and reload.`}),
+		});
+		return false;
+	}
+
+	/** A roster refresh is not an activation. Pin the row actually loaded or saved by this sheet. */
+	getCharacterCommitContext () {
+		const state = this._state;
+		const data = state._data;
+		const characterId = this._currentCharacterId;
+		const loadGeneration = this._characterLoadGeneration;
+		const isFirstSave = !!characterId && this._draftCharacter?.id === characterId;
+		const record = isFirstSave ? null : this._activeCharacterRecord?.id === characterId
+			? this._activeCharacterRecord
+			: this._savedCharacters.find(row => row.id === characterId);
+		const fingerprint = JSON.stringify(data);
+		return {
+			characterId,
+			loadGeneration,
+			state,
+			data,
+			fingerprint,
+			recordJson: JSON.stringify(record ?? null),
+			isFirstSave,
+			isCurrent: () => this._state === state && state._data === data && state.getId() === characterId
+				&& (!characterId || this._characterCommitConflict !== characterId)
+				&& this._isCharacterTransactionCurrent({characterId, loadGeneration})
+				&& JSON.stringify(data) === fingerprint,
+		};
+	}
+
+	createCharacterCandidate (context) {
+		if (!context.isCurrent()) throw new Error("The live character changed. Reopen the editor to use the current character.");
+		return context.state.createDetachedCopy();
+	}
+
+	_isCharacterCommitProtected () {
+		return !!this._currentCharacterId && (this._writingCharacterCandidate === this._currentCharacterId
+			|| this._characterCommitConflict === this._currentCharacterId);
+	}
+
+	/** Persist an isolated candidate before publishing. Never stage an unaccepted edit as an unload rescue. */
+	async pCommitCharacterCandidate ({context, candidate, isCurrent}) {
+		const {characterId, state, recordJson, isFirstSave} = context;
+		const recovery = "Export any unsaved edits and reload the character before continuing.";
+		if (!characterId || state !== this._state || !candidate?._isDetached || candidate.getId() !== characterId || candidate._data === state._data) {
+			throw new Error("The candidate does not belong to the selected character. Reopen the editor.");
+		}
+		if (this._isCharacterCommitProtected()) throw new Error(`A save is in progress or needs recovery. ${recovery}`);
+		if (context.data._pendingZeroHpIntervention || candidate._data._pendingZeroHpIntervention) {
+			throw new Error("Resolve the pending zero-HP decision before saving changes.");
+		}
+		const snapshot = candidate.toJson();
+		if (!this._canPersistCharacter(snapshot)) throw new Error("The changes could not be saved. Restore the missing rules and reload.");
+		const fingerprint = JSON.stringify(candidate._data);
+		const current = () => context.isCurrent() && isCurrent() && JSON.stringify(candidate._data) === fingerprint;
+		const conflict = message => {
+			if (state._data === context.data) {
+				this._characterCommitConflict = characterId;
+				this._updateSaveIndicator("error");
+			}
+			return new Error(`${message} ${recovery}`);
+		};
+		return this._pWithCharacterStorageLock(async () => {
+			const characters = await this._pReadCharacterRoster();
+			if (!current()) throw new Error("The live character or draft changed before saving. Review the changes again.");
+			const index = characters.findIndex(row => row.id === characterId);
+			const hasRecoveryCopy = () => this._readCharacterDeletionMarker(characterId) || this._readActiveCharacterMirror(characterId, {isStrict: true});
+			let recoveryCopy;
+			try {
+				recoveryCopy = hasRecoveryCopy();
+			} catch (error) {
+				throw conflict(`Could not check the recovery copy: ${error.message}.`);
+			}
+			if (this._isCharacterCommitProtected()
+				|| (index < 0 && (!isFirstSave || this._draftCharacter?.id !== characterId))
+				|| JSON.stringify(characters[index] ?? null) !== recordJson
+				|| recoveryCopy) {
+				throw conflict("The saved character or recovery copy changed. Nothing was applied.");
+			}
+
+			const record = this._stampCharacterSnapshot({...snapshot, _savedAt: characters[index]?._savedAt});
+			const expected = JSON.stringify(record);
+			characters[index < 0 ? characters.length : index] = record;
+			this._writingCharacterCandidate = characterId;
+			try {
+				let writeError;
+				try {
+					await StorageUtil.pSet("charsheet-characters", characters);
+				} catch (error) {
+					// A metadata error can follow an accepted write. The stored row decides.
+					writeError = error;
+				}
+				let latest;
+				let hasRescue;
+				try {
+					latest = await this._pReadCharacterRoster();
+					hasRescue = hasRecoveryCopy();
+				} catch (error) {
+					throw conflict(`Could not verify the save: ${error.message}.`);
+				}
+				const actual = JSON.stringify(latest.find(row => row.id === characterId) ?? null);
+				if (actual !== expected) {
+					if (actual !== recordJson || hasRescue) throw conflict("The saved character changed during the save.");
+					throw new Error(`Changes were not saved. ${writeError?.message || "Please retry."}`);
+				}
+				if (!current() || hasRescue) {
+					return {committed: true, published: false, warning: conflict("Changes were saved, but the character or recovery copy changed. The newer edits were left alone.").message};
+				}
+
+				state.publishCharacterCandidate(candidate);
+				this._activeCharacterRecord = record;
+				this._savedCharacters = latest;
+				if (isFirstSave) this._draftCharacter = null;
+				const result = {
+					committed: true,
+					published: true,
+					after: this.getCharacterCommitContext(),
+					warning: writeError ? `Saved, but storage reported: ${writeError.message}. Export a backup.` : null,
+				};
+				try {
+					this._updateCharacterDropdown(latest);
+					this._setCharacterUrl(characterId);
+					if (isFirstSave) this._rememberCharacter(characterId);
+					this._updateSaveIndicator("saved");
+				} catch (error) {
+					result.warning = `Saved, but the sheet could not refresh: ${error.message}. Reload the character.`;
+				}
+				return result;
+			} finally {
+				this._writingCharacterCandidate = null;
+			}
+		});
+	}
+
 	async _saveCurrentCharacter ({
 		isReturnStatus = false,
 		expectedCharacterId = null,
 		expectedLoadGeneration = null,
+		expectedRecordJson = null,
+		restRollbackMirror = undefined,
 	} = {}) {
 		const characterId = this._currentCharacterId;
-		if (!characterId
+		const loadGeneration = this._characterLoadGeneration;
+		// Nested Builder pickers can request autosaves during spawn. Only the
+		// finished candidate, including spawn metadata, may enter the roster.
+		if (!characterId || this._isTemporaryCharacter()
 			|| (expectedCharacterId && characterId !== expectedCharacterId)
 			|| (expectedLoadGeneration != null && (this._characterLoadGeneration || 0) !== expectedLoadGeneration)) {
 			return isReturnStatus ? false : undefined;
 		}
+		if (this._isCharacterCommitProtected()) {
+			this._updateSaveIndicator("error");
+			JqueryUtil.doToast({
+				type: "danger",
+				content: this._writingCharacterCandidate === characterId
+					? "Wait for the current character save to finish. This edit was not saved."
+					: "Saving is paused to protect a conflicting copy. Export your edits and reload the character.",
+			});
+			return isReturnStatus ? false : undefined;
+		}
 
-		// Show saving indicator
+		const snapshot = this._state.toJson();
+		if (!this._canPersistCharacter(snapshot)) return isReturnStatus ? false : undefined;
+		const guard = expectedRecordJson == null ? null : {
+			state: this._state,
+			data: this._state._data,
+			fingerprint: JSON.stringify(this._state._data),
+		};
 		this._updateSaveIndicator("saving");
 
-		const charData = this._stampCharacterSnapshot({...this._state.toJson(), id: characterId});
-		// Calling the writer is intentional, even when the payload still equals defaults.
-		this._draftCharacter = null;
+		const charData = this._stampCharacterSnapshot({...snapshot, id: characterId});
+		// An attempted save makes even a defaults-only draft non-pristine. Keep
+		// its identity for a retry until the roster actually accepts it.
+		if (this._draftCharacter) this._draftCharacter.signature = null;
 
 		// SYNCHRONOUS rescue mirror FIRST — before any await — so an un-awaited saveCharacter()
 		// call followed by a refresh/switch still leaves the newest state recoverable by the
 		// loader even if the async IndexedDB write below never settles.
-		this._writeActiveCharacterMirror(charData);
+		// Rest Undo and compensation must check both copies before staging a rescue.
+		if (!guard) this._writeActiveCharacterMirror(charData);
 
 		try {
 			const isSaved = await this._pWithCharacterStorageLock(async () => {
@@ -4681,10 +5380,21 @@ class CharacterSheetPage {
 				const isExpectedTransaction = () => (!expectedCharacterId || this._currentCharacterId === expectedCharacterId)
 					&& (expectedLoadGeneration == null || (this._characterLoadGeneration || 0) === expectedLoadGeneration);
 				if (!isExpectedTransaction()) {
-					this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
+					if (!guard) this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
 					return false;
 				}
 				const existingIndex = characters.findIndex(c => c.id === characterId);
+				if (guard) {
+					if (this._state !== guard.state || this._state._data !== guard.data
+						|| JSON.stringify(guard.data) !== guard.fingerprint) return false;
+					const mirror = this._readActiveCharacterMirror(characterId, {isStrict: true});
+					if (mirror && JSON.stringify(mirror) !== JSON.stringify(restRollbackMirror)) return false;
+					if ((existingIndex < 0 && restRollbackMirror === undefined)
+						|| JSON.stringify(characters[existingIndex] ?? null) !== expectedRecordJson) {
+						if (mirror) this._clearActiveCharacterMirror(characterId, {expectedSnapshot: mirror});
+						return false;
+					}
+				}
 				if (this._readCharacterDeletionMarker(characterId)) {
 					if (existingIndex < 0) {
 						this._clearActiveCharacterMirror(characterId);
@@ -4693,7 +5403,7 @@ class CharacterSheetPage {
 					// A prepared marker with a surviving canonical row is an aborted delete.
 					// Clear it before restoring normal rescue behavior.
 					StorageUtil.syncRemove(this._getCharacterDeletionKey(characterId));
-					this._writeActiveCharacterMirror(charData);
+					if (!guard) this._writeActiveCharacterMirror(charData);
 				}
 				if (existingIndex >= 0) {
 					// A later same-ID save from another tab may have acquired the lock first.
@@ -4704,10 +5414,18 @@ class CharacterSheetPage {
 					characters[existingIndex] = charData;
 				} else characters.push(charData);
 
+				if (guard) this._writeActiveCharacterMirror(charData);
 				await StorageUtil.pSet("charsheet-characters", characters);
 				this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
+				if (this._isCharacterTransactionCurrent({characterId, loadGeneration})) this._activeCharacterRecord = charData;
 				this._updateCharacterDropdown(characters);
 				if (this._currentCharacterId === characterId) this._setCharacterUrl(characterId);
+				// Admission of a new draft/copy is its first saved activation. All
+				// subsequent autosaves (including from other tabs) are not navigation.
+				if (this._draftCharacter?.id === characterId) {
+					this._draftCharacter = null;
+					if (this._isCharacterTransactionCurrent({characterId, loadGeneration})) this._rememberCharacter(characterId);
+				}
 				return isExpectedTransaction();
 			});
 			if (this._currentCharacterId === characterId && !this._readActiveCharacterMirror(characterId)) {
@@ -4715,7 +5433,8 @@ class CharacterSheetPage {
 			}
 			return isReturnStatus ? isSaved : undefined;
 		} catch (err) {
-			// Leave the sync mirror in place: it is the only surviving copy of this write.
+			// Ordinary saves and compensation retain their rescue. A failed Undo must not win on reload.
+			if (guard && restRollbackMirror === undefined) this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
 			if (this._currentCharacterId === characterId) this._updateSaveIndicator("error");
 			this._reportCharacterStorageError("Could not save this character. Your sheet has been kept; retry or export a backup before leaving.", err);
 			return isReturnStatus ? false : undefined;
@@ -4897,6 +5616,7 @@ class CharacterSheetPage {
 			if (!this._isCharacterTransactionCurrent({characterId, loadGeneration})) return;
 
 			const baseSnapshot = this._state.toJson();
+			if (!this._canPersistCharacter(baseSnapshot)) return;
 			const baseSignature = JSON.stringify(baseSnapshot);
 			const transferState = this._getIsolatedCharacterTransferState({snapshot: baseSnapshot});
 			const transferResults = await this._pApplyPendingCharacterTransfers({
@@ -4949,30 +5669,22 @@ class CharacterSheetPage {
 
 	/**
 	 * Update the save indicator UI
-	 * @param {"saving"|"saved"|"error"} status
+	 * @param {"draft"|"saving"|"saved"|"error"} status
 	 */
 	_updateSaveIndicator (status) {
+		this._characterSaveStatus = status;
+		this._characterLibrary?.render();
+		this._dismissFirstRun();
 		const indicator = document.getElementById("charsheet-save-indicator");
 		if (!indicator) return;
 
-		indicator.classList.remove("charsheet__save-indicator--saving", "charsheet__save-indicator--error");
-
-		switch (status) {
-			case "saving":
-				indicator.classList.add("charsheet__save-indicator--saving");
-				if (indicator.querySelector(".charsheet__save-icon")) indicator.querySelector(".charsheet__save-icon").textContent = "⟳";
-				if (indicator.querySelector(".charsheet__save-text")) indicator.querySelector(".charsheet__save-text").textContent = "Saving...";
-				break;
-			case "saved":
-				if (indicator.querySelector(".charsheet__save-icon")) indicator.querySelector(".charsheet__save-icon").textContent = "✓";
-				if (indicator.querySelector(".charsheet__save-text")) indicator.querySelector(".charsheet__save-text").textContent = "Saved";
-				break;
-			case "error":
-				indicator.classList.add("charsheet__save-indicator--error");
-				if (indicator.querySelector(".charsheet__save-icon")) indicator.querySelector(".charsheet__save-icon").textContent = "✗";
-				if (indicator.querySelector(".charsheet__save-text")) indicator.querySelector(".charsheet__save-text").textContent = "Error";
-				break;
-		}
+		const label = {draft: "Not saved yet", saving: "Saving...", saved: "Saved in this browser", error: "Save failed"}[status];
+		indicator.classList.toggle("charsheet__save-indicator--draft", status === "draft");
+		indicator.classList.toggle("charsheet__save-indicator--saving", status === "saving");
+		indicator.classList.toggle("charsheet__save-indicator--error", status === "error");
+		indicator.title = label;
+		indicator.setAttribute("aria-label", label);
+		indicator.textContent = status === "saved" ? "✓" : status === "saving" ? "⟳" : label;
 	}
 
 	async _onImportCharacter () {
@@ -4992,6 +5704,8 @@ class CharacterSheetPage {
 			return;
 		}
 
+		const missing = this.getMissingClassRules(json);
+		if (missing.length) return this.pShowMissingClassRules(json, missing);
 		const importedState = this._getIsolatedCharacterTransferState({snapshot: json});
 		if (await this.addCharacter(importedState)) {
 			JqueryUtil.doToast({type: "success", content: `Imported character: ${json.name || "Unnamed"}`});
@@ -5013,6 +5727,8 @@ class CharacterSheetPage {
 
 	// #region Rendering
 	_renderCharacter () {
+		if (this._elFirstRun && !this._isPristineCharacterDraft()) this._dismissFirstRun();
+
 		// Refresh item-derived state (senses, defenses, AC, ability overrides, speed) BEFORE
 		// painting dependent sections, so equipped/attuned item effects are not a render behind.
 		if (this._inventory?.syncItemDerivedState) this._inventory.syncItemDerivedState();
@@ -5732,6 +6448,9 @@ class CharacterSheetPage {
 		const container = document.getElementById("charsheet-skills");
 		container.innerHTML = "";
 
+		const allSkills = this.getSkillsList();
+		if (allSkills.length) container.append(this._getSkillCheckDisclosure(allSkills));
+
 		// Add header row with column labels
 		container.append(e_({outer: `
 			<div class="charsheet__skills-header">
@@ -5743,7 +6462,6 @@ class CharacterSheetPage {
 		`}));
 
 		// Get skills from loaded data (dynamic, supports homebrew)
-		const allSkills = this.getSkillsList();
 		const skills = allSkills.filter(s => !s.isLoreSkill);
 		const loreSkills = allSkills.filter(s => s.isLoreSkill);
 
@@ -5871,6 +6589,26 @@ class CharacterSheetPage {
 		this._renderLoreSkillsSection(container, loreSkills);
 	}
 
+	_getSkillCheckDisclosure (skills) {
+		const options = skills.map(({name}) => `<option>${CharacterSheetClassUtils.escapeHtml(name)}</option>`).join("");
+		const details = e_({outer: `
+			<details class="charsheet__skill-why">
+				<summary>Explain a skill check</summary>
+				<select class="ve-form-control" aria-label="Skill to explain">${options}</select>
+				<div role="status" aria-atomic="true"></div>
+			</details>
+		`});
+		const render = () => {
+			if (!details.open) return;
+			const skillKey = details.querySelector("select").value.toLowerCase().replace(/\s+/g, "");
+			const {lines} = this._previewSkillCheck(skillKey);
+			details.querySelector("[role=status]").textContent = lines.join("\n");
+		};
+		details.addEventListener("toggle", render);
+		details.addEventListener("change", render);
+		return details;
+	}
+
 	/**
 	 * Render the Lore Skills sub-section beneath the main skills table.
 	 * Lore skills use a flat per-skill bonus (no ability or PB scaling).
@@ -5903,22 +6641,18 @@ class CharacterSheetPage {
 				const safeName = CharacterSheetClassUtils.escapeHtml(skill.name);
 				const safeKey = CharacterSheetClassUtils.escapeHtml(skillKey);
 				const breakdown = this._state.getSkillBreakdown(skillKey);
-				// Display the exhaustion-aware effective total (matches standard skills and the
-				// value the roll uses). Passive stays on the intrinsic getSkillMod — passives
-				// don't take the exhaustion d20 penalty, same as standard-skill passives.
-				const mod = breakdown.total;
-				const modStr = mod >= 0 ? `+${mod}` : `${mod}`;
-				const passive = 10 + this._state.getSkillMod(skillKey);
-				const tooltipLines = breakdown.components.map(comp => `${comp.icon} ${comp.name}: ${comp.value >= 0 ? "+" : ""}${comp.value}`);
-				tooltipLines.push(`─────────\n📚 Total: ${modStr}    Passive: ${passive}`);
-				tooltipLines.push("Click to roll d20 + modifier");
-				const tooltip = tooltipLines.join("\n");
+				const passive = this._state.getPassiveScore(skillKey);
+				const tooltip = this._formatD20BreakdownTooltip(breakdown, {
+					totalIcon: "📚",
+					trailingLines: [`Passive: ${passive}`, "Click to roll d20 + modifier"],
+				});
+				const modHtml = this._formatModWithEffective(breakdown.canonical ?? breakdown.total, breakdown.total, {titleEffective: tooltip});
 
 				const row = e_({outer: `
 					<div class="charsheet__lore-skill-row" data-skill="${safeKey}" title="${CharacterSheetClassUtils.escapeHtml(tooltip)}">
 						<span class="charsheet__lore-skill-icon">📚</span>
 						<span class="charsheet__lore-skill-name">${safeName}</span>
-						<span class="charsheet__lore-skill-mod">${modStr}</span>
+						<span class="charsheet__lore-skill-mod">${modHtml}</span>
 						<span class="charsheet__lore-skill-passive" title="Passive ${safeName}: ${passive}">${passive}</span>
 						<button class="ve-btn ve-btn-xs ve-btn-default charsheet__lore-skill-bump" data-delta="-2" title="Decrease bonus by 2">▼</button>
 						<button class="ve-btn ve-btn-xs ve-btn-default charsheet__lore-skill-bump" data-delta="2" title="Increase bonus by 2">▲</button>
@@ -6043,6 +6777,12 @@ class CharacterSheetPage {
 		} else {
 			trigger.focus?.();
 		}
+	}
+
+	_refreshHpDisplays () {
+		this._renderHp();
+		this._renderConditions();
+		this._combat?.renderCombatConditions?.();
 	}
 
 	_renderHp () {
@@ -6326,12 +7066,27 @@ class CharacterSheetPage {
 	 * pipeline (`_pApplyDamage`) so defenses, Death Ward, interventions and concentration
 	 * all behave identically to every other incoming-damage path.
 	 */
-	async _onDamageIntakeApply () {
+	async _onDamageIntakeApply ({advanced = false} = {}) {
 		const amount = Math.max(0, Math.floor(Number(this._damageIntakeAmount) || 0));
 		if (amount <= 0) return;
-		await this._pApplyDamage(amount, {damageType: this._lastDamageType});
-		this._damageIntakeAmount = 0;
-		this._syncDamageIntakeControls();
+		const damageType = this._lastDamageType;
+		await this._pRunResourceAction("damage-intake", async owner => {
+			const options = {damageType};
+			if (advanced) {
+				const magical = await InputUiUtil.pGetUserBoolean({
+					title: "Magical Damage?",
+					htmlDescription: `<div>Your damage reduction only applies to nonmagical damage. Was this attack magical?</div>`,
+					textYes: "Magical",
+					textNo: "Nonmagical",
+				});
+				if (magical == null || !owner.isCurrent() || this._damageIntakeAmount !== amount || this._lastDamageType !== damageType) return;
+				options.isMagicalDamage = magical;
+			}
+			// Consume the input before any follow-up prompt, not on the next character.
+			this._damageIntakeAmount = 0;
+			this._syncDamageIntakeControls();
+			await this._pApplyDamage(amount, options);
+		});
 	}
 
 	/**
@@ -6353,8 +7108,7 @@ class CharacterSheetPage {
 			after,
 		});
 		this._saveCurrentCharacter();
-		this._renderHp();
-		this._renderConditions();
+		this._refreshHpDisplays();
 		this._showDiceResult("Healing", gained, `Healed ${gained} HP`);
 		this._flashHpBar(`+${gained}`, "heal");
 		this._damageIntakeAmount = 0;
@@ -6363,17 +7117,7 @@ class CharacterSheetPage {
 
 	async _onAdvancedDamageIntakeApply () {
 		if (!this._state.hasNonmagicalDamageReduction?.()) return;
-		const amount = Math.max(0, Math.floor(Number(this._damageIntakeAmount) || 0));
-		if (amount <= 0) return;
-		const isMagicalDamage = await InputUiUtil.pGetUserBoolean({
-			title: "Magical Damage?",
-			htmlDescription: `<div>Your damage reduction only applies to nonmagical damage. Was this attack magical?</div>`,
-			textYes: "Magical",
-			textNo: "Nonmagical",
-		}) === true;
-		await this._pApplyDamage(amount, {damageType: this._lastDamageType, isMagicalDamage});
-		this._damageIntakeAmount = 0;
-		this._syncDamageIntakeControls();
+		await this._onDamageIntakeApply({advanced: true});
 	}
 
 	_storeLastHpChange ({kind, damageType, requestedAmount, before, after}) {
@@ -6423,8 +7167,7 @@ class CharacterSheetPage {
 		this._lastHpOutcome = null;
 		this._state.setHp(snapshot.before.currentHp, undefined, snapshot.before.tempHp, {tempHpOwner: snapshot.before.tempHpOwner});
 		this._saveCurrentCharacter();
-		this._renderHp();
-		this._renderConditions();
+		this._refreshHpDisplays();
 		this._flashHpBar("↩ restored", snapshot.kind);
 		return true;
 	}
@@ -6444,7 +7187,7 @@ class CharacterSheetPage {
 
 	_renderCombatStats () {
 		// AC with breakdown
-		const acBreakdown = this._state.getAcBreakdown();
+		const acBreakdown = this._getAcExplanation();
 		(/** @type {*} */ (document.getElementById("charsheet-disp-ac"))).textContent = acBreakdown.total;
 		this._renderAcBreakdown(acBreakdown);
 
@@ -9975,23 +10718,8 @@ class CharacterSheetPage {
 					</div>
 				`});
 
-				row.querySelector(".charsheet__stamina-use-btn").addEventListener("click", () => {
-					const current = this._state.getStaminaCurrent() || 0;
-					if (current > 0) {
-						this._state.setStaminaCurrent(current - 1);
-						this._saveCurrentCharacter();
-						this._refreshResourceDisplays();
-					}
-				});
-
-				row.querySelector(".charsheet__stamina-restore-btn").addEventListener("click", () => {
-					const current = this._state.getStaminaCurrent() || 0;
-					if (current < staminaMax) {
-						this._state.setStaminaCurrent(current + 1);
-						this._saveCurrentCharacter();
-						this._refreshResourceDisplays();
-					}
-				});
+				row.querySelector(".charsheet__stamina-use-btn").addEventListener("click", () => this._pAdjustStamina(-1));
+				row.querySelector(".charsheet__stamina-restore-btn").addEventListener("click", () => this._pAdjustStamina(1));
 
 				container.append(row);
 			}
@@ -10031,13 +10759,7 @@ class CharacterSheetPage {
 				void this._pUseResource(resource.id);
 			});
 
-			row.querySelector(".charsheet__resource-restore-btn").addEventListener("click", () => {
-				if (resource.current < resource.max) {
-					this._state.setResourceCurrent(resource.id, resource.current + 1);
-					this._saveCurrentCharacter();
-					this._refreshResourceDisplays();
-				}
-			});
+			row.querySelector(".charsheet__resource-restore-btn").addEventListener("click", () => this._pRestoreResource(resource.id));
 
 			container.append(row);
 		});
@@ -10054,7 +10776,7 @@ class CharacterSheetPage {
 					<span class="charsheet__resource-name">${ability.name}</span>
 					<span class="charsheet__resource-recharge ve-muted ve-small ml-2">(${uses.recharge === "short" ? "Short" : "Long"})</span>
 					<div class="charsheet__resource-uses ml-auto">
-						<button class="ve-btn ve-btn-xs ve-btn-danger mr-2 charsheet__ability-use-btn" ${!canUse ? "disabled" : ""}>Use</button>
+						<button class="ve-btn ve-btn-xs ve-btn-danger mr-2 charsheet__ability-use-btn" ${!canUse ? "disabled" : ""}>${this._getLimitedAbilityUseLabel(ability)}</button>
 						<span class="charsheet__resource-current">${uses.current}</span>
 						<span class="charsheet__resource-max">/ ${uses.max}</span>
 						<button class="ve-btn ve-btn-xs ve-btn-success ml-2 charsheet__ability-restore-btn" ${!canRestore ? "disabled" : ""}>+</button>
@@ -10062,19 +10784,8 @@ class CharacterSheetPage {
 				</div>
 			`});
 
-			row.querySelector(".charsheet__ability-use-btn").addEventListener("click", () => {
-				if (this._state.useCustomAbility(ability.id)) {
-					this._saveCurrentCharacter();
-					this._refreshResourceDisplays();
-				}
-			});
-
-			row.querySelector(".charsheet__ability-restore-btn").addEventListener("click", () => {
-				if (this._state.restoreCustomAbilityUse(ability.id)) {
-					this._saveCurrentCharacter();
-					this._refreshResourceDisplays();
-				}
-			});
+			row.querySelector(".charsheet__ability-use-btn").addEventListener("click", () => this._pUseLimitedAbility(ability.id));
+			row.querySelector(".charsheet__ability-restore-btn").addEventListener("click", () => this._pUseLimitedAbility(ability.id, {restore: true}));
 
 			container.append(row);
 		});
@@ -10083,6 +10794,9 @@ class CharacterSheetPage {
 	_refreshResourceDisplays () {
 		this._renderResources();
 		this._features?._renderResources?.();
+		this._features?.refreshUseControls?.();
+		this._renderFavouritesOverview();
+		this._renderOverviewActions();
 		this._renderActiveStates();
 		// Combat.render() clears an armed spell rider; resource corrections must
 		// refresh its counters and availability without ending the attack flow.
@@ -10411,15 +11125,7 @@ class CharacterSheetPage {
 	}
 
 	_useOverviewResource (resource) {
-		if (resource.current <= 0) {
-			JqueryUtil.doToast({type: "warning", content: `No uses remaining for ${resource.name}!`});
-			return;
-		}
-
-		this._state.useResourceCharge?.(resource.name);
-		this._saveCurrentCharacter();
-		this._renderResources();
-		if (this._features) this._features._renderResources();
+		return this._pUseResource(resource.id);
 	}
 
 	/**
@@ -10995,7 +11701,7 @@ class CharacterSheetPage {
 			});
 			btn.addEventListener("click", (e) => {
 				e.stopPropagation();
-				try { handler(); } catch (err) {
+				try { handler(e); } catch (err) {
 					// eslint-disable-next-line no-console
 					console.warn("[CharSheet Favourites] action handler error:", err);
 				}
@@ -11005,7 +11711,7 @@ class CharacterSheetPage {
 
 		switch (fav.type) {
 			case "attack":
-				return make("🎲 Roll", "ve-btn-primary", () => this._rollAttack(entity, null), {title: "Roll attack"});
+				return make("🎲 Roll", "ve-btn-primary", event => this._rollAttack(entity, event), {title: "Roll attack"});
 			case "spell":
 				return make("✨ Cast", "ve-btn-primary", () => {
 					if (this._spells?._castSpell) this._spells._castSpell(entity.id);
@@ -11014,15 +11720,8 @@ class CharacterSheetPage {
 			case "feature": {
 				const hasUses = entity.uses && (entity.uses.max ?? 0) > 0;
 				if (!hasUses) return null;
-				const canUse = (entity.uses.current ?? 0) > 0;
-				const btn = make("Use", "ve-btn-primary", () => {
-					if (this._state.useFeature?.(entity.id || entity.name)) {
-						this._saveCurrentCharacter();
-						this._renderFavouritesOverview();
-						if (this._features) this._features.render();
-					}
-				}, {title: "Use feature charge"});
-				if (!canUse) (/** @type {HTMLButtonElement} */ (btn)).disabled = true;
+				const btn = make("Use", "ve-btn-primary", () => this._features._useFeature(entity.id), {title: "Use feature"});
+				btn.disabled = !this._features || !this._canUseFeature(entity);
 				return btn;
 			}
 			case "power": {
@@ -11033,17 +11732,16 @@ class CharacterSheetPage {
 			case "customAbility": {
 				const usesDisplay = this._state.getCustomAbilityUsesDisplay?.(entity.id);
 				if (!usesDisplay) return null;
-				return make("Use", "ve-btn-primary", () => {
-					if (this._state.useCustomAbility?.(entity.id)) {
-						this._saveCurrentCharacter();
-						this._renderFavouritesOverview();
-						if (this._customAbilities) this._customAbilities.render();
-					}
-				}, {title: "Use ability charge"});
+				const btn = make(this._getLimitedAbilityUseLabel(entity), "ve-btn-primary", () => this._pUseLimitedAbility(entity.id), {title: "Use ability charge"});
+				btn.disabled = !this._state.canUseCustomAbility(entity.id);
+				return btn;
 			}
-			case "resource":
-				if ((entity.max ?? 0) <= 0) return null;
-				return make("Use", "ve-btn-primary", () => this._useOverviewResource(entity), {title: "Spend one charge"});
+			case "resource": {
+				if ((entity.max ?? 0) <= 0 || entity.contextualOnly) return null;
+				const btn = make("Use", "ve-btn-primary", () => this._useOverviewResource(entity), {title: "Spend one charge"});
+				btn.disabled = entity.current < 1;
+				return btn;
+			}
 			case "item":
 			case "optionalFeature":
 			case "feat":
@@ -11187,16 +11885,14 @@ class CharacterSheetPage {
 						</div>
 					</div>
 				`});
-				concRow.querySelector(".charsheet__end-concentration-btn").addEventListener("click", () => {
-					const hadSummonedWeapon = this._state.getConcentrations().some(it => it.summonedWeapon);
-					this._state.breakConcentration();
-					this._saveCurrentCharacter();
-					this._renderActiveStates();
-					if (hadSummonedWeapon) {
-						this._combat?.renderAttacks?.();
-						this._inventory?.render?.();
-						this._playMode?._renderActionsHub?.();
+				const {owner, entries, isCurrent} = this._getConcentrationContext();
+				concRow.querySelector(".charsheet__end-concentration-btn").addEventListener("click", async () => {
+					if (!isCurrent()) {
+						JqueryUtil.doToast({type: "warning", content: "The character or concentration changed. Check the active effects before ending concentration."});
+						return;
 					}
+					this._state.breakConcentration();
+					await this._pFinishResourceAction(owner, "Concentration ended", () => this._refreshConcentrationDisplays(entries));
 				});
 				activeSection.append(concRow);
 			}
@@ -11259,9 +11955,7 @@ class CharacterSheetPage {
 					// button enabled). Both are preserved so neither subclass
 					// regresses; converging Unearthly Countenance onto the generic
 					// declaration is a follow-up.
-					const hasResourceAvailable = !resource
-						|| resource.current >= resourceCost
-						|| (feature.name === "Unearthly Countenance" && this._state.canRestoreUnearthlyCountenanceUse?.());
+					const hasResourceAvailable = this._canUseFeature(feature, {activationInfo, resource}, resourceCost);
 					const restoreSlotLevel = activationInfo.restoreWithSpellSlotLevel;
 					const canRestoreWithSlot = !!restoreSlotLevel
 						&& !!resource
@@ -12264,13 +12958,10 @@ class CharacterSheetPage {
 			row.querySelector(".charsheet__end-state-btn").addEventListener("click", async () => {
 				if (state.stateTypeId === "sunShield" && !this._tryConsumeActiveStateToggleAction(state.stateTypeId, stateType)) return;
 				if (isSpellEffect) {
-					// For spell effects that grant conditions, also remove those conditions
-					if (state.grantsConditions?.length > 0) {
-						for (const conditionName of state.grantsConditions) {
-							this._state.removeCondition(conditionName);
-						}
+					if (!state.active || this._state.getActiveState(state.id) !== state) {
+						JqueryUtil.doToast({type: "warning", content: "This spell effect has changed. Check the active effects before ending it."});
+						return;
 					}
-					// Remove the spell effect state
 					this._state.removeActiveState(state.id);
 				} else {
 					// Check if this is a custom ability state
@@ -12370,7 +13061,7 @@ class CharacterSheetPage {
 	 * @param {number} [resourceCost]
 	 * @returns {Promise<boolean>} true if handled
 	 */
-	async _pHandleR20FeatureActivation (feature, resource, resourceCost = 1) {
+	async _pHandleR20FeatureActivation (feature, resource, resourceCost = 1, combatAction = null) {
 		const activationInfo = CharacterSheetState.detectActivatableFeature?.(feature);
 		if (activationInfo?.deferredDamageMaximization) {
 			const armed = this._state.armDamageMaximization({
@@ -12380,17 +13071,12 @@ class CharacterSheetPage {
 				resourceName: activationInfo.resourceName,
 				resourceCost: activationInfo.resourceCost || resourceCost,
 			});
-			JqueryUtil.doToast(/** @type {*} */ ({
-				type: armed ? "success" : "warning",
-				content: armed
-					? `${feature.name} armed. The next eligible damage roll will be maximized and consume ${activationInfo.resourceName}.`
-					: `${activationInfo.resourceName} has no uses remaining.`,
-			}));
-			if (armed) {
-				this._saveCurrentCharacter();
-				this._renderResources();
+			if (!armed) {
+				JqueryUtil.doToast({type: "warning", content: `${activationInfo.resourceName} has no uses remaining.`});
+				return {committed: false};
 			}
-			return true;
+			await this._pFinishResourceAction(this._getResourceActionOwner(), `${feature.name} armed. The next eligible damage roll will be maximized and consume ${activationInfo.resourceName}.`);
+			return {committed: true, handledByPage: true};
 		}
 		const name = (feature?.name || "").toLowerCase();
 		if (CharacterSheetState.getBattleMasterManeuverDefinition(feature)) {
@@ -12448,7 +13134,7 @@ class CharacterSheetPage {
 		// (`calculations.resourceCastSpells`, e.g. Eyes of the Dark's *darkness* for 2
 		// Sorcery Points) gets a cast affordance without a name-matched branch.
 		if (this._state.getResourceCastableSpells?.().some(s => s.grantedBy === feature?.name)) {
-			return this._pCastSpellWithResource(feature);
+			return this._pCastSpellWithResource(feature, combatAction);
 		}
 		// (S2 contract) Generic save-prompt for any synthesized Divine Manifestation option that
 		// carries a save (_manifestationRequiresSave). Surfaces the DC + ability so the player
@@ -13345,25 +14031,28 @@ class CharacterSheetPage {
 	 * feat record's `uses` and the linked Resources-panel pool so every surface stays in sync),
 	 * then offers an "Apply to Self" affordance (temp HP doesn't stack — takes the higher).
 	 * @param {object} feat
-	 * @returns {boolean} true (handled)
+	 * @returns {Promise<boolean>}
 	 */
 	_pUseInspiringLeader (feat) {
-		const live = (this._state.getFeats?.() || []).find(f => f.id === feat?.id) || feat;
-		if (live?.uses && live.uses.current <= 0) {
+		return this._pRunResourceAction(`feat:${feat.id}`, owner => this._pInspireOnce(owner, feat.id));
+	}
+
+	async _pInspireOnce (owner, featId) {
+		const live = this._state.getFeats().find(f => f.id === featId);
+		if (!live?.uses || !/^inspiring leader$/i.test(live.name)) return this._warnResourceChange();
+		const pools = this._state.getResources().filter(r => CharacterSheetState.isFeatUsePool(r, live));
+		const [pool] = pools;
+		if (pools.length > 1 || (pool && !this._getPaymentPool(pool.id))) return this._warnResourceChange();
+		const current = live.uses.current;
+		if (current < 1 || (pool && pool.current < 1)) {
 			JqueryUtil.doToast(/** @type {*} */ ({type: "warning", content: "💪 Inspiring Leader: no uses remaining (recharges on a short or long rest)."}));
-			return true;
+			return false;
 		}
 
 		const tempHp = this._state.getInspiringLeaderTempHp(live);
-
-		// Consume one use — write through the live feat record AND the linked resource pool.
-		if (live?.uses) {
-			const newCur = Math.max(0, live.uses.current - 1);
-			const stFeat = (this._state._data.feats || []).find(f => f.id === live.id);
-			if (stFeat?.uses) stFeat.uses.current = newCur;
-			const res = (this._state.getResources?.() || []).find(r => r.featId === live.id || r.name === live.name);
-			if (res) this._state.setResourceCurrent(res.id, newCur);
-		}
+		if (pool && pool.current !== current) return this._warnResourceChange();
+		if (pool) this._state.setResourceCurrent(pool.id, current - 1);
+		else live.uses.current--; // Legacy standalone feat with no resource mirror.
 
 		const toastEl = e_({tag: "span", html: `<span>💪 <strong>Inspiring Leader</strong>: choose up to six friendly creatures within 30 ft — each gains <strong>${tempHp}</strong> temporary HP.</span> <button class="ve-btn ve-btn-xs ve-btn-primary btn-apply-to-self ml-2">Apply to Self</button>`});
 		const applyBtn = toastEl.querySelector(".btn-apply-to-self");
@@ -13372,6 +14061,10 @@ class CharacterSheetPage {
 				evt.stopPropagation();
 				if (applyBtn.disabled) return;
 				applyBtn.disabled = true;
+				if (!owner.isCurrent()) {
+					applyBtn.textContent = "Character changed";
+					return;
+				}
 				const granted = this._state.grantTempHp(tempHp);
 				applyBtn.textContent = granted ? "✓ Applied to Self" : "✓ Kept Existing HP";
 				this._saveCurrentCharacter();
@@ -13386,9 +14079,7 @@ class CharacterSheetPage {
 		}
 		JqueryUtil.doToast(/** @type {*} */ ({type: "info", content: toastEl, autoHideTime: 15000}));
 
-		this._saveCurrentCharacter();
-		if (this._features) { this._features._renderFeats?.(); this._features._renderResources?.(); }
-		this._renderResources?.();
+		await this._pFinishResourceAction(owner, `${live.name} ${current} → ${live.uses.current}`);
 		return true;
 	}
 
@@ -13738,14 +14429,39 @@ class CharacterSheetPage {
 	 * a durational buff). Returns null for sustained non-boon toggles/stances, custom
 	 * abilities, and non-activatable features — those are NOT driven from the features area.
 	 * @param {object} feature
+	 * @param {object[]|null} [entries] Entries from this render pass only.
 	 * @returns {object|null}
 	 */
-	_getActivatableAbilityForFeature (feature) {
+	_getActivatableAbilityForFeature (feature, entries = null) {
 		if (!feature?.id) return null;
-		const af = this._state.getActivatableFeatures().find(a => a.feature?.id === feature.id);
+		const af = (entries || this._state.getActivatableFeatures()).find(a => a.feature?.id === feature.id);
 		if (!af) return null;
-		if (CharacterSheetState.isActivatableAbilityEntry(af) || CharacterSheetState.isInterdictBoonEntry(af)) return af;
-		return null;
+		if (!CharacterSheetState.isActivatableAbilityEntry(af) && !CharacterSheetState.isInterdictBoonEntry(af)) return null;
+		// A legacy name fallback can return another grant before the exact mirror.
+		if (feature.uses && af.activationInfo?.resourceName === feature.name && !af.activationInfo.resourceTrigger && af.resource?.featureId !== feature.id) {
+			const resource = this._state.getResourcePoolSnapshot().find(it => it.featureId === feature.id) || null;
+			return {...af, resource};
+		}
+		return af;
+	}
+
+	_canUseFeature (feature, entry = this._getActivatableAbilityForFeature(feature), cost = null) {
+		if (CharacterSheetState.featureOwnsItsCost(feature)) return true;
+		if (feature.name === "Unearthly Countenance" && this._state.canRestoreUnearthlyCountenanceUse?.()) return true;
+		if (feature.uses && feature.uses.current < 1) return false;
+		const {resource, activationInfo} = entry || {};
+		if (activationInfo?.resourceTrigger) {
+			const name = activationInfo.resourceTrigger.resourceName.toLowerCase();
+			const pools = this._state.getResourcePoolSnapshot().filter(it => it.name?.toLowerCase() === name);
+			return pools.length === 1 && pools[0].current >= 1;
+		}
+		if (resource) return resource.current >= (cost ?? resource.cost ?? activationInfo?.resourceCost ?? 1);
+		if (!activationInfo) return true;
+		// A missing required pool is not an unlimited use. A standalone feature
+		// with its own uses, however, need not have a separate resource row.
+		return !(activationInfo.bardicInspirationCost || activationInfo.sorceryPointCost || activationInfo.staminaCost
+			|| activationInfo.kiCost || activationInfo.focusPointCost || activationInfo.superiorityDiceCost
+			|| activationInfo.channelDivinityCost || (activationInfo.interactionKind && activationInfo.resourceName));
 	}
 
 	// ===== College of Creation (TCE) =====
@@ -13946,10 +14662,43 @@ class CharacterSheetPage {
 	 * subclass adds a data entry rather than a handler.
 	 * @private
 	 */
-	async _pCastSpellWithResource (feature) {
-		const offers = (this._state.getResourceCastableSpells() || [])
-			.filter(s => !feature?.name || s.grantedBy === feature.name);
-		if (!offers.length) return false;
+	async _pCastSpellWithResource (feature, combatAction = null) {
+		return this._pRunResourceAction(`resource-spell:${feature?.id || feature?.name}`, owner =>
+			this._pCastSpellWithResourceOnce(owner, feature, combatAction), {committed: false});
+	}
+
+	async _pCastSpellWithResourceOnce (owner, feature, combatAction) {
+		const cancelled = {committed: false};
+		const changed = () => {
+			this._warnResourceChange();
+			return cancelled;
+		};
+		// State's legacy cast boundary accepts a spell name, then a pool name.
+		// Only cross it when both identify exactly the rows the player chose.
+		const getOffers = () => {
+			const all = this._state.getResourceCastableSpells();
+			const resources = this._state.getResourcePoolSnapshot();
+			return all.filter(s => !feature?.name || s.grantedBy === feature.name).map(offer => {
+				const pools = resources.filter(r => r.name === offer.resourceName);
+				const unique = all.filter(s => s.spell.toLowerCase() === offer.spell.toLowerCase()).length === 1;
+				return {...offer, resourceId: unique && pools.length === 1 ? pools[0].id : null};
+			});
+		};
+		const offers = getOffers();
+		if (!offers.length) return changed();
+		const quotes = new Map(offers.map(offer => [offer, JSON.stringify(offer)]));
+		const concentration = JSON.stringify(this._state.getConcentrations());
+		const previous = JSON.stringify(this._state.getActiveResourceCastSpells());
+		const grantId = feature?.id;
+		const describeGrant = it => JSON.stringify([it?.name, it?.source, it?.sourceDecisionKey, it?.consumes]);
+		const grant = describeGrant(feature);
+		const isCurrent = choice => owner.isCurrent()
+			&& (!grantId || this._state.getFeatures().some(it => it.id === grantId && describeGrant(it) === grant))
+			&& JSON.stringify(this._state.getConcentrations()) === concentration
+			&& JSON.stringify(this._state.getActiveResourceCastSpells()) === previous
+			&& this._getPaymentPool(choice.resourceId)?.current === choice.resourceCurrent
+			&& getOffers().some(it => JSON.stringify(it) === quotes.get(choice))
+			&& (!combatAction || this._combat.isActionTypeAvailable(combatAction));
 
 		let choice = offers[0];
 		if (offers.length > 1) {
@@ -13959,12 +14708,17 @@ class CharacterSheetPage {
 				fnDisplay: o => `${o.spell} (${o.cost} ${o.resourceName})`,
 				isResolveItem: true,
 			});
-			if (!choice) return true;
+			if (!choice) return cancelled;
+			if (!isCurrent(choice)) return changed();
 		}
 
+		if (!choice.resourceId) {
+			JqueryUtil.doToast({type: "warning", content: "Cannot identify a unique spell and resource pool. Check the grants before casting."});
+			return cancelled;
+		}
 		if (!choice.available) {
 			JqueryUtil.doToast(/** @type {*} */ ({type: "warning", content: `Not enough ${choice.resourceName} (need ${choice.cost}, have ${choice.resourceCurrent}).`}));
-			return true;
+			return cancelled;
 		}
 
 		// PLAYER CHOICE: some resource casts let you waive Concentration (Shadow Sorcery's
@@ -13975,12 +14729,13 @@ class CharacterSheetPage {
 		if (choice.concentrationOptional) {
 			const waiveLabel = `Without Concentration (${choice.waivedDurationMinutes ?? 1} minute${(choice.waivedDurationMinutes ?? 1) === 1 ? "" : "s"})`;
 			const picked = await InputUiUtil.pGetUserEnum({
-				title: `${choice.spell} — Concentration`,
+				title: `${choice.spell} — Concentration (${choice.cost} ${choice.resourceName})`,
 				htmlDescription: `<div>Casting without Concentration shortens the duration and lets you concentrate on something else. Recasting ends the earlier summon either way.</div>`,
 				values: ["With Concentration (full duration)", waiveLabel],
 				isResolveItem: true,
 			});
-			if (picked == null) return true;
+			if (picked == null) return cancelled;
+			if (!isCurrent(choice)) return changed();
 			waiveConcentration = picked === waiveLabel;
 		}
 
@@ -13992,28 +14747,27 @@ class CharacterSheetPage {
 				values: choice.summon.forms,
 				isResolveItem: true,
 			});
-			if (!summonForm) return true;
+			if (!summonForm) return cancelled;
+			if (!choice.summon.forms.includes(summonForm)) return changed();
 		}
 
+		if (!isCurrent(choice)) return changed();
 		const res = this._state.castSpellWithResource(choice.spell, {waiveConcentration, summonForm});
 		if (!res) {
 			JqueryUtil.doToast(/** @type {*} */ ({type: "warning", content: `Could not cast ${choice.spell}.`}));
-			return true;
+			return cancelled;
 		}
 
-		this._saveCurrentCharacter();
-		this._renderResources();
-		this._renderActiveStates?.();
-		this._renderCompanions?.();
-		this._spells?.render?.();
-		this._features?.render?.();
+		if (combatAction) this._combat.consumeActionType(combatAction);
 		const summonNote = res.companion ? ` ${res.companion.name} appears (HP ${res.companion.hp?.max}, AC ${res.companion.ac}).` : "";
 		const concNote = res.concentrationWaived ? ` No Concentration — lasts ${res.durationMinutes ?? 1} minute(s).` : (res.concentration ? " Concentration." : "");
-		JqueryUtil.doToast(/** @type {*} */ ({
-			type: "success",
-			content: `🌑 Cast <strong>${res.spell}</strong> for ${res.spent} ${res.resourceName} (${res.resourceRemaining} left).${summonNote}${concNote}${res.note ? ` ${res.note}` : ""}`,
-		}));
-		return true;
+		const note = `Cast ${res.spell} · ${res.resourceName} ${choice.resourceCurrent} → ${res.resourceRemaining}.${summonNote}${concNote}${res.note ? ` ${res.note}` : ""}`;
+		await this._pFinishResourceAction(owner, note, () => {
+			this._refreshResourceDisplays();
+			this._renderCompanions?.();
+			this._spells?.render?.();
+		});
+		return {committed: true, handledByPage: true, resourceId: choice.resourceId, spent: res.spent};
 	}
 
 	/**
@@ -14565,7 +15319,7 @@ class CharacterSheetPage {
 	 * @param {object} feature
 	 * @returns {Promise<boolean|object>} true if handled as an ability, or its atomic activation result
 	 */
-	async _pUseFeatureAbility (feature) {
+	async _pUseFeatureAbility (feature, {combatAction = null} = {}) {
 		const af = this._getActivatableAbilityForFeature(feature);
 		if (!af) return false;
 		// An already-running interdict boon is managed from "Currently Active" (Section 1);
@@ -14573,8 +15327,8 @@ class CharacterSheetPage {
 		if (af.isActive && CharacterSheetState.isInterdictBoonEntry(af)) return true;
 		const stateType = af.activationInfo?.stateType || CharacterSheetState.ACTIVE_STATE_TYPES[af.stateTypeId];
 		const resourceCost = af.resource?.cost ?? af.activationInfo?.resourceCost ?? stateType?.resourceCost ?? 1;
-		const activationResult = await this._activateFeatureState(af.feature, af.stateTypeId, stateType, af.resource, resourceCost, af.activationInfo);
-		this._features?.render?.();
+		const activationResult = await this._activateFeatureState(af.feature, af.stateTypeId, stateType, af.resource, resourceCost, af.activationInfo, combatAction);
+		if (!activationResult?.handledByPage && activationResult?.committed !== false) this._features?.render?.();
 		return activationResult == null ? true : activationResult;
 	}
 
@@ -14602,10 +15356,7 @@ class CharacterSheetPage {
 		}
 
 		const ability = endSave.ability;
-		const mod = this._state.getSaveMod(ability);
-		const exhaustionPenalty = this._getExhaustionPenalty?.() || 0;
-		const roll = typeof RollerUtil !== "undefined" ? RollerUtil.randomise(20) : Math.ceil(Math.random() * 20);
-		const total = roll + mod - exhaustionPenalty;
+		const {total, breakdown} = rollFeatureSave(this, this._state, ability, this._state.getSaveMod(ability));
 
 		const outcome = pendingId
 			? this._state.resolvePendingStateEndSave(pendingId, total)
@@ -14613,7 +15364,6 @@ class CharacterSheetPage {
 		if (!outcome) return;
 
 		const abilityFull = typeof Parser !== "undefined" ? Parser.attAbvToFull(ability) : ability.toUpperCase();
-		const breakdown = `d20 (${roll}) ${mod >= 0 ? "+" : "−"} ${Math.abs(mod)}${exhaustionPenalty ? ` − ${exhaustionPenalty} (exhaustion)` : ""} vs DC ${outcome.dc}`;
 		const note = outcome.success
 			? `${endSave.label || "State"} ended — save succeeded.`
 			: `${endSave.label || "State"} ended — save FAILED${outcome.exhaustionGained ? `; gained ${outcome.exhaustionGained} level${outcome.exhaustionGained === 1 ? "" : "s"} of exhaustion (now ${this._state.getExhaustion()}).` : "."}`;
@@ -14621,7 +15371,7 @@ class CharacterSheetPage {
 		this._showDiceResult(
 			`${abilityFull} Save — ${endSave.label || "End of state"}`,
 			total,
-			breakdown,
+			`${breakdown} vs DC ${outcome.dc}`,
 			outcome.success ? "" : "charsheet__dice-result-total--fumble",
 			note,
 			{duration: 8000},
@@ -14795,9 +15545,10 @@ class CharacterSheetPage {
 	 * @returns {Promise<boolean>}
 	 * @private
 	 */
-	async _pResolveRolledSaveDc (feature, spec) {
+	async _pResolveRolledSaveDc (feature, spec, {present = true} = {}) {
 		const result = await this._rollSkillCheck(spec.skill, spec.skillLabel, null, spec.ability);
 		if (!result) return null;
+		if (!present) return {dc: result.total, roll: result};
 		const saveFull = typeof Parser !== "undefined" ? Parser.attAbvToFull(spec.saveAbility) : String(spec.saveAbility).toUpperCase();
 		const rangeTxt = spec.range ? ` within ${spec.range} ft.` : "";
 		JqueryUtil.doToast({
@@ -14842,7 +15593,7 @@ class CharacterSheetPage {
 			{feature: null, label: `Plain ${resource.name}`, available: true, description: "Spend the resource without an additional rider."},
 			...augments.map(it => ({
 				...it,
-				label: it.feature.name,
+				label: it.ownUses ? `${it.feature.name} · also uses 1 (${it.ownUses.current}/${it.ownUses.max})` : it.feature.name,
 				description: it.activationInfo?.targetResolution?.summary || it.feature.description || "",
 			})),
 		];
@@ -14875,69 +15626,237 @@ class CharacterSheetPage {
 		eleModalInner.append(list, controls);
 		await pGetResolved();
 		if (!committed) return null;
-		return options.find(it => (it.feature?.id || "") === selectedId) || options[0];
+		return options.find(it => (it.feature?.id || "") === selectedId) || null;
+	}
+
+	_getResourceActionOwner () {
+		const state = this._state;
+		const data = state._data;
+		const stateId = state.getId?.();
+		const characterId = this._currentCharacterId;
+		const loadGeneration = this._characterLoadGeneration || 0;
+		return {
+			characterId,
+			loadGeneration,
+			isCurrent: () => this._state === state && state._data === data && state.getId?.() === stateId
+				&& this._isCharacterTransactionCurrent({characterId, loadGeneration}),
+		};
+	}
+
+	async _pRunResourceAction (key, perform, blocked = false) {
+		this._pendingResourceActions ||= new Map();
+		if (this._pendingResourceActions.get(key)?.isCurrent()) return blocked;
+		const owner = this._getResourceActionOwner();
+		this._pendingResourceActions.set(key, owner);
+		try {
+			return await perform(owner);
+		} finally {
+			if (this._pendingResourceActions.get(key) === owner) this._pendingResourceActions.delete(key);
+		}
+	}
+
+	_warnResourceChange () {
+		JqueryUtil.doToast({type: "warning", content: "The character, resource or cost changed. Nothing spent. Check the balance and choose again."});
+		return false;
+	}
+
+	_getPaymentPool (id, {correction = false} = {}) {
+		if (!id || typeof id !== "string") return null;
+		if (id.startsWith("gem:")) return this._state.getGemstoneResources().find(it => it.id === id);
+		const pool = this._state.getResourcePoolSnapshot().find(it => it.id === id);
+		if (!pool || pool.issues.some(it => it.code === "duplicate-resource-id" || it.code === "invalid-balance")) return null;
+		// Corrections can repair a stale mirror. A debit must never overwrite it.
+		// Recharge-only issues do not affect how many points can be spent now.
+		if (!correction && pool.issues.some(it => !["invalid-recharge", "feat-link-unchecked"].includes(it.code)
+			&& !["recharge", "shortRestRecovery"].includes(it.field))) return null;
+		const row = this._state._data.resources.find(it => it.id === id);
+		if (!correction && row.featId) {
+			const feat = this._state.getFeats().find(it => it.id === row.featId);
+			if (CharacterSheetState.isFeatUsePool(row, feat) && (feat.uses.current !== pool.current || feat.uses.max !== pool.max)) return null;
+		}
+		return {...pool, contextualOnly: row.contextualOnly, sourceDecisionKey: row.sourceDecisionKey, grantId: row.grantId, featId: row.featId};
+	}
+
+	_pRestoreResource (resourceId) {
+		return this._pRunResourceAction(`restore:${resourceId}`, owner => {
+			const pool = this._getPaymentPool(resourceId, {correction: true});
+			if (!pool || pool.current >= pool.max) return false;
+			const {current} = pool;
+			this._state.setResourceCurrent(pool.id, current + 1);
+			return this._pFinishResourceAction(owner, `${pool.name} ${current} → ${current + 1}`);
+		});
+	}
+
+	_pAdjustStamina (delta) {
+		return this._pRunResourceAction(`stamina:${delta}`, owner => {
+			const current = this._state.getStaminaCurrent() || 0;
+			const next = Math.max(0, Math.min(this._state.getStaminaMax() || 0, current + delta));
+			if (next === current) return false;
+			this._state.setStaminaCurrent(next);
+			return this._pFinishResourceAction(owner, `Stamina ${current} → ${next}`);
+		});
+	}
+
+	_getLimitedAbilityUseLabel (ability) {
+		const link = ability.resourceSource;
+		if (link?.type !== "linked") return "Use";
+		const cost = Number(link.cost ?? 1);
+		if (!Number.isSafeInteger(cost) || cost < 1) return "Use";
+		return link.resourceId === "stamina" ? `Use ${cost} Stamina` : `Use ${cost}`;
+	}
+
+	_pUseLimitedAbility (id, {restore = false, combatAction = null} = {}) {
+		return this._pRunResourceAction(`custom:${id}:${restore}`, async owner => {
+			const ability = this._state.getCustomAbility(id);
+			const before = this._state.getCustomAbilityUsesDisplay(id);
+			if (!before || ability?.mode !== "limited") return this._warnResourceChange();
+			const linkedId = ability.resourceSource?.type === "linked" ? ability.resourceSource.resourceId : null;
+			const cost = ability.resourceSource?.cost ?? 1;
+			if (!restore && linkedId && (!Number.isSafeInteger(cost) || cost < 1 || before.current < cost)) return this._warnResourceChange();
+			const linked = linkedId && linkedId !== "stamina" ? this._getPaymentPool(linkedId, {correction: restore}) : null;
+			if (linkedId && linkedId !== "stamina" && !linked) return this._warnResourceChange();
+			const poolName = linkedId === "stamina" ? "Stamina" : linked?.name;
+			if (combatAction && !this._combat.isActionTypeAvailable(combatAction)) return this._warnResourceChange();
+			const ok = restore ? this._state.restoreCustomAbilityUse(id) : this._state.useCustomAbility(id);
+			if (!ok) return this._warnResourceChange();
+			if (combatAction) this._combat.consumeActionType(combatAction);
+			const after = this._state.getCustomAbilityUsesDisplay(id);
+			await this._pFinishResourceAction(owner, `${ability.name}${poolName ? ` · ${poolName}` : ""} ${before.current} → ${after.current}`);
+			return true;
+		});
+	}
+
+	async _pFinishResourceAction (owner, note, followUp = () => this._refreshResourceDisplays()) {
+		let saved;
+		let followUpFailed = false;
+		if (owner.isCurrent()) {
+			try {
+				followUp();
+			} catch (error) {
+				followUpFailed = true;
+				// eslint-disable-next-line no-console
+				console.error("[CharSheet] Resource change committed but follow-up failed", error);
+			}
+		}
+		if (owner.isCurrent()) {
+			try {
+				saved = await this._saveCurrentCharacter({
+					isReturnStatus: true,
+					expectedCharacterId: owner.characterId,
+					expectedLoadGeneration: owner.loadGeneration,
+				});
+			} catch (error) {
+				saved = false;
+				// eslint-disable-next-line no-console
+				console.error("[CharSheet] Could not save resource change", error);
+			}
+		}
+		const current = owner.isCurrent();
+		const status = !current ? "Character changed. Check the original sheet before repeating."
+			: saved === true ? "Saved"
+				: saved === false ? "Not saved. Retry saving or export a backup. Do not repeat the action."
+					: "Save not confirmed";
+		JqueryUtil.doToast({
+			type: current && saved === true && !followUpFailed ? "success" : "warning",
+			content: CharacterSheetClassUtils.escapeHtml(`${note} · ${status}${followUpFailed ? " · Follow-up failed. Check the effect before repeating." : ""}`),
+		});
 	}
 
 	/**
 	 * Canonical resource-use transaction. Resource panels and "when you use X"
 	 * features both route here so riders cannot double-spend or bypass their own uses.
 	 */
-	async _pUseResource (resourceId, {preselectedAugmentId = null} = {}) {
-		const resource = (this._state.getResources() || []).find(it => it.id === resourceId);
-		if (!resource || resource.current <= 0) {
-			JqueryUtil.doToast({type: "warning", content: `${resource?.name || "Resource"} has no uses remaining.`});
+	async _pUseResource (resourceId, {preselectedAugmentId = null, combatAction = null} = {}) {
+		return this._pRunResourceAction(`pool:${resourceId}`, owner => this._pUseResourceOnce(owner, resourceId, preselectedAugmentId, combatAction));
+	}
+
+	async _pUseResourceOnce (owner, resourceId, preselectedAugmentId, combatAction) {
+		const resource = this._getPaymentPool(resourceId);
+		if (!resource) return this._warnResourceChange();
+		if (resource.current < 1 || resource.contextualOnly) {
+			JqueryUtil.doToast({type: "warning", content: resource?.contextualOnly ? "Use this resource on its trigger." : `${CharacterSheetClassUtils.escapeHtml(resource?.name || "Resource")} has no uses remaining.`});
 			return false;
 		}
 
+		const {name, current} = resource;
 		const augments = this._state.getResourceUseAugments?.(resource.name) || [];
+		const describe = row => JSON.stringify([row.feature.id, row.feature.name, row.feature.source, row.ownUses, row.activationInfo, row.resource?.id, row.resource?.cost]);
+		const offered = new Map(augments.map(row => [row.feature.id, describe(row)]));
+		if (preselectedAugmentId && !offered.has(preselectedAugmentId)) return this._warnResourceChange();
 		const choice = augments.length
 			? await this._pChooseResourceUseAugment(resource, augments, {preselectedAugmentId})
 			: {feature: null};
 		if (!choice) return false;
+		const augmentFeatureId = choice.feature?.id ?? null;
+		const stillAvailable = () => {
+			if (!owner.isCurrent()) return false;
+			if (JSON.stringify(this._getPaymentPool(resourceId)) !== JSON.stringify(resource)) return false;
+			if (!choice.feature) return true;
+			if (choice.ownUses) {
+				const mirrors = this._state.getResourcePoolSnapshot().filter(it => it.featureId === augmentFeatureId);
+				if (mirrors.length > 1 || (mirrors.length && (mirrors[0].id === resourceId || this._getPaymentPool(mirrors[0].id)?.current !== choice.ownUses.current))) return false;
+			}
+			const row = this._state.getResourceUseAugments(name).find(it => it.feature.id === augmentFeatureId);
+			return row?.available && offered.get(augmentFeatureId) === describe(row);
+		};
 		if (choice.available === false) {
 			JqueryUtil.doToast({type: "warning", content: choice.unavailableReason});
 			return false;
 		}
+		if (!stillAvailable()) return this._warnResourceChange();
 
 		let resolvedSaveDc = null;
 		if (choice.activationInfo?.rolledSaveDc) {
-			const resolved = await this._pResolveRolledSaveDc(choice.feature, choice.activationInfo.rolledSaveDc);
+			const resolved = await this._pResolveRolledSaveDc(choice.feature, choice.activationInfo.rolledSaveDc, {present: !choice.activationInfo.targetResolution});
 			if (!resolved) return false;
+			if (!stillAvailable()) return this._warnResourceChange();
 			resolvedSaveDc = resolved.dc;
 		}
 
-		const spent = this._state.spendResourceUse(resource.id, {augmentFeatureId: choice.feature?.id || null});
+		if (combatAction && !this._combat.isActionTypeAvailable(combatAction)) return this._warnResourceChange();
+		const spent = this._state.spendResourceUse(resourceId, {augmentFeatureId});
 		if (!spent.ok) {
 			JqueryUtil.doToast({type: "warning", content: spent.error});
 			return false;
 		}
 
+		if (combatAction) this._combat.consumeActionType(combatAction);
+		let note = `${name} ${current} → ${spent.resourceRemaining}`;
 		if (choice.feature) {
-			const af = choice;
-			const stateType = af.activationInfo?.stateType || CharacterSheetState.ACTIVE_STATE_TYPES[af.stateTypeId];
-			await this._activateFeatureState(
-				af.feature,
-				af.stateTypeId,
-				stateType,
-				null,
-				0,
-				{
-					...af.activationInfo,
-					resourceTriggerResolved: true,
-					rolledSaveDc: null,
-					resolvedSaveDc,
-				},
-			);
-		} else {
-			await this._saveCurrentCharacter?.();
-			this._refreshResourceDisplays();
+			note += ` · ${choice.feature.name}`;
+			if (spent.augmentUsesRemaining != null) note += ` ${choice.ownUses.current} → ${spent.augmentUsesRemaining}`;
 		}
+		await this._pFinishResourceAction(owner, note, () => {
+			// Both costs are paid. Apply the resolved rider without reopening
+			// ordinary activation or yielding to a different actor.
+			if (choice.feature) {
+				this._applyFeatureActivation({
+					feature: choice.feature,
+					stateTypeId: choice.stateTypeId,
+					activationInfo: choice.activationInfo,
+					stateType: choice.activationInfo?.stateType || CharacterSheetState.ACTIVE_STATE_TYPES[choice.stateTypeId],
+					resolvedSaveDc,
+				});
+			}
+			this._refreshResourceDisplays();
+		});
 		return true;
 	}
 
-	async _pRollTriggeredFeatDie ({trigger, context = {}, rollLabel = "roll", rollFollowup = null}) {
+	async _pRollTriggeredFeatDie (request) {
+		// The detached companion adapter exposes only this entry point. Its
+		// operation owns persistence; never claim a staged change has been saved.
+		const perform = owner => CharacterSheetPage.prototype._pRollTriggeredFeatDieOnce.call(this, owner, request);
+		return this.getActorCastContext ? perform(null) : this._pRunResourceAction(`trigger:${request.trigger}`, perform, null);
+	}
+
+	async _pRollTriggeredFeatDieOnce (owner, {trigger, context = {}, rollLabel = "roll", rollFollowup = null}) {
 		const options = this._state.getTriggeredFeatDieOptions?.(trigger, context) || [];
 		if (!options.length) return null;
+		const round = this._state.getCombatRound();
+		const isCurrent = option => (owner ? owner.isCurrent() : this.getState() === this._state)
+			&& round === this._state.getCombatRound()
+			&& this._state.getTriggeredFeatDieOptions(trigger, context).some(live => JSON.stringify(live) === JSON.stringify(option));
 		const option = options.length === 1
 			? options[0]
 			: await CharacterSheetModal.pGetUserEnum({
@@ -14948,6 +15867,7 @@ class CharacterSheetPage {
 				rollFollowup,
 			});
 		if (!option) return null;
+		if (options.length > 1 && !isCurrent(option)) return null;
 		const promptDetail = option.trigger?.prompt
 			? `<div class="ve-muted ve-small mt-1">${CharacterSheetClassUtils.escapeHtml(option.trigger.prompt)}</div>`
 			: "";
@@ -14959,27 +15879,36 @@ class CharacterSheetPage {
 			rollFollowup,
 		});
 		if (!shouldUse) return null;
+		if (!isCurrent(option)) {
+			this._warnResourceChange?.();
+			return null;
+		}
 
+		const match = /^d(\d+)$/i.exec(option.die);
+		if (!match) throw new Error(`Invalid triggered feat die: ${option.die}`);
 		const spent = this._state.spendTriggeredFeatDie(option.resourceId, trigger, context);
 		if (!spent.ok) {
 			JqueryUtil.doToast({type: "warning", content: spent.error});
 			return null;
 		}
-		const match = /^d(\d+)$/i.exec(spent.die);
-		if (!match) throw new Error(`Invalid triggered feat die: ${spent.die}`);
 		const roll = this.rollDice(1, Number(match[1]));
 
-		await this._saveCurrentCharacter?.();
-		this._renderResources?.();
-		this._features?._renderResources?.();
-		this._combat?.renderCombatResources?.();
+		if (owner) {
+			// A contextual die is paid mid-roll. Do not rebuild the attack UI.
+			await this._pFinishResourceAction(owner, `${spent.resourceName} ${option.current} → ${spent.remaining}`, () => {
+				this._renderResources();
+				this._features?._renderResources?.();
+				this._combat?.renderCombatResources?.();
+				this._renderFavouritesOverview();
+			});
+		} else await this._saveCurrentCharacter();
 		return {...spent, roll};
 	}
 
 	_getLiveFeatureInteractionResource (resource) {
 		if (!resource) return null;
 		if (resource.isStamina) return {isStamina: true, id: "stamina", current: this._state.getStaminaCurrent()};
-		return this._state.getResources().find(it => it.id === resource.id) || null;
+		return this._getPaymentPool(resource.id);
 	}
 
 	_canCommitFeatureInteractionCosts ({resource, cost, actionType}) {
@@ -15210,21 +16139,31 @@ class CharacterSheetPage {
 		return true;
 	}
 
-	async _pHandleFeatureInteraction (feature, stateTypeId, stateType, resource, resourceCost, activationInfo) {
+	async _pHandleFeatureInteraction (feature, stateType, resource, cost, activationInfo, owner, isCurrent) {
 		const kind = activationInfo?.interactionKind;
-		if (!kind) return false;
+		const cancelled = {committed: false};
 		const actionType = activationInfo.activationAction || stateType?.activationAction || "special";
-		const cost = resourceCost ?? activationInfo.resourceCost ?? stateType?.resourceCost ?? 1;
+		const before = resource?.current;
+		const pick = {
+			initiativeSwap: () => this._pChooseChronologicalSwap(feature),
+			externalRollMode: () => this._pChooseTemporalManipulation(feature),
+			temporalVision: () => this._pChooseTemporalDirection(feature),
+		}[kind];
+		if (!pick) return false;
+		const choice = await pick();
+		if (!choice) return cancelled;
+		if (!isCurrent() || (!resource && activationInfo.resourceName)) {
+			this._warnResourceChange();
+			return cancelled;
+		}
+		const costs = this._canCommitFeatureInteractionCosts({resource, cost, actionType});
+		if (!costs) return cancelled;
 
 		if (kind === "initiativeSwap") {
-			const choice = await this._pChooseChronologicalSwap(feature);
-			if (!choice) return true;
-			const costs = this._canCommitFeatureInteractionCosts({resource, cost, actionType});
-			if (!costs) return true;
 			const result = this._state.swapCombatTurnOrderParticipants(choice.firstId, choice.secondId);
 			if (!result.ok) {
 				JqueryUtil.doToast({type: "warning", content: result.error});
-				return true;
+				return cancelled;
 			}
 			this._commitFeatureInteractionCosts({...costs, cost, actionType});
 			this._rollHistory?.addRoll({
@@ -15233,10 +16172,6 @@ class CharacterSheetPage {
 				breakdown: `${result.first.name} → ${result.first.initiative}; ${result.second.name} → ${result.second.initiative}`,
 			});
 		} else if (kind === "externalRollMode") {
-			const choice = await this._pChooseTemporalManipulation(feature);
-			if (!choice) return true;
-			const costs = this._canCommitFeatureInteractionCosts({resource, cost, actionType});
-			if (!costs) return true;
 			this._commitFeatureInteractionCosts({...costs, cost, actionType});
 			this._rollHistory?.addRoll({
 				title: feature.name,
@@ -15244,10 +16179,6 @@ class CharacterSheetPage {
 				breakdown: `${choice.target} has ${choice.mode} on the triggering action's d20 roll.`,
 			});
 		} else if (kind === "temporalVision") {
-			const direction = await this._pChooseTemporalDirection(feature);
-			if (!direction) return true;
-			const costs = this._canCommitFeatureInteractionCosts({resource, cost, actionType});
-			if (!costs) return true;
 			this._commitFeatureInteractionCosts({...costs, cost, actionType});
 			this._state.activateState("eyesOfFuturePast", {
 				name: feature.name,
@@ -15255,23 +16186,32 @@ class CharacterSheetPage {
 				resourceId: resource?.id,
 				description: feature.description,
 				temporalView: {
-					direction,
+					direction: choice,
 					offsetHours: 1,
 					roundDecision: null,
 					decisionPending: false,
 				},
 			});
-		} else return false;
-
-		this._saveCurrentCharacter();
-		this._renderResources();
-		this._renderActiveStates();
-		this._combat?.render?.();
-		this._renderCharacter();
-		return true;
+		}
+		const note = resource ? `${feature.name} · ${resource.name} ${before} → ${before - cost}` : feature.name;
+		await this._pFinishResourceAction(owner, note, () => {
+			this._refreshResourceDisplays();
+			if (kind === "temporalVision") this._updateAllCalculations();
+		});
+		return {committed: true, handledByPage: true};
 	}
 
-	async _activateFeatureState (feature, stateTypeId, stateType, resource, resourceCost, activationInfo = null) {
+	async _activateFeatureState (feature, stateTypeId, stateType, resource, resourceCost, activationInfo = null, combatAction = null) {
+		return this._pRunResourceAction(`feature:${feature.id || stateTypeId}`, owner =>
+			this._pActivateFeatureOnce(owner, feature, stateTypeId, stateType, resource, resourceCost, activationInfo, combatAction), {committed: false});
+	}
+
+	async _pActivateFeatureOnce (owner, feature, stateTypeId, stateType, resource, resourceCost, activationInfo, combatAction) {
+		const cancelled = {committed: false};
+		if (feature.isCustomAbility && this._state.getCustomAbility(feature.id)?.mode === "limited") {
+			const committed = await this._pUseLimitedAbility(feature.id, {combatAction});
+			return {committed, handledByPage: true};
+		}
 		if (stateTypeId === "rage" && this._isChainedFuryRageChoiceAvailable() && !this._state.isStateTypeActive("rage")) {
 			return this._pActivateChainedFuryRage(feature);
 		}
@@ -15279,18 +16219,18 @@ class CharacterSheetPage {
 			const issue = this._state.getBladesongEquipmentIssue();
 			if (issue) {
 				JqueryUtil.doToast({type: "warning", content: issue});
-				return;
+				return cancelled;
 			}
 		}
-		if (activationInfo?.resourceTrigger && !activationInfo.resourceTriggerResolved) {
-			const triggerResource = (this._state.getResources() || []).find(it =>
+		if (activationInfo?.resourceTrigger) {
+			const triggers = this._state.getResourcePoolSnapshot().filter(it =>
 				String(it.name || "").toLowerCase() === String(activationInfo.resourceTrigger.resourceName || "").toLowerCase());
-			if (!triggerResource) {
-				JqueryUtil.doToast({type: "warning", content: `${activationInfo.resourceTrigger.resourceName} is unavailable.`});
-				return;
+			if (triggers.length !== 1) {
+				JqueryUtil.doToast({type: "warning", content: "Cannot identify a unique trigger pool. Use the intended resource row instead."});
+				return {committed: false};
 			}
-			await this._pUseResource(triggerResource.id, {preselectedAugmentId: feature.id});
-			return;
+			const committed = await this._pUseResource(triggers[0].id, {preselectedAugmentId: feature.id, combatAction});
+			return {committed, handledByPage: true};
 		}
 		if (
 			(feature?.name || "").toLowerCase() === "flash of genius"
@@ -15298,6 +16238,23 @@ class CharacterSheetPage {
 		) {
 			return this._pActivateEfaFlashOfGenius();
 		}
+		const resourceId = resource?.id;
+		const before = resource?.current;
+		const featureBefore = feature.uses?.current;
+		const costBefore = resource?.cost;
+		const grant = JSON.stringify([feature.name, feature.source, feature.consumes, feature.description]);
+		const isCurrent = () => {
+			if (!owner.isCurrent()) return false;
+			if (resource) {
+				const live = resource.isStamina ? this._state.getStaminaCurrent() : this._getPaymentPool(resourceId)?.current;
+				if (live == null || live !== before || resource.id !== resourceId || resource.cost !== costBefore) return false;
+			}
+			if (feature.id && activationInfo?.stateTypeId && !feature.isCustomAbility) {
+				const live = this._state.getFeatures().find(it => it.id === feature.id);
+				if (!live || live.uses?.current !== featureBefore || JSON.stringify([live.name, live.source, live.consumes, live.description]) !== grant) return false;
+			}
+			return true;
+		};
 		let variableSpend = null;
 		if (stateType?.variablePointSpend) {
 			const calculations = this._state.getFeatureCalculations();
@@ -15307,18 +16264,19 @@ class CharacterSheetPage {
 				max: stateTypeId === "astralArms" && !calculations.hasVisageOfAstralSelf ? 1 : stateType.variablePointSpend.max,
 				resourceName,
 			});
-			if (variableSpend == null) return;
+			if (variableSpend == null || !isCurrent()) return cancelled;
 		}
 		const resolvedCost = variableSpend ?? resourceCost ?? stateType?.resourceCost ?? 1;
-		const canRestoreDaemonologistUse = feature?.name?.toLowerCase() === "unearthly countenance";
 		// Features that resolve their own cost (and can offer an alternative payment,
 		// e.g. a spell slot) must reach their handler even with an empty primary pool.
-		const ownsItsCost = CharacterSheetState.featureOwnsItsCost?.(feature);
-		if (resource && resource.current < resolvedCost && !canRestoreDaemonologistUse && !ownsItsCost) {
-			JqueryUtil.doToast({type: "warning", content: `Not enough ${resource.name} remaining.`});
-			return;
+		if (!this._canUseFeature(feature, {resource, activationInfo}, resolvedCost)) {
+			JqueryUtil.doToast({type: "warning", content: `Not enough ${CharacterSheetClassUtils.escapeHtml(resource?.name || "uses")} remaining.`});
+			return cancelled;
 		}
-		if (await this._pHandleFeatureInteraction(feature, stateTypeId, stateType, resource, resolvedCost, activationInfo)) return;
+		if (activationInfo?.interactionKind) {
+			const result = await this._pHandleFeatureInteraction(feature, stateType, resource, resolvedCost, activationInfo, owner, isCurrent);
+			if (result) return result;
+		}
 
 		let activationTargets = null;
 		let targeting = stateType?.targeting || null;
@@ -15329,14 +16287,17 @@ class CharacterSheetPage {
 		}
 		if (targeting) {
 			activationTargets = await this._pChooseActiveStateTargets(feature, targeting);
-			if (activationTargets == null) return;
+			if (activationTargets == null || !isCurrent()) return cancelled;
 		}
-		if (!this._tryConsumeActiveStateToggleAction(stateTypeId, stateType, activationInfo)) return;
+		if (!owner.isCurrent()) return cancelled;
+		if (!this._tryConsumeActiveStateToggleAction(stateTypeId, stateType, activationInfo)) return cancelled;
 		// ===== R20: name-keyed homebrew ability "Use" behaviors =====
 		// Intercept the Illrigger/Hochling abilities that need bespoke effects BEFORE the
 		// generic resource/toggle pipeline. Each handler owns its own resource consumption
 		// and UI, then returns true to short-circuit. Generic features fall through unchanged.
-		if (await this._pHandleR20FeatureActivation(feature, resource, resourceCost)) return;
+		const handled = await this._pHandleR20FeatureActivation(feature, resource, resourceCost, combatAction);
+		if (handled) return handled;
+		if (!owner.isCurrent()) return cancelled;
 
 		if (stateTypeId === "hybridTransformation") {
 			if (!this._state.activateHybridTransformation()) {
@@ -15414,7 +16375,7 @@ class CharacterSheetPage {
 				fnDisplay: it => it.name || "Weapon",
 				isResolveItem: true,
 			});
-			if (!weapon) return;
+			if (!weapon || !isCurrent()) return cancelled;
 			weaponScopedEffects = (activationInfo.weaponScopedEffects || []).map(effect => ({
 				...effect,
 				weaponId: weapon.id,
@@ -15432,7 +16393,7 @@ class CharacterSheetPage {
 				return;
 			}
 			const formId = await this._pChooseZodiacForm(activationInfo.formTier || "month");
-			if (!formId) return; // Cancelled — zero mutation
+			if (!formId || !isCurrent()) return cancelled;
 			const def = CharacterSheetState.getZodiacFormDef(formId);
 			if (!def) return;
 
@@ -15485,7 +16446,7 @@ class CharacterSheetPage {
 					fnDisplay: it => `${it.name} (${it.cost} Wild Shape use${it.cost === 1 ? "" : "s"})`,
 					isResolveItem: true,
 				});
-				if (!chosen) return; // Cancelled — zero mutation
+				if (!chosen || !isCurrent()) return cancelled;
 			}
 			wrathPlacement = chosen?.id || "self";
 			cost = chosen?.cost ?? cost;
@@ -15510,7 +16471,7 @@ class CharacterSheetPage {
 		// the target wins.
 		if (activationInfo?.contestedCheck) {
 			const won = await this._pResolveContestedCheck(feature, activationInfo.contestedCheck);
-			if (!won) return;
+			if (!won || !isCurrent()) return cancelled;
 		}
 
 		// ===== (Generic) Activation-time ROLLED SAVE DC =====
@@ -15523,36 +16484,35 @@ class CharacterSheetPage {
 		let resolvedSaveDc = activationInfo?.resolvedSaveDc ?? null;
 		if (activationInfo?.rolledSaveDc) {
 			const resolved = await this._pResolveRolledSaveDc(feature, activationInfo.rolledSaveDc);
-			if (!resolved) return;
+			if (!resolved) return cancelled;
 			resolvedSaveDc = resolved.dc;
 		}
 
-		// Deduct resource cost if applicable
-		if (resource && resource.current >= cost) {
-			// Special handling for Stamina (tracked separately)
+		const tracksAction = stateType?.tracksActionEconomy || ["sunShield", "astralArms", "astralVisage", "awakenedAstralSelf"].includes(stateTypeId);
+		const action = !tracksAction && combatAction;
+		if (!isCurrent() || (action && !this._combat.isActionTypeAvailable(action)) || (resource && before < cost)) {
+			this._warnResourceChange();
+			return cancelled;
+		}
+		let note = feature.name;
+		if (resource && cost > 0) {
 			if (resource.isStamina) {
 				this._state.setStaminaCurrent(resource.current - cost);
 			} else {
 				this._state.setResourceCurrent(resource.id, resource.current - cost);
 			}
+			note += `${resource.name === feature.name ? "" : ` · ${resource.name}`} ${before} → ${before - cost}`;
+		} else if (activationInfo?.matchedBy === "featureUses" && feature.uses) {
+			if (featureBefore < 1) return cancelled;
+			this._state.setFeatureUses(feature.id, featureBefore - 1);
+			note += ` ${featureBefore} → ${featureBefore - 1}`;
 		}
+		if (action) this._combat.consumeActionType(action);
 
 		// Handle custom abilities
 		if (feature.isCustomAbility && feature.id) {
-			// For limited-use custom abilities, just use (decrement) the ability
-			// For toggleable custom abilities, toggle on/off
-			const ability = this._state.getCustomAbilities?.()?.find(a => a.id === feature.id);
-			if (ability) {
-				if (ability.mode === "limited") {
-					// Use the ability (decrement uses) - resource already deducted above if it exists
-					// But if there's no external resource, use the built-in uses
-					if (!resource) {
-						this._state.useCustomAbility(feature.id);
-					}
-				} else if (ability.mode === "toggleable") {
-					this._state.toggleCustomAbility(feature.id);
-				}
-			}
+			const ability = this._state.getCustomAbility(feature.id);
+			if (ability?.mode === "toggleable") this._state.toggleCustomAbility(feature.id);
 			this._saveCurrentCharacter();
 			this._renderResources();
 			this._renderActiveStates();
@@ -15562,6 +16522,24 @@ class CharacterSheetPage {
 			return;
 		}
 
+		const apply = () => this._applyFeatureActivation({feature, stateTypeId, stateType, activationInfo, resolvedSaveDc, resource, weaponScopedEffects, wrathPlacement, activationTargets, variableSpend});
+		if (stateTypeId === "custom" || CharacterSheetState.isActivatableAbilityEntry({feature, activationInfo})) {
+			await this._pFinishResourceAction(owner, note, () => {
+				apply();
+				this._refreshResourceDisplays();
+				if (activationInfo?.effects?.length || activationInfo?.addsConditions?.length) this._updateAllCalculations();
+			});
+			return {committed: true, handledByPage: true};
+		}
+		apply();
+		this._saveCurrentCharacter();
+		this._renderResources();
+		this._renderActiveStates();
+		if (stateType?.trigger?.onActivate) this._combat?._useActiveStateTrigger?.(stateTypeId, {skipActionCost: true});
+		this._renderCharacter();
+	}
+
+	_applyFeatureActivation ({feature, stateTypeId, stateType, activationInfo, resolvedSaveDc, resource, weaponScopedEffects, wrathPlacement, activationTargets, variableSpend}) {
 		const interactionMode = activationInfo?.interactionMode || (activationInfo?.isToggle ? "toggle" : "limited");
 		if (activationInfo?.targetResolution) {
 			const dc = resolvedSaveDc ?? (activationInfo.targetResolution.dcSource === "jesterAct" ? activationInfo.actDc : null);
@@ -15569,13 +16547,7 @@ class CharacterSheetPage {
 		}
 
 		// Passive features should not create active states.
-		if (interactionMode === "passive") {
-			this._saveCurrentCharacter();
-			this._renderResources();
-			this._renderActiveStates();
-			this._renderCharacter();
-			return;
-		}
+		if (interactionMode === "passive") return;
 
 		// Determine if we need to parse effects from description
 		// Parse effects for: custom states, generic state types (like combatStance), or state types with empty effects
@@ -15617,10 +16589,6 @@ class CharacterSheetPage {
 				});
 			}
 
-			this._saveCurrentCharacter();
-			this._renderResources();
-			this._renderActiveStates();
-			this._renderCharacter();
 			return;
 		}
 
@@ -15663,13 +16631,6 @@ class CharacterSheetPage {
 		if (stateTypeId === "combatStance") {
 			this._state.activateStance(feature.name);
 		}
-
-		this._saveCurrentCharacter();
-		this._renderResources();
-		this._renderActiveStates();
-		if (stateType?.trigger?.onActivate) this._combat?._useActiveStateTrigger?.(stateTypeId, {skipActionCost: true});
-		this._combat?.renderCombatStates?.();
-		this._renderCharacter();
 	}
 
 	_isChainedFuryRageChoiceAvailable () {
@@ -15836,7 +16797,7 @@ class CharacterSheetPage {
 				</div>
 			`});
 
-			row.querySelector("button").addEventListener("click", () => this._rollAttack(attack));
+			row.querySelector("button").addEventListener("click", event => this._rollAttack(attack, event));
 
 			// Star (favourite) toggle — append into the row's action area so users can
 			// pin attacks (including weapon-derived auto-attacks) to the Overview.
@@ -16032,6 +16993,45 @@ class CharacterSheetPage {
 	// #endregion
 
 	// #region Actions
+	_getConcentrationContext () {
+		const owner = this._getResourceActionOwner();
+		// A recast reuses the spell ID; a second power can change without replacing the first.
+		const entries = [...this._state.getConcentrations()];
+		return {
+			owner,
+			entries,
+			isCurrent: () => {
+				if (!owner.isCurrent()) return false;
+				const live = this._state.getConcentrations();
+				return live.length === entries.length && live.every((entry, i) => entry === entries[i]);
+			},
+		};
+	}
+
+	_refreshConcentrationDisplays (entries) {
+		// This also updates Combat states, defenses, attacks and quick buttons.
+		// Combat.render() would discard the armed rider for an unfinished attack.
+		this._renderActiveStates();
+		this._renderConditions();
+		this._combat?.renderCombatConditions?.();
+		if (entries.some(it => it.summonedWeapon)) {
+			this._inventory?.render?.();
+			this._playMode?._renderActionsHub?.();
+		}
+		if (this._state.getCompanions().some(it => it.concentrationLinked)) this._renderCompanions();
+		if (entries.some(it => it.kind === "power")) this._powers?.render?.();
+		if (entries.some(it => it.customAbilityId)) this._customAbilities?.render?.();
+		this._updateAllCalculations();
+	}
+
+	_endCheckedConcentration (context) {
+		if (!context.isCurrent()) return;
+		this._state.breakConcentration();
+		this._saveCurrentCharacter({expectedCharacterId: context.owner.characterId, expectedLoadGeneration: context.owner.loadGeneration});
+		this._refreshHpDisplays();
+		this._refreshConcentrationDisplays(context.entries);
+	}
+
 	/**
 	 * Apply damage that has already been fully specified (amount + optional type + magical
 	 * flag), routing through the model's `takeDamage` so Death Ward, the drop-to-0
@@ -16041,22 +17041,38 @@ class CharacterSheetPage {
 	 * @param {object} [opts]
 	 * @param {string|null} [opts.damageType]
 	 * @param {boolean} [opts.isMagicalDamage]
+	 * @param {boolean} [opts.isMaterialReaction] Backlash is its own hit, not a new material trigger.
 	 * @returns {Promise<object>} the mitigation preview that was applied
 	 */
-	async _pApplyDamage (amount, {damageType = null, isMagicalDamage = false} = {}) {
-		const characterId = this._currentCharacterId;
-		const before = {currentHp: this._state.getCurrentHp(), tempHp: this._state.getTempHp(), tempHpOwner: this._state.getTempHpOwner()};
+	async _pApplyDamage (amount, {damageType = null, isMagicalDamage = false, isMaterialReaction = false} = {}) {
+		const context = this._getConcentrationContext();
+		const {owner} = context;
+		const hp = () => ({currentHp: this._state.getCurrentHp(), tempHp: this._state.getTempHp(), tempHpOwner: this._state.getTempHpOwner()});
+		const before = hp();
 		const maxHp = this._state.getMaxHp();
 		const preview = this._state.applyDamageDefenses(amount, damageType, {isMagicalDamage});
+		const effects = this._state.getActiveStates().filter(it => it.active && it.isSpellEffect);
 
 		// CS-BUG-081: route through the model. This method used to hand-roll the temp-HP and
 		// current-HP arithmetic, which meant Death Ward — and every other drop-to-0
 		// intervention — could never fire from the sheet's own Damage button.
 		this._state.takeDamage(amount, {damageType, isMagicalDamage});
 
-		this._saveCurrentCharacter();
-		this._renderHp();
-		this._renderConditions(); // Update bloodied condition display
+		// Freeze the actual hit before a delayed decision can absorb a later edit into Undo.
+		const recordHit = after => {
+			this._storeLastHpChange({kind: "damage", damageType, requestedAmount: amount, before, after});
+			this._lastHpOutcome = this._getHpOutcomePreview({
+				intent: "damage", amount, hp: {current: before.currentHp, temp: before.tempHp, max: maxHp}, preview, after,
+			});
+		};
+		const after = hp();
+		recordHit(after);
+		const hit = this._lastHpChange;
+		this._saveCurrentCharacter({expectedCharacterId: owner.characterId, expectedLoadGeneration: owner.loadGeneration});
+		this._refreshHpDisplays();
+		this._combat?.renderCombatEffects?.();
+		const remaining = this._state.getActiveStates();
+		if (effects.some(it => !it.active || !remaining.includes(it))) this._refreshConcentrationDisplays(context.entries);
 
 		// Reduction and multiplier are reported as separate steps because they ARE separate
 		// steps applied in a fixed order; collapsing them into a single "after resistance"
@@ -16075,28 +17091,36 @@ class CharacterSheetPage {
 
 		// Offer any drop-to-0 intervention the character has (Strength of the Grave, …).
 		if (preview.damage > 0) {
-			await this._pOfferZeroHpIntervention();
+			const intervention = await this._pOfferZeroHpIntervention();
+			if (!owner.isCurrent()) return preview;
+			if (intervention?.success && hit && this._lastHpChange === hit) {
+				recordHit({...after, currentHp: intervention.hp});
+				this._syncDamageIntakeControls();
+			}
 
 			// Dropping to 0 HP, dying, or becoming incapacitated ends concentration before
 			// damage-specific concentration rules apply. Resolve the optional drop-to-1
 			// intervention first so a successful recovery can still retain protected concentration.
 			if (
-				this._state.isConcentrating?.()
+				context.isCurrent() && this._state.isConcentrating?.()
 				&& (
 					this._state.getCurrentHp() <= 0
 					|| this._state.isDead?.()
 					|| this._state.isIncapacitated?.()
 				)
 			) {
-				this._state.breakConcentration();
-				this._combatModule?.renderCombatStates?.();
-				this._renderActiveStates?.();
+				this._endCheckedConcentration(context);
+			} else if (intervention?.cancelled) {
+				// Declining can expire states which lasted until incapacitation.
+				this._saveCurrentCharacter({expectedCharacterId: owner.characterId, expectedLoadGeneration: owner.loadGeneration});
+				this._refreshConcentrationDisplays(context.entries);
 			}
 
 			// Materials that react to being damaged. Until now `damageTaken` was matched by
 			// `isDegradationTriggered` but never fired by anything, so every authored
 			// damage-triggered material block — Rimeglass's fire degradation included — was dead.
-			await this._pOfferMaterialDamageReactions(damageType);
+			if (!isMaterialReaction) await this._pOfferMaterialDamageReactions(damageType);
+			if (!context.isCurrent()) return preview;
 
 			// Prompt for concentration check if concentrating
 			if (this._state.isConcentrating?.()) {
@@ -16113,20 +17137,6 @@ class CharacterSheetPage {
 				}
 			}
 		}
-		const after = {currentHp: this._state.getCurrentHp(), tempHp: this._state.getTempHp(), tempHpOwner: this._state.getTempHpOwner()};
-		if (characterId === this._currentCharacterId) {
-			this._storeLastHpChange({kind: "damage", damageType, requestedAmount: amount, before, after});
-			this._lastHpOutcome = this._getHpOutcomePreview({
-				intent: "damage",
-				amount,
-				hp: {current: before.currentHp, temp: before.tempHp, max: maxHp},
-				preview,
-				after,
-			});
-			this._saveCurrentCharacter();
-			this._renderHp();
-			this._renderConditions();
-		}
 		return preview;
 	}
 
@@ -16141,10 +17151,12 @@ class CharacterSheetPage {
 	 */
 	async _pOfferMaterialDamageReactions (damageType) {
 		if (!damageType) return;
+		const owner = this._getResourceActionOwner();
 		const trigger = {type: "damageTaken", damageType};
 
 		const unstable = this._state.getInstabilityCandidates?.(trigger) || [];
-		if (unstable.length) await this._combat?.pResolveMaterialInstability?.(unstable);
+		if (unstable.length) await this._combat?.pResolveMaterialInstability?.(unstable, {isDamageIntake: true});
+		if (!owner.isCurrent()) return;
 
 		const degrading = this._state.getDegradationCandidates?.(trigger) || [];
 		for (const cand of degrading) {
@@ -16155,6 +17167,7 @@ class CharacterSheetPage {
 				textYes: "Apply",
 				textNo: "Skip",
 			});
+			if (!owner.isCurrent()) return;
 			if (!isConfirm) continue;
 
 			const status = this._state.degradeItemMaterial(cand.id);
@@ -16162,7 +17175,11 @@ class CharacterSheetPage {
 				? "Destroyed"
 				: CharacterSheetMaterials.getDegradationSummary(this._state.getItemRaw(cand.id), cand.material);
 			JqueryUtil.doToast({type: "warning", content: `${cand.name}: ${summary}`});
-			this.renderCharacter?.();
+			this._inventory?.syncItemDerivedState?.();
+			this._saveCurrentCharacter({expectedCharacterId: owner.characterId, expectedLoadGeneration: owner.loadGeneration});
+			this._inventory?.render?.();
+			this._combat?.renderAttacks?.();
+			this._updateAllCalculations();
 		}
 	}
 
@@ -16273,6 +17290,9 @@ class CharacterSheetPage {
 	async _pOfferZeroHpIntervention () {
 		const pending = this._state.getPendingZeroHpIntervention?.();
 		if (!pending) return;
+		const owner = this._getResourceActionOwner();
+		const trigger = this._state._data._pendingZeroHpIntervention;
+		const isCurrent = () => owner.isCurrent() && trigger === this._state._data._pendingZeroHpIntervention && this._state.getCurrentHp() === 0;
 
 		let candidate = null;
 		if (pending.chooser?.required) {
@@ -16283,10 +17303,8 @@ class CharacterSheetPage {
 				fnDisplay: option => option.name,
 				isResolveItem: true,
 			});
-			if (!selected) {
-				this._state.cancelZeroHpIntervention?.();
-				return;
-			}
+			if (!isCurrent()) return;
+			if (!selected) return this._state.cancelZeroHpIntervention();
 			candidate = pending.interventions.find(intervention => intervention.id === selected.id);
 		} else {
 			const selectedId = pending.chooser?.options?.[0]?.id;
@@ -16305,7 +17323,8 @@ class CharacterSheetPage {
 				textYes: "Yes",
 				textNo: "No",
 			});
-			if (wasExcluded == null) { this._state.cancelZeroHpIntervention?.(candidate.id); return; }
+			if (!isCurrent()) return;
+			if (wasExcluded == null) return this._state.cancelZeroHpIntervention(candidate.id);
 			if (wasExcluded) damageType = candidate.excludedDamageTypes[0];
 		}
 		if (candidate.excludeCritical && !isCritical) {
@@ -16315,7 +17334,8 @@ class CharacterSheetPage {
 				textYes: "Yes",
 				textNo: "No",
 			});
-			if (wasCrit == null) { this._state.cancelZeroHpIntervention?.(candidate.id); return; }
+			if (!isCurrent()) return;
+			if (wasCrit == null) return this._state.cancelZeroHpIntervention(candidate.id);
 			isCritical = wasCrit;
 		}
 
@@ -16323,16 +17343,13 @@ class CharacterSheetPage {
 			.find(i => i.id === candidate.id);
 		if (!recheck?.available) {
 			if (recheck?.unavailableReason) JqueryUtil.doToast(/** @type {*} */ ({type: "info", content: recheck.unavailableReason}));
-			this._state.cancelZeroHpIntervention?.(candidate.id);
-			return;
+			return this._state.cancelZeroHpIntervention(candidate.id);
 		}
 
 		if (recheck.selectionCost) {
 			const selectedItemIds = await this._pSelectZeroHpInterventionCost(recheck.selectionCost, recheck);
-			if (!selectedItemIds) {
-				this._state.clearPendingZeroHpIntervention();
-				return;
-			}
+			if (!isCurrent()) return;
+			if (!selectedItemIds) return this._state.cancelZeroHpIntervention(candidate.id);
 			const result = this._state.applyZeroHpIntervention(candidate.id, {
 				damageType,
 				isCritical,
@@ -16344,15 +17361,14 @@ class CharacterSheetPage {
 			}
 
 			this._saveCurrentCharacter();
-			this._renderHp?.();
-			this._renderConditions?.();
+			this._refreshHpDisplays();
 			this._renderResources?.();
 			this._features?.render?.();
 			JqueryUtil.doToast(/** @type {*} */ ({
 				type: "success",
 				content: `💀 <strong>${result.name}</strong>: disintegrated ${result.selectedCount} item${result.selectedCount === 1 ? "" : "s"} and rose at <strong>${result.hp} hit points</strong>.`,
 			}));
-			return;
+			return result;
 		}
 
 		const abv = String(recheck.saveAbility || "").toUpperCase();
@@ -16369,11 +17385,13 @@ class CharacterSheetPage {
 			textYes: recheck.saveAbility ? "Roll the save" : "Use feature",
 			textNo: "Decline",
 		});
-		if (!use) { this._state.cancelZeroHpIntervention?.(candidate.id); return; }
+		if (!isCurrent()) return;
+		if (!use) return this._state.cancelZeroHpIntervention(candidate.id);
 
-		let result;
+		let result, save;
 		try {
-			result = this._state.applyZeroHpIntervention(candidate.id, {damageType, isCritical});
+			if (recheck.saveAbility) save = rollFeatureSave(this, this._state, recheck.saveAbility, recheck.saveModifier);
+			result = this._state.applyZeroHpIntervention(candidate.id, {damageType, isCritical, roll: save?.rollResult.roll, total: save?.total});
 		} catch (error) {
 			// eslint-disable-next-line no-console
 			console.error("[CharSheet State] Zero-HP intervention failed:", error);
@@ -16392,12 +17410,11 @@ class CharacterSheetPage {
 			this._rollHistory?.addRoll({
 				title: `${result.name} (${abv} save)`,
 				total: result.total,
-				breakdown: `d20 [${result.roll}] ${result.total - result.roll >= 0 ? "+" : ""}${result.total - result.roll} vs DC ${result.dc}`,
+				breakdown: `${save.breakdown} vs DC ${result.dc}`,
 			});
 		}
 		this._saveCurrentCharacter();
-		this._renderHp?.();
-		this._renderConditions?.();
+		this._refreshHpDisplays();
 		this._renderResources?.();
 		this._features?.render?.();
 		JqueryUtil.doToast(/** @type {*} */ ({
@@ -16414,6 +17431,7 @@ class CharacterSheetPage {
 				content: result.postApplication.message,
 			}));
 		}
+		return result;
 	}
 
 	/**
@@ -16422,53 +17440,58 @@ class CharacterSheetPage {
 	 * @returns {Promise<object|null>} Prepared check, or null when cancelled.
 	 */
 	async pGetConcentrationCheck (damageTaken, {rollLabel = "Concentration Check"} = {}) {
-		const probe = this._state.makeConcentrationCheck(damageTaken);
+		const exhaustionDisadvantage = hasExhaustionDisadvantage(this._state, "saves");
+		const probe = this._state.makeConcentrationCheck(damageTaken, {exhaustionDisadvantage});
 		if (!probe.conditionalsAvailable?.length) return probe;
+		const owner = this._getResourceActionOwner?.();
 		const selection = await this._pPickConditionalModifiers({rollLabel, conditionalsAvailable: probe.conditionalsAvailable});
-		if (selection.cancelled) return null;
-		return this._state.makeConcentrationCheck(damageTaken, {appliedConditionalIds: selection.appliedConditionalIds});
+		if (selection.cancelled || (owner && !owner.isCurrent())) return null;
+		return this._state.makeConcentrationCheck(damageTaken, {exhaustionDisadvantage, appliedConditionalIds: selection.appliedConditionalIds});
 	}
 
 	async _promptConcentrationCheck (damageTaken) {
 		const concentration = this._state.getConcentration?.();
 		if (!concentration) return;
+		const context = this._getConcentrationContext?.();
+		const isCurrent = () => context ? context.isCurrent() : this._state.getConcentration() === concentration;
 
 		const spellName = this._state.getConcentrationLabel?.() || concentration.spellName || "Unknown Spell";
-		const probe = this._state.makeConcentrationCheck(damageTaken);
-		const checkInfo = probe.conditionalsAvailable?.length ? await this.pGetConcentrationCheck(damageTaken) : probe;
-		if (checkInfo === null) return;
-		let {dc, bonus, advantage, disadvantage, sources, rollNeeded} = checkInfo;
+		const checkInfo = this.pGetConcentrationCheck
+			? await this.pGetConcentrationCheck(damageTaken)
+			: this._state.makeConcentrationCheck(damageTaken);
+		if (checkInfo === null || !isCurrent()) return;
+		const {dc, bonus, advantage, disadvantage, sources, rollNeeded} = checkInfo;
 		const mode = CharacterSheetClassUtils.resolveD20Mode({stateAdvantage: advantage, stateDisadvantage: disadvantage});
 		const modeText = advantage && disadvantage ? "Advantage and disadvantage cancel" : mode === "normal" ? "" : `You have ${mode}`;
 		const sourceText = sources.map(source => CharacterSheetClassUtils.escapeHtml(source)).join(", ");
 
-		const dcExplanation = `DC = max(10, damage ÷ 2) = max(10, ${damageTaken} ÷ 2) = ${dc}`;
-		const bonusBreakdown = [];
-		bonusBreakdown.push(`CON save modifier`);
-		if (sources.length) bonusBreakdown.push(...sources);
+		const dcExplanation = `Default DC: half of ${damageTaken} damage, rounded down (minimum 10) = ${dc}`;
 
 		return new Promise(resolve => {
-			// A failed save ends concentration unless Strain to Maintain is paid. The
-			// break is DEFERRED to close so the player has a chance to pay — and
-			// guaranteed at close, so dismissing the dialog can never silently keep a
-			// concentration the save just lost.
+			let closed = false;
 			let pendingBreak = false;
-			let maintained = false;
-			const finalize = () => {
-				if (pendingBreak && !maintained) {
-					this._state.breakConcentration();
-					this._combatModule?.renderCombatStates?.();
-					this._renderActiveStates?.();
-					this._saveCurrentCharacter();
-					this._renderCharacter?.();
-				}
+			let publishRoll = null;
+			const end = () => {
 				pendingBreak = false;
+				if (!isCurrent()) return;
+				if (context) this._endCheckedConcentration(context);
+				else {
+					// Detached companion operations commit their own state.
+					this._state.breakConcentration();
+					this._saveCurrentCharacter();
+				}
 			};
 
 			const {eleModalInner: modalInner, doClose} = UiUtil.getShowModal({
 				title: "Concentration Check",
 				isMinHeight0: true,
-				cbClose: () => { finalize(); resolve(); },
+				cbClose: () => {
+					if (closed) return;
+					closed = true;
+					publishRoll?.();
+					if (pendingBreak) end();
+					resolve();
+				},
 			});
 
 			const rollResult = e_({outer: `<div class="charsheet__concentration-result ve-hidden"></div>`});
@@ -16479,8 +17502,7 @@ class CharacterSheetPage {
 
 			// Update roll needed when DC changes
 			dcInput.addEventListener("change", () => {
-				dc = parseInt(dcInput.value) || 10;
-				const newRollNeeded = Math.max(1, Math.min(20, dc - bonus));
+				const newRollNeeded = Math.max(1, Math.min(20, (parseInt(dcInput.value) || 10) - bonus));
 				rollNeededDisplay.textContent = newRollNeeded;
 			});
 
@@ -16519,10 +17541,12 @@ class CharacterSheetPage {
 
 			modalInner.append(rollResult);
 
-			const btnRow = e_({outer: `<div class="ve-flex-h-right mt-3"></div>`});
+			const btnRow = e_({outer: `<div class="charsheet__concentration-actions ve-flex-h-right mt-3"></div>`});
 
 			const performRoll = async () => {
-				btnRoll.disabled = true;
+				if (closed || btnRoll.disabled) return;
+				if (!isCurrent()) return doClose();
+				btnRoll.disabled = btnSkip.disabled = btnBreak.disabled = dcInput.disabled = true;
 				// Get current DC value from input
 				const currentDc = parseInt(dcInput.value) || 10;
 
@@ -16534,14 +17558,34 @@ class CharacterSheetPage {
 					+ (stateDice?.total || 0) + (modifierDice?.total || 0);
 				const success = total >= currentDc;
 
-				// Show animated dice — adv shows both physical d20s.
-				await this.pAnimateD20(rolled);
 				const diceText = [stateDice?.breakdownStr, modifierDice?.breakdownStr].filter(Boolean).join(" ");
 				const breakdown = `${this.formatD20Breakdown(rolled, bonus, exhaustion ? ` - ${exhaustion} (exhaustion)` : "")}${diceText ? ` ${diceText}` : ""} = ${total} vs DC ${currentDc}`;
 				const rollText = CharacterSheetClassUtils.escapeHtml(breakdown);
 
 				const resultClass = success ? "charsheet__concentration-success" : "charsheet__concentration-fail";
-				const resultText = success ? "Success! Concentration maintained." : "Failed! Concentration broken.";
+				const quote = success ? null : this._state.payStrainToMaintain?.({apply: false});
+				// Only Strain defers the decision. An animation must never postpone a
+				// normal failure until a different actor or cast owns the sheet.
+				pendingBreak = !!(quote?.ok && quote.cost > 0 && quote.total + quote.cost <= quote.max);
+				if (!success && !pendingBreak) end();
+				const resultText = success ? "Success! Concentration maintained."
+					: pendingBreak ? "Failed! Strain to Maintain available." : "Failed! Concentration broken.";
+				const after = this._getConcentrationContext?.();
+				publishRoll = () => {
+					publishRoll = null;
+					if (after && !after.isCurrent()) return;
+					this.showDiceResult({
+						title: "Concentration Check",
+						total,
+						subtitle: rollText,
+						resultClass: success ? "" : "charsheet__dice-result-total--fumble",
+						resultNote: `${resultText}${sourceText ? ` Sources: ${sourceText}.` : ""}`,
+					});
+				};
+				await this.pAnimateD20(rolled);
+				if (closed) return;
+				if (after && !after.isCurrent()) return doClose();
+				publishRoll();
 
 				rollResult.innerHTML = `
 					<div class="${resultClass} p-2 text-center">
@@ -16550,50 +17594,39 @@ class CharacterSheetPage {
 					</div>
 				`;
 				rollResult.classList.remove("ve-hidden");
-				this.showDiceResult({
-					title: "Concentration Check",
-					total,
-					subtitle: rollText,
-					resultClass: success ? "" : "charsheet__dice-result-total--fumble",
-					resultNote: `${resultText}${sourceText ? ` Sources: ${sourceText}.` : ""}`,
-				});
 
-				if (!success) {
-					pendingBreak = true;
-					// Strain to Maintain (Talent 1): a manifester may pay strain equal to
-					// the summed order of the powers they are concentrating on to keep
-					// them ALL active. Offered here, at the only moment RAW allows it,
-					// rather than left as a button the player has to remember.
-					const quote = this._state.payStrainToMaintain?.({apply: false});
-					const affordable = quote?.ok && quote.cost > 0 && quote.total + quote.cost <= quote.max;
-					if (quote?.ok && quote.cost > 0) {
-						rollResult.innerHTML += `
-							<div class="mt-2 p-2 charsheet__concentration-maintain">
-								<div class="ve-small">Strain to Maintain: gain <strong>${quote.cost} strain</strong> to keep
-									${quote.powers.join(", ")} active.</div>
-								${affordable
-		? `<button class="ve-btn ve-btn-xs ve-btn-warning mt-1" id="charsheet-strain-maintain">Take ${quote.cost} strain and hold on</button>`
-		: `<div class="ve-small ve-error mt-1">That would take you past your strain maximum (${quote.max}), so the powers end.</div>`}
-							</div>`;
-						rollResult.querySelector("#charsheet-strain-maintain")?.addEventListener("click", async () => {
-							const track = await this._pPickStrainTrack(`Keeping ${quote.powers.join(", ")} active costs ${quote.cost} strain. Take it as:`);
-							if (!track) return;
-							const paid = this._state.payStrainToMaintain({track});
-							rollResult.querySelector("#charsheet-strain-maintain")?.remove();
-							if (paid.ok) {
-								maintained = true;
-								rollResult.innerHTML += `<div class="ve-small mt-1">Held on — <strong>${paid.applied} ${track} strain</strong>.</div>`;
-							} else {
-								rollResult.innerHTML += `<div class="ve-small ve-error mt-1">You could not take the strain; the powers end.</div>`;
-							}
+				if (quote?.ok && quote.cost > 0) {
+					const powers = CharacterSheetClassUtils.escapeHtml(quote.powers.join(", "));
+					const choice = pendingBreak
+						? `<button class="ve-btn ve-btn-xs ve-btn-warning mt-1" id="charsheet-strain-maintain">Take ${quote.cost} strain and hold on</button>`
+						: `<div class="ve-small ve-error mt-1">That would take you past your strain maximum (${quote.max}), so the powers end.</div>`;
+					rollResult.innerHTML += `
+						<div class="mt-2 p-2 charsheet__concentration-maintain">
+							<div class="ve-small">Strain to Maintain: gain <strong>${quote.cost} strain</strong> to keep
+								${powers} active.</div>
+							${choice}
+						</div>`;
+					const pay = rollResult.querySelector("#charsheet-strain-maintain");
+					pay?.addEventListener("click", async () => {
+						if (closed || !pendingBreak || pay.disabled) return;
+						if (!isCurrent()) return doClose();
+						pay.disabled = true;
+						const track = await this._pPickStrainTrack(`Keeping ${powers} active costs ${quote.cost} strain. Take it as:`);
+						if (closed || !pendingBreak) return;
+						if (!isCurrent()) return doClose();
+						if (!track) { pay.disabled = false; return; }
+						const paid = this._state.payStrainToMaintain({track});
+						pay.remove();
+						if (paid.ok) {
+							pendingBreak = false;
+							rollResult.innerHTML += `<div class="ve-small mt-1">Held on — <strong>${paid.applied} ${track} strain</strong>.</div>`;
 							this._saveCurrentCharacter();
-							this._renderCharacter?.();
-						});
-					} else {
-						// Nothing to pay for (a spell, or no powers) — end it immediately,
-						// which is the behaviour every non-psion has always seen.
-						finalize();
-					}
+							if (context) this._refreshConcentrationDisplays(context.entries);
+						} else {
+							rollResult.innerHTML += `<div class="ve-small ve-error mt-1">You could not take the strain; the powers end.</div>`;
+							end();
+						}
+					});
 				}
 
 				// Replace buttons with close button.
@@ -16601,7 +17634,7 @@ class CharacterSheetPage {
 				// must use ElementUtil's own `click` option or nothing gets appended.
 				// See CS-BUG-164.
 				btnRow.empty().append(
-					e_({outer: `<button class="ve-btn ve-btn-primary">Close</button>`, click: () => { doClose(); resolve(); }}),
+					e_({outer: `<button class="ve-btn ve-btn-primary">Close</button>`, click: () => doClose()}),
 				);
 			};
 
@@ -16609,21 +17642,17 @@ class CharacterSheetPage {
 			const btnRoll = e_({outer: `<button class="ve-btn ve-btn-primary mr-2">Roll Check</button>`, click: () => performRoll()});
 
 			// Skip button (keep concentration without rolling)
-			const btnSkip = e_({outer: `<button class="ve-btn ve-btn-default mr-2">Skip (Keep)</button>`, click: () => { doClose(); resolve(); }});
+			const btnSkip = e_({outer: `<button class="ve-btn ve-btn-default mr-2">Skip (Keep)</button>`, click: () => { if (!closed && !btnSkip.disabled) doClose(); }});
 
 			// Break button (voluntarily end concentration)
 			const btnBreak = e_({
 				outer: `<button class="ve-btn ve-btn-danger">Break Concentration</button>`,
 				click: () => {
-					pendingBreak = false;
-					this._state.breakConcentration();
-					this._combatModule?.renderCombatStates?.();
-					this._renderActiveStates?.();
-					this._saveCurrentCharacter();
-					this._renderCharacter?.();
+					if (closed || btnBreak.disabled) return;
+					if (!isCurrent()) return doClose();
+					end();
 					JqueryUtil.doToast({type: "info", content: `Concentration on ${spellName} ended.`});
 					doClose();
-					resolve();
 				},
 			});
 
@@ -16690,7 +17719,7 @@ class CharacterSheetPage {
 		);
 	}
 
-	async _onDeathSave () {
+	async _onDeathSave (event) {
 		// Death saves are only meaningful at 0 HP, and rolling one while conscious
 		// is actively destructive: a natural 20 calls `setCurrentHp(1)`, so a stray
 		// tap on a healthy character silently drops them from full health to 1 HP
@@ -16706,33 +17735,34 @@ class CharacterSheetPage {
 			return;
 		}
 
-		const roll = RollerUtil.randomise(20);
+		const {rollResult, total, natRange, subtitle} = rollDeathSave(this, this._state, event);
+		const {roll} = rollResult;
 		let result = "";
 
-		if (roll === 20) {
+		if (roll >= natRange) {
 			// Nat 20 - regain 1 HP
 			this._state.setCurrentHp(1);
 			this._state.setDeathSaves(0, 0);
-			result = "Natural 20! You regain 1 HP and are stable.";
+			result = `${roll === 20 ? "Natural 20" : "Defy Death"}! You regain 1 HP and are stable.`;
 		} else if (roll === 1) {
 			// Nat 1 - two failures
 			const deathSaves = this._state.getDeathSaves();
 			const newFailures = Math.min(3, deathSaves.failures + 2);
 			this._state.setDeathSaves(deathSaves.successes, newFailures);
 			result = "Natural 1! Two death save failures.";
-		} else if (roll >= 10) {
+		} else if (total >= 10) {
 			// Success
 			const deathSaves = this._state.getDeathSaves();
 			const newSuccesses = Math.min(3, deathSaves.successes + 1);
 			this._state.setDeathSaves(newSuccesses, deathSaves.failures);
-			result = `Success (${roll})`;
+			result = `Success (${total})`;
 			if (newSuccesses >= 3) result += " - You are stable!";
 		} else {
 			// Failure
 			const deathSaves = this._state.getDeathSaves();
 			const newFailures = Math.min(3, deathSaves.failures + 1);
 			this._state.setDeathSaves(deathSaves.successes, newFailures);
-			result = `Failure (${roll})`;
+			result = `Failure (${total})`;
 			if (newFailures >= 3) result += " - You have died.";
 		}
 
@@ -16741,8 +17771,8 @@ class CharacterSheetPage {
 		this._renderDeathSaves();
 		this._renderConditions(); // Update bloodied condition display
 
-		await this.pAnimateD20({roll, mode: "normal"});
-		this._showDiceResult("Death Save", roll, result);
+		await this.pAnimateD20(rollResult);
+		this._showDiceResult(`Death Save${this._getModeLabel(rollResult.mode)}`, total, subtitle, "", result);
 	}
 
 	async _onShortRest () {
@@ -17344,6 +18374,11 @@ class CharacterSheetPage {
 
 		const Dice3d = (/** @type {*} */ (globalThis)).CharacterSheetDice3d;
 
+		const warmRollAudio = () => {
+			const settings = this._state.getSettings();
+			if (settings.animatedDice && settings.diceSound !== false) Dice3d?.warmAudio?.();
+		};
+
 		// Update checkbox state from settings
 		const updateCheckbox = () => {
 			const settings = /** @type {*} */ (this._state?.getSettings()) || {};
@@ -17441,7 +18476,7 @@ class CharacterSheetPage {
 				// Warm the audio engine off the roll critical path so the first
 				// real roll-with-sound doesn't jank constructing the AudioContext
 				// and synthesising the noise buffer synchronously.
-				try { Dice3d?.warmAudio?.(); } catch (ignored) { /* best-effort */ }
+				warmRollAudio();
 			} else {
 				dropdown.classList.remove("active");
 				btn.classList.remove("active");
@@ -17453,6 +18488,7 @@ class CharacterSheetPage {
 		animatedCheckbox.addEventListener("change", (e) => {
 			e.stopPropagation();
 			this._state.setSetting("animatedDice", (/** @type {*} */ (e.target)).checked);
+			warmRollAudio();
 			this._saveCurrentCharacter();
 		});
 
@@ -17461,6 +18497,7 @@ class CharacterSheetPage {
 			soundCheckbox.addEventListener("change", (e) => {
 				e.stopPropagation();
 				this._state.setSetting("diceSound", (/** @type {*} */ (e.target)).checked);
+				warmRollAudio();
 				this._saveCurrentCharacter();
 			});
 		}
@@ -17580,7 +18617,7 @@ class CharacterSheetPage {
 		// One-time first-gesture audio warm-up: covers the case where the player
 		// rolls (e.g. via a hotkey/button) before ever opening the dice dropdown.
 		const warmOnce = () => {
-			try { Dice3d?.warmAudio?.(); } catch (ignored) { /* best-effort */ }
+			warmRollAudio();
 			window.removeEventListener("pointerdown", warmOnce);
 			window.removeEventListener("keydown", warmOnce);
 		};
@@ -17638,7 +18675,7 @@ class CharacterSheetPage {
 		}
 	}
 
-	async _onAddCondition () {
+	async _onAddCondition (focusRestoreTarget = null) {
 		// Get conditions from loaded data (dynamic, supports homebrew)
 		// Now returns {name, source, sourceAbbr} objects
 		const allConditions = this.getConditionsList();
@@ -17653,15 +18690,24 @@ class CharacterSheetPage {
 			),
 		);
 
-		if (!availableConditions) {
+		if (!availableConditions.length) {
 			JqueryUtil.doToast({type: "warning", content: "All conditions already applied!"});
 			return;
 		}
 
-		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
+		let isClosed = false;
+		let isApplying = false;
+		let sourceClickHandler = null;
+		const {eleModalInner: modalInner, eleModalFooter: modalFooter, doClose} = await CharacterSheetModal.pGetShow({
 			title: "🩹 Add Condition",
+			focusRestoreTarget,
 			isMinHeight0: true,
 			isWidth100: true,
+			hasFooter: true,
+			cbClose: () => {
+				isClosed = true;
+				if (sourceClickHandler) document.removeEventListener("click", sourceClickHandler);
+			},
 		});
 
 		let selectedCondition = null;
@@ -17696,6 +18742,18 @@ class CharacterSheetPage {
 		const search = e_({outer: `<input type="text" class="ve-form-control charsheet__modal-search" placeholder="🔍 Search conditions...">`});
 		const list = e_({outer: `<div class="charsheet__conditions-list"></div>`});
 		const count = e_({outer: `<span class="charsheet__modal-search-count">${availableConditions.length} conditions</span>`});
+		const btnCancel = e_({outer: `<button type="button" class="ve-btn ve-btn-default">Cancel</button>`});
+		const btnConfirm = e_({outer: `<button type="button" class="ve-btn ve-btn-primary" disabled><span class="btn-text">Select Condition</span></button>`});
+		const matchesFilter = (cond, filter = search.value) => selectedSources.has(cond.source)
+			&& (!filter || cond.name.toLowerCase().includes(filter.toLowerCase()) || cond.sourceAbbr.toLowerCase().includes(filter.toLowerCase()));
+		const syncSelection = () => {
+			if (selectedCondition && (!matchesFilter(selectedCondition) || this._state.isImmuneToCondition(selectedCondition.name))) {
+				selectedCondition = null;
+			}
+			if (!selectedCondition) list.querySelectorAll(".selected").forEach(el => el.classList.remove("selected"));
+			btnConfirm.disabled = !selectedCondition || isApplying || isClosed;
+			btnConfirm.querySelector(".btn-text").textContent = selectedCondition ? `Apply ${selectedCondition.name}` : "Select Condition";
+		};
 
 		// Build source filter UI
 		const sourceFilter = e_({outer: `<div class="charsheet__source-multiselect"></div>`});
@@ -17759,13 +18817,17 @@ class CharacterSheetPage {
 		sourceBtn.addEventListener("click", (e) => {
 			e.stopPropagation();
 			sourceDropdown.classList.toggle("open");
+			if (sourceDropdown.classList.contains("open")) FilterPickerHelpers.placeAnchoredPopover(sourceDropdown, sourceBtn, {maxHeight: 320});
+			sourceBtn.setAttribute("aria-expanded", sourceDropdown.classList.contains("open") ? "true" : "false");
 		});
+		sourceBtn.setAttribute("aria-expanded", "false");
 
 		// Close dropdown when clicking outside
-		const _condSourceFilterHandler = () => {
+		sourceClickHandler = () => {
 			sourceDropdown.classList.remove("open");
+			sourceBtn.setAttribute("aria-expanded", "false");
 		};
-		document.addEventListener("click", _condSourceFilterHandler);
+		document.addEventListener("click", sourceClickHandler);
 
 		sourceDropdown.addEventListener("click", (e) => e.stopPropagation());
 
@@ -17803,7 +18865,7 @@ class CharacterSheetPage {
 		});
 
 		// Priority Only button handler (only present if priority sources are set)
-		sourceActions.querySelector("[data-action='priority']").addEventListener("click", () => {
+		sourceActions.querySelector("[data-action='priority']")?.addEventListener("click", () => {
 			selectedSources.clear();
 			conditionSources.forEach(src => {
 				if (prioritySources.includes(src)) {
@@ -17841,18 +18903,11 @@ class CharacterSheetPage {
 		updateSourceBtnText();
 
 		const renderList = (filter = "") => {
+			if (isClosed) return;
 			list.innerHTML = "";
 
-			const filtered = availableConditions.filter(cond => {
-				// Check source filter
-				if (!selectedSources.has(cond.source)) return false;
-				// Check text filter
-				if (filter) {
-					return cond.name.toLowerCase().includes(filter.toLowerCase())
-						|| cond.sourceAbbr.toLowerCase().includes(filter.toLowerCase());
-				}
-				return true;
-			});
+			const filtered = availableConditions.filter(cond => matchesFilter(cond, filter));
+			syncSelection();
 
 			// Sort: priority sources first, then by name
 			filtered.sort((a, b) => {
@@ -17926,8 +18981,7 @@ class CharacterSheetPage {
 						list.querySelectorAll(".charsheet__condition-item.selected").forEach(el => el.classList.remove("selected"));
 						itemEl.classList.add("selected");
 						selectedCondition = cond;
-						btnConfirm.disabled = false;
-						btnConfirm.querySelector(".btn-text").textContent = `Apply ${cond.name}`;
+						syncSelection();
 					});
 					this._bindActivate(itemEl, {label: `Select ${cond.name}`});
 
@@ -17937,28 +18991,42 @@ class CharacterSheetPage {
 						applyCondition();
 					});
 				}
+				if (selectedCondition?.name === cond.name && selectedCondition.source === cond.source) itemEl.classList.add("selected");
 
 				list.append(itemEl);
 			});
 		};
 
-		search.addEventListener("input", MiscUtil.debounce((e) => renderList((/** @type {*} */ (e.target)).value), 150));
-		renderList();
+		const renderSearch = MiscUtil.debounce(() => renderList(search.value), 150);
+		search.addEventListener("input", () => {
+			syncSelection();
+			renderSearch();
+		});
 
 		const applyCondition = () => {
+			if (isClosed || isApplying) return;
+			syncSelection();
 			if (!selectedCondition) return;
-			// Now passes {name, source} object
-			this._state.addCondition({name: selectedCondition.name, source: selectedCondition.source});
-			this._saveCurrentCharacter();
-			this._renderConditions();
-			this._renderActiveStates();
-			this._renderCharacter();
-			this._combat?.renderCombatConditions?.();
-			this._combat?.renderCombatEffects?.();
-			this._combat?.renderCombatDefenses?.();
-			// Clean up event listener
-			document.removeEventListener("click", _condSourceFilterHandler);
-			doClose(true);
+			isApplying = true;
+			btnConfirm.disabled = true;
+			if (!this._state.addCondition({name: selectedCondition.name, source: selectedCondition.source})) {
+				isApplying = false;
+				selectedCondition = null;
+				syncSelection();
+				JqueryUtil.doToast({type: "warning", content: "This condition is already applied or your character is immune. Select another condition."});
+				return;
+			}
+			try {
+				this._saveCurrentCharacter();
+				this._renderConditions();
+				this._renderActiveStates();
+				this._renderCharacter();
+				this._combat?.renderCombatConditions?.();
+				this._combat?.renderCombatEffects?.();
+				this._combat?.renderCombatDefenses?.();
+			} finally {
+				doClose(true);
+			}
 		};
 
 		modalInner.append(ee`<div class="charsheet__conditions-modal-body">
@@ -17977,19 +19045,14 @@ class CharacterSheetPage {
 			${list}
 		</div>`);
 
-		// Footer buttons
-		const btnCancel = e_({outer: `<button class="ve-btn ve-btn-default">Cancel</button>`});
-		btnCancel.addEventListener("click", () => {
-			document.removeEventListener("click", _condSourceFilterHandler);
-			doClose(false);
-		});
-		const btnConfirm = e_({outer: `<button class="ve-btn ve-btn-primary" disabled><span class="btn-text">Select Condition</span></button>`});
+		btnCancel.addEventListener("click", () => doClose(false));
 		btnConfirm.addEventListener("click", applyCondition);
 
-		modalInner.append(ee`<div class="ve-flex-v-center ve-flex-h-right mt-3">
+		modalFooter.append(ee`<div class="charsheet__conditions-modal-actions">
 			${btnCancel}
 			${btnConfirm}
 		</div>`);
+		renderList();
 	}
 	// #endregion
 
@@ -18027,14 +19090,13 @@ class CharacterSheetPage {
 	 * @param {boolean} [opts.isAttack=false] - Whether this is an attack roll (does not use Thelemar crit rules)
 	 * @returns {{roll: number, roll1, roll2, mode, thelemar_critBonus}} Roll result
 	 */
-	_rollD20 ({event, mode, stateAdvantage, stateDisadvantage, isAttack = false} = {}) {
+	_rollD20 ({event, mode, stateAdvantage, stateDisadvantage, isAttack = false, preventAdvantage = false} = {}) {
 		// Cancel-aware path: callers pass explicit state booleans so adv + disadv (from any
 		// combination of passive state and event keys) properly cancel to a normal roll.
 		if (stateAdvantage !== undefined || stateDisadvantage !== undefined) {
 			mode = CharacterSheetClassUtils.resolveD20Mode({stateAdvantage, stateDisadvantage, event});
 		} else {
-			// Legacy path: event modifier keys override the precomputed mode (used by
-			// _rollInitiative and the public rollD20 pass-through, which have no state mode).
+			// Legacy callers without source flags may still supply a forced mode.
 			if (event) {
 				if ((/** @type {*} */ (event)).shiftKey) mode = "advantage";
 				else if ((/** @type {*} */ (event)).ctrlKey || (/** @type {*} */ (event)).metaKey) mode = "disadvantage";
@@ -18063,7 +19125,8 @@ class CharacterSheetPage {
 			else if (roll === 20) thelemar_critBonus = 5;
 		}
 
-		return {roll, roll1, roll2, mode, thelemar_critBonus};
+		const canGainAdvantage = !preventAdvantage && !(stateAdvantage && stateDisadvantage);
+		return {roll, roll1, roll2, mode, thelemar_critBonus, canGainAdvantage};
 	}
 
 	/**
@@ -18387,12 +19450,19 @@ class CharacterSheetPage {
 		state = this._state,
 		reason = "reconcile",
 		allowPrompt = false,
+		isCurrent = null,
+		onCancel = null,
 	} = {}) {
 		let result = state?.reconcileFeatureCompanionGrants?.({reason}) || {changed: false, pending: []};
-		if (!allowPrompt || state !== this._state) return result;
+		if (!allowPrompt || (state !== this._state && !isCurrent)) return result;
 		for (const pending of result.pending || []) {
+			if (isCurrent && !isCurrent()) return result;
 			// eslint-disable-next-line no-await-in-loop
-			await this._pShowFeatureCompanionSetupModal(pending.activeFeatureUid);
+			if (isCurrent) {
+				const outcome = await this._pShowFeatureCompanionSetupModal(pending.activeFeatureUid, {state, isCurrent});
+				if (!outcome) onCancel?.();
+			} else await this._pShowFeatureCompanionSetupModal(pending.activeFeatureUid);
+			if (isCurrent && !isCurrent()) return result;
 		}
 		result = state.reconcileFeatureCompanionGrants?.({reason: `${reason}:afterPrompt`}) || result;
 		return result;
@@ -18401,16 +19471,19 @@ class CharacterSheetPage {
 	async _pShowFeatureCompanionSetupModal (
 		featureUid,
 		{
+			state = this._state,
+			isCurrent = null,
 			focusRestoreTarget = null,
 			getFocusRestoreTarget = null,
 		} = {},
 	) {
-		const record = this._state.getFeatureCompanionSetupRecord?.(featureUid);
+		const record = state.getFeatureCompanionSetupRecord?.(featureUid);
 		if (!record) return null;
-		const toolState = this._state.getFeatureCompanionSetupToolState(featureUid);
+		const toolState = state.getFeatureCompanionSetupToolState(featureUid);
 		let isSettled = false;
 		const {eleModalInner: modalInner, doClose, pGetResolved} = await CharacterSheetModal.pGetShow({
 			title: "Create your Steel Defender",
+			...(this._quickBuild?.isActive ? {zIndex: 10002} : {}),
 			isMinHeight0: true,
 			isWidth100: true,
 			focusRestoreTarget,
@@ -18516,7 +19589,8 @@ class CharacterSheetPage {
 		updateStatus();
 
 		modalInner.querySelector("[data-role=defer]").addEventListener("click", () => {
-			this._state.deferFeatureCompanionSetup(featureUid, getChoices());
+			if (isCurrent && !isCurrent()) return doClose(false);
+			state.deferFeatureCompanionSetup(featureUid, getChoices());
 			isSettled = true;
 			this._announceCompanionInteraction(
 				"Steel Defender setup deferred. No defender was created.",
@@ -18524,20 +19598,21 @@ class CharacterSheetPage {
 			doClose("deferred");
 		});
 		create.addEventListener("click", () => {
+			if (isCurrent && !isCurrent()) return doClose(false);
 			if (getMissing().length) {
 				updateStatus();
 				return;
 			}
 			try {
 				if (toolState.status === "pending") {
-					const allSpells = this.getFilteredSpellData?.() || this.getSpells?.() || [];
-					if (!toolState.choiceId || !this._state.fulfillFeatureChoice(toolState.choiceId, tool.value, allSpells)) {
+					const allSpells = this.getFilteredSpellData?.({state}) || this.getSpells?.() || [];
+					if (!toolState.choiceId || !state.fulfillFeatureChoice(toolState.choiceId, tool.value, allSpells)) {
 						throw new Error("The alternate artisan's tool could not be recorded. Choose it again.");
 					}
 				}
-				this._state.completeFeatureCompanionSetup(featureUid, getChoices());
+				state.completeFeatureCompanionSetup(featureUid, getChoices());
 				isSettled = true;
-				this._announceCompanionInteraction("Steel Defender setup complete. Saving changes.");
+				this._announceCompanionInteraction(state === this._state ? "Steel Defender setup complete. Saving changes." : "Steel Defender setup added to your choices.");
 				doClose("complete");
 			} catch (error) {
 				const message = error?.message || "Steel Defender setup could not be completed.";
@@ -18569,29 +19644,38 @@ class CharacterSheetPage {
 	 * same lifecycle points (Builder finalize / LevelUp / QuickBuild).
 	 * @returns {Promise<boolean>} True if at least one choice was resolved.
 	 */
-	async processPendingFeatureChoices () {
-		if (!this._state?.hasPendingFeatureChoices?.()) return false;
+	async processPendingFeatureChoices ({state = this._state, isCurrent = () => true, onCancel = null} = {}) {
+		if (!isCurrent() || !state?.hasPendingFeatureChoices?.()) return false;
+		const staged = state !== this._state;
 		// Single-owner processing: the Features-tab render auto-prompts pending choices
 		// fire-and-forget, which can race an explicit wizard-driven resolution (Builder /
 		// QuickBuild / LevelUp) and pop a SECOND modal over the same choice that survives
 		// teardown ("won't close" orphan; see CS-BUG #10 Centaur "Survivor"). Hold a
 		// re-entrancy lock so only one processor drains the queue at a time.
-		if (this._isProcessingFeatureChoices) return false;
+		if (this._isProcessingFeatureChoices) {
+			if (staged) throw new Error("Finish the open feature choice before leveling up.");
+			return false;
+		}
 		this._isProcessingFeatureChoices = true;
 		try {
-			const allSpells = this.getFilteredSpellData?.() || this.getSpells?.() || [];
+			const allSpells = this.getFilteredSpellData?.({state}) || this.getSpells?.() || [];
 			let resolvedAny = false;
 
-			// Snapshot then re-validate each choice against live state (a choice may have
-			// been cleared by a concurrent feature removal / respec between iterations).
-			const queued = this._state.getPendingFeatureChoices();
-			for (const snapshot of queued) {
-				const live = this._state.getPendingFeatureChoices().find(c => c.id === snapshot.id);
+			// A staged subfeature can grant another prompt. Iterate each ID once,
+			// including newly appended children but never a deferred parent twice.
+			const queued = new Set(state.getPendingFeatureChoices().map(choice => choice.id));
+			for (const id of queued) {
+				if (!isCurrent()) return false;
+				const live = state.getPendingFeatureChoices().find(c => c.id === id);
 				if (!live) continue;
 				// eslint-disable-next-line no-await-in-loop
-				const selection = await this._pPickFeatureChoice(live);
+				const selection = staged ? await this._pPickFeatureChoice(live, state, onCancel) : await this._pPickFeatureChoice(live);
+				if (!isCurrent()) return false;
 				if (selection == null) continue; // player deferred — leave it queued
-				if (this._state.fulfillFeatureChoice(live.id, selection, allSpells)) resolvedAny = true;
+				if (state.fulfillFeatureChoice(live.id, selection, allSpells)) {
+					resolvedAny = true;
+					if (staged && live.kind === "subfeature") state.getPendingFeatureChoices().forEach(choice => queued.add(choice.id));
+				} else if (staged) throw new Error(`Could not apply the choice for ${live.featureName}. Choose again.`);
 				else if (live.fromClassSkillList) {
 					JqueryUtil.doToast({type: "warning", content: "That skill is already proficient or no longer available. Choose another skill."});
 				}
@@ -18605,9 +19689,11 @@ class CharacterSheetPage {
 				// → processPendingFeatureChoices), so without this re-run the grant lands a
 				// whole level late. `applyClassFeatureEffects()` is idempotent — every
 				// `levelUp()` already calls it — so this is safe for every other choice.
-				this._state.applyClassFeatureEffects?.();
-				await this.saveCharacter?.();
-				this.renderCharacter?.();
+				state.applyClassFeatureEffects?.();
+				if (!staged) {
+					await this.saveCharacter?.();
+					this.renderCharacter?.();
+				}
 			}
 			return resolvedAny;
 		} finally {
@@ -18622,12 +19708,12 @@ class CharacterSheetPage {
 	 * @param {{id: string, featureName?: string, kind: "skill"|"tool"|"cantrip"|"subfeature", options: Array}} choice
 	 * @returns {Promise<string|Array<string>|{name: string, source: string}|null>}
 	 */
-	async _pPickFeatureChoice (choice) {
+	async _pPickFeatureChoice (choice, state = this._state, onCancel = null) {
 		if (!choice || !Array.isArray(choice.options) || !choice.options.length) return null;
 		const count = Number(choice.count) || 1;
 		const isSkill = choice.kind === "skill";
 		const options = choice.fromClassSkillList
-			? choice.options.filter(skill => this._state.getEffectiveSkillProficiency(skill) === 0)
+			? choice.options.filter(skill => state.getEffectiveSkillProficiency(skill) === 0)
 			: choice.options;
 		if (!options.length) {
 			JqueryUtil.doToast({type: "warning", content: `No untrained skills remain in ${choice.featureName}'s class skill list. The choice will remain pending.`});
@@ -18670,7 +19756,11 @@ class CharacterSheetPage {
 			isMinHeight0: true,
 			...(isOverlayUp ? {zIndex: 10001} : {}),
 			cbClose: () => {
-				if (resolveOuter && !isResolved) { isResolved = true; resolveOuter(null); }
+				if (resolveOuter && !isResolved) {
+					isResolved = true;
+					onCancel?.();
+					resolveOuter(null);
+				}
 			},
 		});
 
@@ -18787,16 +19877,15 @@ class CharacterSheetPage {
 
 	/**
 	 * Build a result-note suffix for a roll that applied conditional modifiers.
-	 * Renders one ⚡-prefixed line per applied entry so the player can see at
-	 * a glance which conditionals contributed to the result.
+	 * Receipts distinguish the player's selection from its resolved effects.
 	 * @param {Array<object>} applied - Entries returned by `_pPickConditionalModifiers`.
+	 * @param {{asSelection?: boolean}} [opts]
 	 * @returns {string}
 	 */
-	_formatAppliedConditionalsNote (applied) {
+	_formatAppliedConditionalsNote (applied, {asSelection = false} = {}) {
 		if (!applied || !applied.length) return "";
-		return applied
-			.map(c => `⚡ ${this._formatConditionalModifierDisplay(c).summary}`)
-			.join("\n");
+		const summaries = applied.map(c => this._formatConditionalModifierDisplay(c).summary);
+		return asSelection ? `Selected: ${summaries.join("; ")}` : summaries.map(summary => `⚡ ${summary}`).join("\n");
 	}
 
 	/**
@@ -19024,7 +20113,8 @@ class CharacterSheetPage {
 		const offers = this._state.getD20InterventionOffers?.({
 			naturalRoll: rollResult.roll,
 			effectiveRoll,
-			isAdvantage: rollResult.mode === "advantage",
+			isAdvantage: rollResult.mode === "advantage" || rollResult.canGainAdvantage === false,
+			isDisadvantage: rollResult.mode === "disadvantage",
 			rollType,
 		}) || [];
 		if (!offers.length) return noChange;
@@ -19032,24 +20122,34 @@ class CharacterSheetPage {
 		const picked = await this._pPromptFortuneIntervention({offers, rollResult, effectiveRoll, rollLabel, totalMod, exhaustionPenalty});
 		if (!picked) return noChange;
 
-		const result = this._state.applyD20Intervention?.(picked.id, {naturalRoll: rollResult.roll, effectiveRoll});
+		const cancels = picked.kind === "advantage" && rollResult.mode === "disadvantage";
+		const result = this._state.applyD20Intervention?.(picked.id, {
+			naturalRoll: rollResult.roll,
+			effectiveRoll,
+			disadvantageFirstDie: cancels ? rollResult.roll1 : undefined,
+		});
 		if (!result?.applied) return noChange;
 
 		// The die genuinely changed, so downstream crit/fumble handling must see the new
 		// natural value (a Master of Fortune 1→20 is a natural 20 for crit purposes, and
 		// no longer a Thelemar critical fumble).
 		const previousNatural = rollResult.roll;
-		const hadThelemarCrits = rollResult.thelemar_critBonus != null;
+		const hadThelemarCrits = rollType !== "attack" && this._state.getSettings().thelemar_criticalRolls;
 		rollResult.roll = result.naturalRoll;
 		if (hadThelemarCrits && previousNatural !== result.naturalRoll) {
 			// Recompute the Thelemar critical bonus for the NEW natural die rather than
 			// merely clearing it, so a 1 → 20 conversion earns the +5 it is now entitled to.
 			rollResult.thelemar_critBonus = result.naturalRoll === 20 ? 5 : result.naturalRoll === 1 ? -5 : 0;
 		}
-		if (picked.kind === "advantage") rollResult.mode = "advantage";
+		if (picked.kind === "advantage") {
+			rollResult.mode = cancels ? "normal" : "advantage";
+			rollResult.roll2 = result.secondDie;
+		}
 
 		const noteParts = [];
-		if (picked.kind === "advantage") {
+		if (cancels) {
+			noteParts.push(`${result.name}: disadvantage cancelled; using the first d20 (${rollResult.roll1}). Uses left: ${result.remaining}.`);
+		} else if (picked.kind === "advantage") {
 			noteParts.push(`\uD83C\uDFB2 ${result.name}: rolled a second d20 (${result.secondDie}) \u2014 keeping ${result.effectiveRoll} (uses left: ${result.remaining})`);
 		} else {
 			noteParts.push(`\uD83C\uDFB2 ${result.name}: natural 1 treated as a natural 20 (uses left: ${result.remaining})`);
@@ -19241,20 +20341,23 @@ class CharacterSheetPage {
 			: probe;
 		const customBonus = aggregated.bonus;
 		const totalMod = baseMod + customBonus;
+		const flatModifier = totalMod - exhaustionPenalty;
 
-		// Determine advantage/disadvantage from aggregated modifiers and active states
-		const hasAdvantageFromStates = this._state.hasAdvantageFromStates(`check:${ability}`);
-		const hasDisadvantageFromStates = this._state.hasDisadvantageFromStates(`check:${ability}`);
-		const hasAdvantage = aggregated.advantage || hasAdvantageFromStates;
-		const hasDisadvantage = aggregated.disadvantage || hasDisadvantageFromStates;
-
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
-
-		// Effective adv/dis after combining state with event keys, for the title/label.
-		const evtAdv = !!(event && (/** @type {*} */ (event)).shiftKey);
-		const evtDis = !!(event && ((/** @type {*} */ (event)).ctrlKey || (/** @type {*} */ (event)).metaKey));
-		const effAdvantage = hasAdvantage || evtAdv;
-		const effDisadvantage = hasDisadvantage || evtDis;
+		const sources = getD20Sources(this._state, aggType, {event, aggregate: aggregated, explain: true});
+		const rollResult = this._rollD20(sources);
+		const initial = {...rollResult};
+		const {lines} = this._explainD20({
+			key: aggType,
+			base: baseMod,
+			sources: [{name: `${(substitutedAbility || ability).toUpperCase()} modifier${substitutedAbility ? ` (${ability.toUpperCase()} substitution)` : ""}`, value: baseMod}],
+			adjustments: [...(aggregated.standingBonusContributions || []), ...(aggregated.conditionalBonusContributions || [])],
+			effective: flatModifier,
+			exhaustionPenalty,
+			modeSources: sources.modeSources,
+			mode: initial.mode,
+			mergedAvailable: probe.conditionalsAvailable,
+			appliedConditionalIds,
+		});
 
 		// Apply minimum if set (e.g., Reliable Talent, custom abilities)
 		let effectiveRoll = rollResult.roll;
@@ -19291,7 +20394,7 @@ class CharacterSheetPage {
 		});
 		effectiveRoll = fortune.effectiveRoll;
 
-		let total = effectiveRoll + totalMod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
+		let total = effectiveRoll + flatModifier + (rollResult.thelemar_critBonus || 0);
 
 		// Buff dice (e.g. Guidance's 1d4) rolled into the total.
 		const stateDice = this._rollStateDiceBonuses(aggType);
@@ -19315,7 +20418,7 @@ class CharacterSheetPage {
 			resultNote = "Natural 1! (-5 Thelemar)";
 		}
 		if (minimumApplied) {
-			resultNote = resultNote ? `${resultNote} | Min ${aggregated.minimum} applied` : `Min ${aggregated.minimum} applied (rolled ${rollResult.roll})`;
+			resultNote = resultNote ? `${resultNote} | Min ${aggregated.minimum} applied` : `Min ${aggregated.minimum} applied (rolled ${initial.roll})`;
 		}
 		if (totalFloor.note) {
 			resultNote = resultNote ? `${resultNote}\n${totalFloor.note}` : totalFloor.note;
@@ -19327,15 +20430,15 @@ class CharacterSheetPage {
 			resultNote = resultNote ? `${resultNote}\n${fortune.note}` : fortune.note;
 		}
 
-		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals);
+		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals, {asSelection: true});
 		if (appliedCondsStr) {
 			resultNote = resultNote ? `${resultNote}\n${appliedCondsStr}` : appliedCondsStr;
 		}
 
 		// Build breakdown string
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
-		const customBonusStr = customBonus !== 0 ? ` + ${customBonus} (custom)` : "";
-		const stateEffectStr = (effAdvantage || effDisadvantage) ? this._getActiveStateEffectLabel(effAdvantage, effDisadvantage) : "";
+		const stateEffectStr = this._getActiveStateEffectLabel(sources.stateAdvantage, sources.stateDisadvantage);
+		if (redCant.applied || fortune.applied) lines.unshift(this._formatInitialD20(initial));
 		const modifierDiceSources = new Set((modifierDice?.parts || []).map(part => part.source));
 		const numericSources = aggregated.sources.filter(source => !modifierDiceSources.has(source));
 		const sourcesStr = numericSources.length > 0 ? ` [${numericSources.join(", ")}]` : "";
@@ -19345,13 +20448,14 @@ class CharacterSheetPage {
 		// Show animated dice if enabled
 		await this.pAnimateD20(rollResult);
 
-		const acBreakdown = this._formatD20BreakdownWithCustom(rollResult, baseMod, customBonus, exhaustionStr, minimumApplied ? aggregated.minimum : (redCant.applied ? redCant.effectiveRoll : null)) + sourcesStr + diceBonusStr;
+		const acBreakdown = this._formatD20BreakdownWithCustom(rollResult, baseMod, customBonus, exhaustionStr, effectiveRoll !== rollResult.roll ? effectiveRoll : null) + sourcesStr + diceBonusStr;
 		this._showDiceResult(
 			`${Parser.attAbvToFull(ability)} Check${this._getModeLabel(rollResult.mode)}${stateEffectStr}`,
 			total,
 			acBreakdown,
 			resultClass,
 			resultNote,
+			{rollType: "ABILITY", explanation: lines.join("\n")},
 		);
 
 		const abilityFlashResult = await this._pMaybeApplyEfaFlashOfGenius({
@@ -19470,10 +20574,7 @@ class CharacterSheetPage {
 			// conditional bonuses are new relative to the unselected aggregate.
 			const mod = this._state.getSaveMod("con") + aggregated.bonus - probe.bonus;
 			const exhaustionPenalty = this._getExhaustionPenalty();
-			const advState = this._state.getAdvantageState?.("save:con", {appliedConditionalIds});
-			const hasAdvantage = advState?.advantage || aggregated.advantage || this._state.hasAdvantageFromStates("save:con");
-			const hasDisadvantage = advState?.disadvantage || aggregated.disadvantage || this._state.hasDisadvantageFromStates("save:con");
-			const firstRoll = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
+			const firstRoll = this._rollD20(getD20Sources(this._state, "save:con", {event, aggregate: aggregated}));
 			const stateDice = this._rollStateDiceBonuses("save:con");
 			const modifierDice = this._rollModifierDiceBonuses(aggregated);
 			const diceBonus = (stateDice?.total || 0) + (modifierDice?.total || 0);
@@ -19604,21 +20705,23 @@ class CharacterSheetPage {
 		const aggregated = appliedConditionalIds.size
 			? this._state.aggregateModifiers(aggType, {appliedConditionalIds})
 			: probe;
-		// Note: baseMod already includes custom save modifiers, avoid double-counting
-		const mod = baseMod;
+		// The standing save already includes unconditional named modifiers.
+		const mod = baseMod + (aggregated.bonus - probe.bonus);
+		const flatModifier = mod - exhaustionPenalty;
 
-		// Check for advantage/disadvantage from active states and aggregated modifiers
-		const advState = this._state.getAdvantageState?.(`save:${ability}`, {appliedConditionalIds});
-		const hasAdvantage = advState?.advantage || aggregated.advantage || this._state.hasAdvantageFromStates(`save:${ability}`);
-		const hasDisadvantage = advState?.disadvantage || aggregated.disadvantage || this._state.hasDisadvantageFromStates(`save:${ability}`);
-
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
-
-		// Effective adv/dis after combining state with event keys, for the title/label.
-		const evtAdv = !!(event && (/** @type {*} */ (event)).shiftKey);
-		const evtDis = !!(event && ((/** @type {*} */ (event)).ctrlKey || (/** @type {*} */ (event)).metaKey));
-		const effAdvantage = hasAdvantage || evtAdv;
-		const effDisadvantage = hasDisadvantage || evtDis;
+		const sources = getD20Sources(this._state, aggType, {event, aggregate: aggregated, explain: true});
+		const rollResult = this._rollD20(sources);
+		const initial = {...rollResult};
+		const {lines} = this._explainCheckComponents(this._state.getSaveBreakdown?.(ability), {
+			key: aggType,
+			ability: this._state.getActiveAbilitySubstitution?.(aggType) || ability,
+			selectedFlats: aggregated.conditionalBonusContributions,
+			effective: flatModifier,
+			modeSources: sources.modeSources,
+			mode: initial.mode,
+			mergedAvailable: probe.conditionalsAvailable,
+			appliedConditionalIds,
+		});
 
 		// Apply minimum if set
 		let effectiveRoll = rollResult.roll;
@@ -19639,7 +20742,7 @@ class CharacterSheetPage {
 		});
 		effectiveRoll = fortune.effectiveRoll;
 
-		const total = effectiveRoll + mod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
+		const total = effectiveRoll + flatModifier + (rollResult.thelemar_critBonus || 0);
 
 		// Buff dice (e.g. Bless's 1d4) rolled into the total.
 		const stateDice = this._rollStateDiceBonuses(aggType);
@@ -19661,7 +20764,7 @@ class CharacterSheetPage {
 			resultNote = "Natural 1! (-5 Thelemar)";
 		}
 		if (minimumApplied) {
-			resultNote = resultNote ? `${resultNote} | Min ${aggregated.minimum} applied` : `Min ${aggregated.minimum} applied (rolled ${rollResult.roll})`;
+			resultNote = resultNote ? `${resultNote} | Min ${aggregated.minimum} applied` : `Min ${aggregated.minimum} applied (rolled ${initial.roll})`;
 		}
 		if (totalFloor.note) {
 			resultNote = resultNote ? `${resultNote}\n${totalFloor.note}` : totalFloor.note;
@@ -19682,13 +20785,14 @@ class CharacterSheetPage {
 				: reminderLines.join("\n");
 		}
 
-		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals);
+		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals, {asSelection: true});
 		if (appliedCondsStr) {
 			resultNote = resultNote ? `${resultNote}\n${appliedCondsStr}` : appliedCondsStr;
 		}
 
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
-		const stateEffectStr = (effAdvantage || effDisadvantage) ? this._getActiveStateEffectLabel(effAdvantage, effDisadvantage) : "";
+		const stateEffectStr = this._getActiveStateEffectLabel(sources.stateAdvantage, sources.stateDisadvantage);
+		if (fortune.applied) lines.unshift(this._formatInitialD20(initial));
 		const modifierDiceSources = new Set((modifierDice?.parts || []).map(part => part.source));
 		const numericSources = aggregated.sources.filter(source => !modifierDiceSources.has(source));
 		const sourcesStr = numericSources.length > 0 ? ` [${numericSources.join(", ")}]` : "";
@@ -19698,13 +20802,14 @@ class CharacterSheetPage {
 		// Show animated dice if enabled
 		await this.pAnimateD20(rollResult);
 
-		const saveBreakdown = this._formatD20BreakdownWithMinimum(rollResult, mod, exhaustionStr, minimumApplied ? aggregated.minimum : null) + sourcesStr + diceBonusStr;
+		const saveBreakdown = this._formatD20BreakdownWithMinimum(rollResult, mod, exhaustionStr, effectiveRoll !== rollResult.roll ? effectiveRoll : null) + sourcesStr + diceBonusStr;
 		this._showDiceResult(
 			`${Parser.attAbvToFull(ability)} Save${this._getModeLabel(rollResult.mode)}${stateEffectStr}`,
 			totalWithDice,
 			saveBreakdown,
 			resultClass,
 			resultNote,
+			{rollType: "SAVE", explanation: lines.join("\n")},
 		);
 		const rollFollowup = CharacterSheetModal.buildRollFollowup({
 			label: `${Parser.attAbvToFull(ability)} Save`,
@@ -19742,6 +20847,8 @@ class CharacterSheetPage {
 		// reroll. Player-driven, post-roll (no DC known to the sheet).
 		await this._pMaybeApplyIndomitable({
 			ability,
+			mod,
+			mode: rollResult.mode,
 			exhaustionPenalty,
 			stateEffectStr,
 			...(bloodPriceResult || saveFollowupContext),
@@ -19922,7 +21029,7 @@ class CharacterSheetPage {
 	 * remains, and the player opts in.
 	 * @private
 	 */
-	async _pMaybeApplyIndomitable ({ability, exhaustionPenalty = 0, stateEffectStr, baseTotal, resultNote, rollFollowup}) {
+	async _pMaybeApplyIndomitable ({ability, mod, mode, exhaustionPenalty = 0, stateEffectStr, baseTotal, resultNote, rollFollowup}) {
 		if (!this._state.hasIndomitable?.()) return;
 		if ((this._state.getIndomitableRemaining?.() || 0) <= 0) return;
 		if ((/** @type {*} */ (this._state.getSettings?.() || {})).skipIndomitablePrompt) return;
@@ -19960,17 +21067,12 @@ class CharacterSheetPage {
 		if (!offer) return;
 		if (!this._state.useIndomitable()) return;
 
-		const mod = this._state.getSaveMod(ability);
 		const bonus = this._state.getIndomitableRerollBonus?.() || 0;
-		const reroll = this._rollD20({});
+		const reroll = this._rollD20({mode});
 		const newTotal = reroll.roll + mod + bonus - exhaustionPenalty + (reroll.thelemar_critBonus || 0);
 
-		const modStr = mod >= 0 ? `+ ${mod}` : `- ${Math.abs(mod)}`;
 		const bonusStr = bonus ? ` + ${bonus} (Fighter level)` : "";
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
-		const thelemarStr = reroll.thelemar_critBonus
-			? (reroll.thelemar_critBonus > 0 ? ` + ${reroll.thelemar_critBonus} [Nat 20]` : ` - ${Math.abs(reroll.thelemar_critBonus)} [Nat 1]`)
-			: "";
 		const left = this._state.getIndomitableRemaining();
 		const indomNote = `🛡️ Indomitable: rerolled d20 [${reroll.roll}]${bonus ? ` + ${bonus}` : ""} → save total ${newTotal} (${left} use${left === 1 ? "" : "s"} left)`;
 		const mergedNote = resultNote ? `${resultNote}\n${indomNote}` : indomNote;
@@ -19979,7 +21081,7 @@ class CharacterSheetPage {
 		this._showDiceResult(
 			`${Parser.attAbvToFull(ability)} Save${this._getModeLabel(reroll.mode)}${stateEffectStr} [Indomitable]`,
 			newTotal,
-			`1d20 (${reroll.roll}) ${modStr}${bonusStr}${thelemarStr}${exhaustionStr}`,
+			this._formatD20Breakdown(reroll, mod, bonusStr + exhaustionStr),
 			"",
 			mergedNote,
 		);
@@ -20033,10 +21135,15 @@ class CharacterSheetPage {
 		const proficiencyLevel = Math.max(toolLevel, skillLevel);
 		const proficiencyBonus = proficiencyLevel * this._state.getProficiencyBonus();
 		const hasSkillAdvantage = toolLevel > 0 && skillLevel > 0;
-		const advantageState = this._state.getAdvantageState?.(checkType, {appliedConditionalIds});
-		const hasAdvantage = hasSkillAdvantage || advantageState?.advantage || checkAggregate.advantage || toolAggregate.advantage;
-		const hasDisadvantage = advantageState?.disadvantage || checkAggregate.disadvantage || toolAggregate.disadvantage;
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
+		const sources = getD20Sources(this._state, checkType, {
+			event,
+			aggregate: checkAggregate,
+			extra: toolAggregate,
+			advantage: hasSkillAdvantage || this._state.hasAdvantageFromStates(toolType),
+			disadvantage: this._state.hasDisadvantageFromStates(toolType),
+		});
+		const {stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage} = sources;
+		const rollResult = this._rollD20(sources);
 		const exhaustionPenalty = this._getExhaustionPenalty();
 		const substitutedAbility = this._state.getActiveAbilitySubstitution?.(checkType);
 		const abilityMod = this._state.getAbilityMod(substitutedAbility || ability);
@@ -20092,13 +21199,14 @@ class CharacterSheetPage {
 		const toolBonusStr = toolAggregate.bonus ? ` ${toolAggregate.bonus >= 0 ? "+" : "-"} ${Math.abs(toolAggregate.bonus)} (tool bonus)` : "";
 		const diceBonusStr = (stateDice ? ` ${stateDice.breakdownStr}` : "")
 			+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "");
-		const abilityModStr = `${abilityMod >= 0 ? "+" : "-"} ${Math.abs(abilityMod)} (${Parser.attAbvToFull(ability)})`;
+		const checkBonusStr = checkAggregate.bonus ? ` ${checkAggregate.bonus >= 0 ? "+" : "-"} ${Math.abs(checkAggregate.bonus)} (check bonus)` : "";
+		const extras = ` (${Parser.attAbvToFull(ability)})${checkBonusStr}${proficiencyStr}${toolBonusStr}${exhaustionStr}${diceBonusStr}`;
 
 		await this.pAnimateD20(rollResult);
 		this._showDiceResult(
 			`${toolName} Check${modeLabel}${stateEffectStr}`,
 			totalFloor.total,
-			`1d20 (${rollResult.roll}) ${abilityModStr}${proficiencyStr}${toolBonusStr}${exhaustionStr}${diceBonusStr}`,
+			this._formatD20BreakdownWithMinimum(rollResult, abilityMod, extras, effectiveRoll !== rollResult.roll ? effectiveRoll : null),
 			rollResult.thelemar_critBonus === 5
 				? "charsheet__dice-result-total--crit"
 				: rollResult.thelemar_critBonus === -5
@@ -20109,17 +21217,7 @@ class CharacterSheetPage {
 		return {total: totalFloor.total, roll: rollResult.roll, mode: rollResult.mode};
 	}
 
-	/**
-	 * @param {string} skillKey
-	 * @param {string} skillName
-	 * @param {Event} [event]
-	 * @param {?string} [overrideAbility]
-	 * @param {object} [opts]
-	 * @param {?number} [opts.dc] When given, the result is annotated with success or failure and
-	 *   the outcome is returned — used by the crafting flows, which must branch on the result.
-	 * @returns {Promise<{total: number, roll: number, mode: string, isSuccess: ?boolean, isNat20: boolean, isNat1: boolean}>}
-	 */
-	async _rollSkillCheck (skillKey, skillName, event, overrideAbility = null, opts = {}) {
+	_getSkillCheckProbe (skillKey, overrideAbility = null) {
 		const mod = overrideAbility
 			? this._state.getSkillModWithAbility(skillKey, overrideAbility)
 			: this._state.getSkillMod(skillKey);
@@ -20136,8 +21234,8 @@ class CharacterSheetPage {
 		const toolCheck = this._state.getToolCheckLink?.(skillKey);
 		const toolType = toolCheck ? `tool:${toolCheck.toolKey}` : null;
 
-		// Probe both pools for conditional opt-ins.
-		const skillProbe = this._state.aggregateModifiers(skillType);
+		// Probe all pools for conditional opt-ins.
+		const skillProbe = this._state.aggregateModifiers(skillType, {overrideAbility});
 		const checkProbe = this._state.aggregateModifiers(checkType);
 		const toolProbe = toolType ? this._state.aggregateModifiers(toolType) : null;
 		const mergedAvailable = [];
@@ -20153,6 +21251,203 @@ class CharacterSheetPage {
 			}
 		});
 
+		return {skillKey, overrideAbility, skillAbility, mod, exhaustionPenalty, skillType, checkType, toolType, skillProbe, checkProbe, toolProbe, mergedAvailable};
+	}
+
+	_resolveSkillCheck (probe, appliedConditionalIds, event = null) {
+		const {skillKey, overrideAbility, skillType, checkType, toolType, skillProbe, checkProbe, toolProbe} = probe;
+		const aggregated = appliedConditionalIds.size
+			? this._state.aggregateModifiers(skillType, {appliedConditionalIds, overrideAbility})
+			: skillProbe;
+		const checkAggregated = appliedConditionalIds.size
+			? this._state.aggregateModifiers(checkType, {appliedConditionalIds})
+			: checkProbe;
+		const toolAggregated = toolType
+			? (appliedConditionalIds.size
+				? this._state.aggregateModifiers(toolType, {appliedConditionalIds})
+				: toolProbe)
+			: null;
+
+		const exhaustionRules = this._state.getExhaustionRules();
+		const level = this._state.getExhaustion();
+		const exhaustionDisadvantage = exhaustionRules === "2014"
+			&& getExhaustionEffects(level, EXHAUSTION_RULES.PHB).disadvantage.checks;
+		const exhaustionName = getExhaustionLabel(level, exhaustionRules);
+		// Keep both sides of a cancellation. Apply removals after all sources, including keys.
+		const advState = this._state.getAdvantageState(skillType, {appliedConditionalIds, overrideAbility});
+		const pools = [aggregated, checkAggregated, toolAggregated].filter(Boolean);
+		const toolAdvantage = this._state.hasToolSkillAdvantage(skillKey);
+		const effAdvantage = !pools.some(pool => pool.removeAdvantage)
+			&& (event?.shiftKey || advState.advantage || advState.cancelled
+				|| toolAdvantage || pools.some(pool => pool.advantage));
+		const effDisadvantage = !pools.some(pool => pool.removeDisadvantage)
+			&& (event?.ctrlKey || event?.metaKey || advState.disadvantage || advState.cancelled
+				|| exhaustionDisadvantage || pools.some(pool => pool.disadvantage));
+		// getAdvantageState includes the skill pool. A stale state module may not report
+		// direction yet; that should disable the explanation, never the actual roll.
+		const evidence = [advState, checkAggregated, toolAggregated].filter(Boolean);
+		const missingSources = evidence.some(pool => !Array.isArray(pool.modeSources));
+		const modeSources = evidence.flatMap(pool => pool.modeSources || []);
+		if (toolAdvantage) modeSources.push({effect: "advantage", source: "Tool and skill proficiency"});
+		if (exhaustionDisadvantage) modeSources.push({effect: "disadvantage", source: exhaustionName});
+		if (event?.shiftKey) modeSources.push({effect: "advantage", source: "Shift"});
+		if (event?.ctrlKey) modeSources.push({effect: "disadvantage", source: "Ctrl"});
+		if (event?.metaKey) modeSources.push({effect: "disadvantage", source: "Command"});
+		// A check or d20 grant can match both the skill and its ability. Pay each
+		// selected source once, never the full pools already in the standing mod.
+		const selected = new Map();
+		for (const pool of pools) {
+			for (const row of pool.conditionalBonusContributions || []) selected.set(row.id, row);
+		}
+		const selectedFlats = [...selected.values()];
+		const mod = probe.mod + selectedFlats.reduce((sum, row) => sum + row.value, 0);
+		const flatModifier = mod - probe.exhaustionPenalty;
+		return {aggregated, checkAggregated, toolAggregated, effAdvantage, effDisadvantage, modeSources, missingSources, exhaustionName, exhaustionRules, selectedFlats, mod, flatModifier};
+	}
+
+	_explainSkillCheck (probe, resolved, {mode, dc = null, appliedConditionalIds = null}) {
+		const {skillKey, overrideAbility, mergedAvailable} = probe;
+		const {modeSources, exhaustionRules, exhaustionName, flatModifier, selectedFlats} = resolved;
+		return this._explainCheckComponents(this._state.getSkillBreakdown(skillKey, {overrideAbility}), {
+			key: skillKey,
+			modeSources: resolved.missingSources ? null : modeSources,
+			exhaustionRules,
+			exhaustionName,
+			effective: flatModifier,
+			selectedFlats,
+			mode,
+			dc,
+			mergedAvailable,
+			appliedConditionalIds,
+		});
+	}
+
+	_formatInitialD20 ({mode, roll1, roll2, roll}) {
+		return `Initial roll: ${mode} (${[roll1, roll2].filter(it => it != null).join(", ")}), kept ${roll}.`;
+	}
+
+	_explainCheckComponents (breakdown, {selectedFlats = [], ability = breakdown?.ability, ...facts}) {
+		const {canonical, components} = breakdown || {};
+		if (!Array.isArray(components)) return this._explainD20({...facts, base: canonical, sources: [], adjustments: []});
+		const sources = components.filter(c => c.isCanonical).map(({name, value}) => ({name, value}));
+		if (!sources.length && canonical === 0) sources.push({name: ability ? `${ability.toUpperCase()} modifier` : "Skill modifier", value: canonical});
+		const adjustments = [...components.filter(c => !c.isCanonical), ...selectedFlats];
+		return this._explainD20({...facts, base: canonical, sources, adjustments});
+	}
+
+	_explainD20 ({
+		key, base, sources, adjustments, effective, modeSources, mode, dc = null, mergedAvailable = [], appliedConditionalIds,
+		exhaustionRules = this._state.getExhaustionRules?.(), exhaustionName = getExhaustionLabel(this._state.getExhaustion?.(), exhaustionRules), exhaustionPenalty = 0,
+	}) {
+		const names = effect => [...new Set((modeSources || []).filter(s => s.effect === effect).map(s => s.source))];
+		const advantage = names("advantage");
+		const disadvantage = names("disadvantage");
+		const removeAdv = names("removeAdvantage");
+		const removeDis = names("removeDisadvantage");
+		const rows = adjustments.map(c => c.type === "penalty" && c.name === "Exhaustion" ? {name: exhaustionName, value: c.value} : c);
+		if (exhaustionPenalty) rows.push({name: exhaustionName, value: -exhaustionPenalty});
+		const check = explainSkillCheck({
+			view: "sheet",
+			skill: key,
+			provenance: "sheet",
+			unavailable: !modeSources ? "Reload the sheet to see dice sources" : null,
+			exhaustionRules,
+			base,
+			sources,
+			adjustments: rows,
+			effective,
+			advantage: removeAdv.length ? [] : advantage,
+			disadvantage: removeDis.length ? [] : disadvantage,
+			mode,
+			dc,
+		});
+		if (check.kind !== "check") return {check, lines: [`Breakdown unavailable: ${check.reason}.`]};
+		const parts = rows => rows.map(row => `${row.name} ${this._formatMod(row.value)}`).join(", ");
+		const lines = [`Base ${this._formatMod(check.base)}: ${parts(check.sources)}`];
+		if (check.adjustments.length) lines.push(`Now ${this._formatMod(check.effective)}: ${parts(check.adjustments)}`);
+		if (check.advantage.length) lines.push(`Advantage: ${check.advantage.join(", ")}`);
+		if (check.disadvantage.length) lines.push(`Disadvantage: ${check.disadvantage.join(", ")}`);
+		if (advantage.length && removeAdv.length) lines.push(`Advantage removed by ${removeAdv.join(", ")} (${advantage.join(", ")})`);
+		if (disadvantage.length && removeDis.length) lines.push(`Disadvantage removed by ${removeDis.join(", ")} (${disadvantage.join(", ")})`);
+		if (check.cancelled) lines.push("Advantage and disadvantage cancel. One d20.");
+		else if (!appliedConditionalIds) lines.push(check.mode === "normal" ? "Roll one d20." : `Roll two d20s and keep the ${check.mode === "advantage" ? "higher" : "lower"} one.`);
+		if (mergedAvailable.length) {
+			if (!appliedConditionalIds && !this._state.getSettings().skipConditionalPrompt) {
+				mergedAvailable.forEach(c => lines.push(`Optional when rolling: ${this._formatConditionalModifierDisplay(c).summary}`));
+			} else {
+				// Keep declined dice choices explicit; name flat sources only when paid.
+				const unused = mergedAvailable.filter(c => !c.bonus && !appliedConditionalIds?.has(c.id));
+				if (unused.length) lines.push(`Not selected: ${unused.map(c => `${c.sourceName} (${c.conditional})`).join(", ")}`);
+			}
+		}
+		return {check, lines};
+	}
+
+	getAttackRollReceipt ({
+		attack, attackBreakdown, attackType, mode, modeSources, flatRollModifier, exhaustionPenalty,
+		probe, appliedConditionalIds, appliedConditionals, bonusDice, localAdjustments = [],
+	}) {
+		if (attack.isSpell || attack.isSpellAttack || attack.sourceItem?._summonedSpell) return {};
+		const {
+			abilityResolution, effectiveAbility, proficiency, intrinsicLocal, total,
+			passiveFeatureContributions = [], activeStateContributions = [], externalItemContributions = [],
+		} = attackBreakdown || {};
+		const ability = abilityResolution?.ability;
+		const sources = [
+			{name: abilityResolution?.attribution || (ability && `${ability.toUpperCase()} modifier`), value: effectiveAbility},
+			{name: "Proficiency", value: proficiency},
+		];
+		if (intrinsicLocal) sources.push({name: "Weapon", value: intrinsicLocal});
+		sources.push(...passiveFeatureContributions, ...activeStateContributions, ...externalItemContributions);
+		// These handlers pay the picked rows, not the full re-aggregated attack pool.
+		const adjustments = appliedConditionals.filter(c => c.bonus).map(c => ({name: c.sourceName || c.name, value: c.bonus}));
+		const {lines} = this._explainD20({
+			key: attackType,
+			base: total,
+			sources,
+			adjustments: [...adjustments, ...localAdjustments],
+			effective: flatRollModifier,
+			exhaustionPenalty,
+			modeSources,
+			mode,
+			mergedAvailable: probe.conditionalsAvailable,
+			appliedConditionalIds,
+		});
+		for (const choice of appliedConditionals) {
+			if (choice.bonusDie && !bonusDice.modifierParts.some(part => part.id === choice.id)) {
+				lines.push(`${choice.sourceName || choice.name}: ${choice.bonusDie} was not rolled for this attack.`);
+			}
+		}
+		return {rollType: "ATTACK", explanation: `To hit: ${lines.join("\n")}`};
+	}
+
+	_previewSkillCheck (skillKey) {
+		const probe = this._getSkillCheckProbe(skillKey);
+		const resolved = this._resolveSkillCheck(probe, new Set());
+		const mode = CharacterSheetClassUtils.resolveD20Mode({stateAdvantage: resolved.effAdvantage, stateDisadvantage: resolved.effDisadvantage});
+		const preview = this._explainSkillCheck(probe, resolved, {mode});
+		if (preview.check.kind !== "check") return preview;
+		const dice = [
+			...this._state.getRollBonusDice(probe.checkType),
+			...this.constructor._mergeModifierDiceContributions(resolved.aggregated, resolved.checkAggregated, resolved.toolAggregated),
+		];
+		for (const die of dice) preview.lines.push(`${die.source}: ${die.sign < 0 ? "-" : "+"}${die.dice === "martial" ? "Martial Arts die" : die.dice}`);
+		return preview;
+	}
+
+	/**
+	 * @param {string} skillKey
+	 * @param {string} skillName
+	 * @param {MouseEvent|KeyboardEvent} [event]
+	 * @param {?string} [overrideAbility]
+	 * @param {object} [opts]
+	 * @param {?number} [opts.dc] When given, the result is annotated with success or failure and
+	 *   the outcome is returned — used by the crafting flows, which must branch on the result.
+	 * @returns {Promise<{total: number, roll: number, mode: string, isSuccess: ?boolean, isNat20: boolean, isNat1: boolean}>}
+	 */
+	async _rollSkillCheck (skillKey, skillName, event, overrideAbility = null, opts = {}) {
+		const probe = this._getSkillCheckProbe(skillKey, overrideAbility);
+		const {exhaustionPenalty, skillAbility, checkType, mergedAvailable} = probe;
 		let appliedConditionalIds = new Set();
 		let appliedConditionals = [];
 		if (mergedAvailable.length) {
@@ -20164,34 +21459,10 @@ class CharacterSheetPage {
 			appliedConditionalIds = picked.appliedConditionalIds;
 			appliedConditionals = picked.applied;
 		}
-		const aggregated = appliedConditionalIds.size
-			? this._state.aggregateModifiers(skillType, {appliedConditionalIds})
-			: skillProbe;
-		const checkAggregated = appliedConditionalIds.size
-			? this._state.aggregateModifiers(checkType, {appliedConditionalIds})
-			: checkProbe;
-		const toolAggregated = toolType
-			? (appliedConditionalIds.size
-				? this._state.aggregateModifiers(toolType, {appliedConditionalIds})
-				: toolProbe)
-			: null;
-
-		// Check for advantage/disadvantage from skill and check modifiers
-		const advState = this._state.getAdvantageState?.(`skill:${skillKey}`, {appliedConditionalIds, overrideAbility});
-		const hasAdvantage = advState?.advantage
-			|| aggregated.advantage
-			|| checkAggregated.advantage
-			|| toolAggregated?.advantage
-			|| this._state.hasToolSkillAdvantage?.(skillKey);
-		const hasDisadvantage = advState?.disadvantage || aggregated.disadvantage || checkAggregated.disadvantage || toolAggregated?.disadvantage;
-
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage});
-
-		// Effective adv/dis after combining state with event keys, for the title/label.
-		const evtAdv = !!(event && (/** @type {*} */ (event)).shiftKey);
-		const evtDis = !!(event && ((/** @type {*} */ (event)).ctrlKey || (/** @type {*} */ (event)).metaKey));
-		const effAdvantage = hasAdvantage || evtAdv;
-		const effDisadvantage = hasDisadvantage || evtDis;
+		const resolved = this._resolveSkillCheck(probe, appliedConditionalIds, event);
+		const {aggregated, checkAggregated, toolAggregated, effAdvantage, effDisadvantage, mod, flatModifier} = resolved;
+		const rollResult = this._rollD20({stateAdvantage: effAdvantage, stateDisadvantage: effDisadvantage});
+		const {lines} = this._explainSkillCheck(probe, resolved, {mode: rollResult.mode, dc: opts.dc, appliedConditionalIds});
 
 		// Apply minimum if set (take the highest minimum from skill and check modifiers)
 		let effectiveRoll = rollResult.roll;
@@ -20232,10 +21503,9 @@ class CharacterSheetPage {
 		});
 		effectiveRoll = fortune.effectiveRoll;
 
-		const toolFlatBonus = (toolAggregated?.bonus || 0) - (toolProbe?.bonus || 0);
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
-		const triggerTotal = effectiveRoll + mod + toolFlatBonus - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
-		const triggerBreakdown = `${this._formatD20BreakdownWithMinimum(rollResult, mod, exhaustionStr, minimumApplied ? minimumValue : (redCant.applied ? redCant.effectiveRoll : null))}${toolFlatBonus ? ` ${toolFlatBonus >= 0 ? "+" : "-"} ${Math.abs(toolFlatBonus)} (tool bonus)` : ""}`;
+		const triggerTotal = effectiveRoll + flatModifier + (rollResult.thelemar_critBonus || 0);
+		const triggerBreakdown = this._formatD20BreakdownWithMinimum(rollResult, mod, exhaustionStr, minimumApplied ? minimumValue : (redCant.applied ? redCant.effectiveRoll : null));
 		const triggeredFeatDie = await this._pRollTriggeredFeatDie({
 			trigger: "skillCheck",
 			context: {skill: skillKey, ability: skillAbility},
@@ -20248,7 +21518,7 @@ class CharacterSheetPage {
 				outcome: [redCant.note, fortune.note].filter(Boolean).join("\n"),
 			}),
 		});
-		const total = effectiveRoll + mod + toolFlatBonus - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
+		const total = effectiveRoll + flatModifier + (rollResult.thelemar_critBonus || 0);
 
 		// Buff dice (e.g. Guidance's 1d4) rolled into the total. Match against the
 		// underlying ability check so generic "check" buffs apply to skills.
@@ -20299,10 +21569,9 @@ class CharacterSheetPage {
 			resultNote = resultNote ? `${resultNote}\n${note}` : note;
 		}
 
-		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals);
-		if (appliedCondsStr) {
-			resultNote = resultNote ? `${resultNote}\n${appliedCondsStr}` : appliedCondsStr;
-		}
+		// A selection is evidence of the player's choice, not a second flat bonus.
+		const selected = this._formatAppliedConditionalsNote(appliedConditionals, {asSelection: true});
+		if (selected) resultNote = [resultNote, selected].filter(Boolean).join("\n");
 
 		// Against a DC, say plainly whether it landed. The crafting flows branch on this, and every
 		// other skill check gets the annotation for free when a caller supplies one.
@@ -20326,18 +21595,18 @@ class CharacterSheetPage {
 		const diceBonusStr = (stateDice ? ` ${stateDice.breakdownStr}` : "")
 			+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "")
 			+ (triggeredFeatDie ? ` + ${triggeredFeatDie.sourceName} 1${triggeredFeatDie.die}` : "");
-		const toolBonusStr = toolFlatBonus ? ` ${toolFlatBonus >= 0 ? "+" : "-"} ${Math.abs(toolFlatBonus)} (tool bonus)` : "";
 
 		// Show animated dice if enabled
 		await this.pAnimateD20(rollResult);
 
-		const skillBreakdown = this._formatD20BreakdownWithMinimum(rollResult, mod, exhaustionStr, minimumApplied ? minimumValue : (redCant.applied ? redCant.effectiveRoll : null)) + toolBonusStr + sourcesStr + diceBonusStr;
+		const skillBreakdown = triggerBreakdown + sourcesStr + diceBonusStr;
 		this._showDiceResult(
 			`${skillName}${abilityLabel} Check${this._getModeLabel(rollResult.mode)}${stateEffectStr}`,
 			totalWithDice,
 			skillBreakdown,
 			resultClass,
 			resultNote,
+			{rollType: "SKILL", explanation: lines.join("\n")},
 		);
 
 		// Tactical Mind (XPHB Fighter L2): skill checks are ability checks, so offer the
@@ -20490,20 +21759,21 @@ class CharacterSheetPage {
 	}
 
 	async _rollInitiative (event) {
-		const mod = this._state.getInitiative();
+		const probe = getInitiativeModifiers(this._state);
+		const picked = probe.conditionalsAvailable.length
+			? await this._pPickConditionalModifiers({rollLabel: "Initiative", conditionalsAvailable: probe.conditionalsAvailable})
+			: null;
+		if (picked?.cancelled) return;
+		const {mod, sources, aggregate} = getInitiativeRoll(this._state, event, probe, picked);
 		const exhaustionPenalty = this._getExhaustionPenalty();
-		// Initiative advantage/disadvantage from the modifier pipeline (custom items granting
-		// "advantage on initiative", Feral Instinct, active states, …). Previously dropped here —
-		// only the numeric bonus reached the roll (Bug #4). getInitiativeRollMode() resolves the
-		// cancel-aware adv/dis state; event keys still combine via _rollD20.
-		const initMode = this._state.getInitiativeRollMode?.() || {advantage: false, disadvantage: false};
-		const rollResult = this._rollD20({event, stateAdvantage: initMode.advantage, stateDisadvantage: initMode.disadvantage});
+		const rollResult = this._rollD20(sources);
 		const total = rollResult.roll + mod - exhaustionPenalty + (rollResult.thelemar_critBonus || 0);
 
 		// Buff dice (e.g. Gift of Alacrity's 1d8) rolled into the total.
 		const stateDice = this._rollStateDiceBonuses("initiative");
+		const modifierDice = this._rollModifierDiceBonuses(aggregate);
 		const maneuverBonus = this._combat?.consumeBattleMasterCheckBonus?.("initiative");
-		const totalWithDice = total + (stateDice ? stateDice.total : 0) + (maneuverBonus?.roll || 0);
+		const totalWithDice = total + (stateDice?.total || 0) + (modifierDice?.total || 0) + (maneuverBonus?.roll || 0);
 
 		// Thelemar crit visual cues
 		let resultClass = "";
@@ -20517,7 +21787,10 @@ class CharacterSheetPage {
 		}
 
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
+		const selected = this._formatAppliedConditionalsNote(picked?.applied);
+		if (selected) resultNote = [resultNote, selected].filter(Boolean).join("\n");
 		const diceBonusStr = (stateDice ? ` ${stateDice.breakdownStr}` : "")
+			+ (modifierDice ? ` ${modifierDice.breakdownStr}` : "")
 			+ (maneuverBonus ? ` + ${maneuverBonus.roll} [${maneuverBonus.name}]` : "");
 		await this.pAnimateD20(rollResult);
 		this._showDiceResult(
@@ -20564,7 +21837,8 @@ class CharacterSheetPage {
 
 		// Probe for conditional attack modifiers (e.g. "advantage on attacks
 		// against frightened creatures") and let the player opt in per roll.
-		const probe = this._state.aggregateModifiers(attackType);
+		const isWeaponAttack = isStandardWeaponAttack(attack, classification);
+		const probe = this._state.aggregateModifiers(attackType, {isWeaponAttack});
 		let appliedConditionalIds = new Set();
 		let appliedConditionals = [];
 		if (probe.conditionalsAvailable && probe.conditionalsAvailable.length) {
@@ -20577,7 +21851,7 @@ class CharacterSheetPage {
 			appliedConditionals = picked.applied;
 		}
 		const aggregated = appliedConditionalIds.size
-			? this._state.aggregateModifiers(attackType, {appliedConditionalIds})
+			? this._state.aggregateModifiers(attackType, {appliedConditionalIds, isWeaponAttack})
 			: probe;
 		const weaponId = attack.riteWeaponId || attack.id;
 		const weaponDamageTypes = this._state.getWeaponDamageTypeChoices?.(weaponId, attack.damageType) || [attack.damageType];
@@ -20593,21 +21867,30 @@ class CharacterSheetPage {
 		}
 		const bladesongEnded = this._state.endBladesongForWeaponAttack(attack);
 
-		// Check for advantage/disadvantage from active states + opted-in conditionals.
-		const hasAdvantage = this._state.hasAdvantageFromStatesForAttack(attack, attackType) || aggregated.advantage;
-		const hasDisadvantage = this._state.hasDisadvantageFromStates(attackType) || aggregated.disadvantage;
-
-		const rollResult = this._rollD20({event, stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage, isAttack: true});
+		const sources = getD20Sources(this._state, attackType, {event, attack, aggregate: aggregated, explain: true});
+		const {stateAdvantage: hasAdvantage, stateDisadvantage: hasDisadvantage} = sources;
+		const rollResult = this._rollD20({...sources, isAttack: true});
 		// Only add the opted-in conditional numeric bonus on top of the canonical
 		// standing total. This keeps roll-only choices outside the row projection.
 		const conditionalAttackBonus = appliedConditionals.reduce((acc, c) => acc + (c.bonus || 0), 0);
 		const attackBreakdown = this._state.getAttackBonusBreakdown?.(attack);
 		const standingAttackBonus = attackBreakdown?.total ?? 0;
-		const attackTotal = rollResult.roll + standingAttackBonus + conditionalAttackBonus - exhaustionPenalty;
-
-		// Buff dice (e.g. Bless's 1d4) rolled into the attack total.
-		const stateDice = this._rollStateDiceBonuses(attackType);
-		const attackTotalWithDice = attackTotal + (stateDice ? stateDice.total : 0);
+		const flatRollModifier = standingAttackBonus + conditionalAttackBonus - exhaustionPenalty;
+		const bonusDice = rollAttackBonusDice(this, attackType, isWeaponAttack ? appliedConditionals : []);
+		const attackTotalWithDice = rollResult.roll + flatRollModifier + bonusDice.total;
+		const receipt = this.getAttackRollReceipt({
+			attack,
+			attackBreakdown,
+			attackType,
+			mode: rollResult.mode,
+			modeSources: sources.modeSources,
+			flatRollModifier,
+			exhaustionPenalty,
+			probe,
+			appliedConditionalIds,
+			appliedConditionals,
+			bonusDice,
+		});
 
 		// Check for crit/fumble
 		let resultClass = "";
@@ -20621,7 +21904,7 @@ class CharacterSheetPage {
 			resultNote = "Critical Miss!";
 		}
 
-		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals);
+		const appliedCondsStr = this._formatAppliedConditionalsNote(appliedConditionals, {asSelection: !!receipt.explanation});
 		if (appliedCondsStr) {
 			resultNote = resultNote ? `${resultNote}\n${appliedCondsStr}` : appliedCondsStr;
 		}
@@ -20643,7 +21926,7 @@ class CharacterSheetPage {
 		const stateDamageStr = standingDamage?.state ? ` + ${standingDamage.state} (states)` : "";
 		const itemDamageStr = standingDamage?.item ? ` + ${standingDamage.item} (items)` : "";
 		const hybridDamageStr = standingDamage?.hybrid ? ` + ${standingDamage.hybrid} (hybrid)` : "";
-		const diceBonusStr = stateDice ? ` ${stateDice.breakdownStr}` : "";
+		const diceBonusStr = bonusDice.breakdownStr ? ` ${bonusDice.breakdownStr}` : "";
 
 		await this.pAnimateD20(rollResult);
 		this._showDiceResult(
@@ -20653,6 +21936,7 @@ class CharacterSheetPage {
 			 Damage: ${attack.damage} ${weaponDamageType || ""} = ${damageResult}${abilityDamageStr}${baseDamageStr}${featureDamageStr}${itemDamageStr}${stateDamageStr}${rageDamageStr}${hybridDamageStr}${totalBonusDamage ? ` → ${totalDamage}` : ""}`,
 			resultClass,
 			resultNote,
+			receipt,
 		);
 		if (bladesongEnded) {
 			this._renderCharacter();
@@ -20709,7 +21993,7 @@ class CharacterSheetPage {
 		}
 		// New object format — pure toast.
 		const breakdown = opts.subtitle || `1d20 (${opts.roll}) ${opts.modifier >= 0 ? "+" : ""}${opts.modifier}`;
-		if (opts.rollType != null) return this._showDiceResult(opts.title, opts.total, breakdown, opts.resultClass, opts.resultNote, {rollType: opts.rollType});
+		if (opts.rollType != null) return this._showDiceResult(opts.title, opts.total, breakdown, opts.resultClass, opts.resultNote, {rollType: opts.rollType, explanation: opts.explanation});
 		return this._showDiceResult(opts.title, opts.total, breakdown, opts.resultClass, opts.resultNote);
 	}
 
@@ -21526,15 +22810,16 @@ class CharacterSheetPage {
 		});
 	}
 
-	_showDiceResult (title, total, breakdown, resultClass = "", resultNote = "", {duration = 5000, rollType} = {}) {
+	_showDiceResult (title, total, breakdown, resultClass = "", resultNote = "", {duration = 5000, rollType, explanation = ""} = {}) {
 		// Log to roll history
-		this._rollHistory?.addRoll({title, total, breakdown, resultClass, resultNote, ...(rollType == null ? {} : {rollType})});
+		const historyNote = explanation ? [resultNote, explanation].filter(Boolean).join("\n") : resultNote;
+		this._rollHistory?.addRoll({title, total, breakdown, resultClass, resultNote: historyNote, ...(rollType == null ? {} : {rollType})});
 
 		// Remove existing result
 		this._dismissDiceResult(document.querySelector(".charsheet__dice-result"));
 
 		const totalClass = resultClass ? ` ${resultClass}` : "";
-		const noteHtml = resultNote ? `<div class="charsheet__dice-result-note">${resultNote}</div>` : "";
+		const noteHtml = resultNote ? `<div class="charsheet__dice-result-note">${explanation ? CharacterSheetClassUtils.escapeHtml(resultNote) : resultNote}</div>` : "";
 
 		const resultEl = e_({outer: `
 			<div class="charsheet__dice-result" role="status" aria-live="assertive">
@@ -21542,8 +22827,9 @@ class CharacterSheetPage {
 				<div class="charsheet__dice-result-header">${title}</div>
 				<div class="charsheet__dice-result-total${totalClass}">${total}</div>
 				<div class="charsheet__dice-result-body" tabindex="0" role="region" aria-label="Roll breakdown">
-					<div class="charsheet__dice-result-breakdown">${breakdown}</div>
+					<div class="charsheet__dice-result-breakdown">${rollType === "ATTACK" ? CharacterSheetClassUtils.escapeHtml(breakdown) : breakdown}</div>
 					${noteHtml}
+					${explanation ? `<div class="charsheet__dice-result-why">${CharacterSheetClassUtils.escapeHtml(explanation)}</div>` : ""}
 				</div>
 			</div>
 		`});
@@ -21713,53 +22999,74 @@ class CharacterSheetPage {
 		return lines.join("\n");
 	}
 
-	/**
-	 * Render AC breakdown popup content
-	 * @param {object} breakdown - Object from getAcBreakdown() with total and components
-	 */
+	_getAcExplanation () {
+		const total = this._state.getAc();
+		const breakdown = this._state.getAcBreakdown();
+		const unavailable = {total: Number.isFinite(total) ? total : "—", rows: []};
+		const matches = (rows, expected) => Array.isArray(rows) && !!rows.length
+			&& rows.every(row => Number.isFinite(row?.value) && typeof row.name === "string" && row.name.trim())
+			&& rows.reduce((n, row) => n + row.value, 0) === expected;
+		// A matching number alone cannot prove humanoid armor applies to a beast.
+		if (this._state.getWildShapeBeastData() || !Number.isFinite(total)
+			|| breakdown?.total !== total || !matches(breakdown.components, total)) return unavailable;
+
+		const rows = breakdown.components.filter(c => c.type !== "state");
+		const active = breakdown.components.find(c => c.type === "state");
+		if (active) {
+			if (!rows.length || !matches(active.sources, active.value)) return unavailable;
+			// This is a subtotal of today's other sources, not a prediction after expiry.
+			rows.push({type: "subtotal", name: "AC subtotal", value: total - active.value});
+			for (const source of active.sources) {
+				const rounds = source.roundsRemaining;
+				const timing = rounds == null ? null : `${rounds} round${rounds === 1 ? "" : "s"} left`;
+				const subtype = [source.isSpell ? "Spell" : "Active effect", timing].filter(Boolean).join(" · ");
+				rows.push({type: "state", name: source.name, value: source.value, icon: active.icon, subtype});
+			}
+		}
+		return {
+			total,
+			rows: rows.map(row => {
+				const isAmount = ["base", "armor", "spell", "subtotal"].includes(row.type);
+				return {...row, display: isAmount ? `${row.value}` : this._formatMod(row.value)};
+			}),
+		};
+	}
+
+	_getAcRowsHtml (rows, {modal = false} = {}) {
+		const prefix = modal ? "charsheet__ac-modal-item" : "charsheet__ac-breakdown";
+		const item = modal ? prefix : `${prefix}-item`;
+		if (!rows.length) return `<div class="${item}">AC breakdown unavailable.</div>`;
+		const esc = CharacterSheetClassUtils.escapeHtml;
+		return rows.map(row => {
+			const tone = row.display.startsWith("+") ? "positive" : row.value < 0 ? "negative" : null;
+			const subtype = row.subtype ? ` <span class="${prefix}-subtype">(${esc(row.subtype)})</span>` : "";
+			return `<div class="${item}">
+				<span class="${prefix}-name ve-min-w-0">
+					${row.icon ? `<span class="${prefix}-icon" aria-hidden="true">${esc(row.icon)}</span>` : ""}
+					<span style="overflow-wrap: anywhere">${esc(row.name)}${subtype}</span>
+				</span>
+				<span class="${prefix}-value${tone ? ` ${prefix}-value--${tone}` : ""}">${esc(row.display)}</span>
+			</div>`;
+		}).join("");
+	}
+
 	_renderAcBreakdown (breakdown) {
 		const container = document.getElementById("charsheet-ac-breakdown");
-		container.innerHTML = "";
-
-		if (!breakdown.components.length) {
-			container.innerHTML = `<div class="charsheet__ac-breakdown-item"><span>Base AC</span><span>10</span></div>`;
-			return;
-		}
-
-		breakdown.components.forEach(comp => {
-			const valueClass = comp.value > 0 && comp.type !== "base" && comp.type !== "armor" ? "charsheet__ac-breakdown-value--positive"
-				: comp.value < 0 ? "charsheet__ac-breakdown-value--negative" : "";
-			const displayValue = comp.type === "base" || comp.type === "armor" ? comp.value : this._formatMod(comp.value);
-			const subtypeHtml = comp.subtype ? `<span class="charsheet__ac-breakdown-subtype">(${comp.subtype})</span>` : "";
-
-			container.insertAdjacentHTML("beforeend", `
-				<div class="charsheet__ac-breakdown-item">
-					<span class="charsheet__ac-breakdown-name">
-						<span class="charsheet__ac-breakdown-icon">${comp.icon || ""}</span>
-						${comp.name}${subtypeHtml}
-					</span>
-					<span class="charsheet__ac-breakdown-value ${valueClass}">${displayValue}</span>
-				</div>
-			`);
-		});
-
-		// Add total line
-		container.insertAdjacentHTML("beforeend", `
+		container.innerHTML = `${this._getAcRowsHtml(breakdown.rows)}
 			<div class="charsheet__ac-breakdown-item charsheet__ac-breakdown-item--total">
 				<span class="charsheet__ac-breakdown-name">
 					<span class="charsheet__ac-breakdown-icon">🛡️</span>
-					Total AC
+					Current AC
 				</span>
 				<span class="charsheet__ac-breakdown-value charsheet__ac-breakdown-value--total">${breakdown.total}</span>
-			</div>
-		`);
+			</div>`;
 	}
 
 	/**
 	 * Show AC breakdown in a modal dialog
 	 */
 	async _showAcBreakdownModal () {
-		const breakdown = this._state.getAcBreakdown();
+		const breakdown = this._getAcExplanation();
 
 		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
 			title: "🛡️ Armor Class Breakdown",
@@ -21772,55 +23079,29 @@ class CharacterSheetPage {
 		const acDisplay = e_({outer: `
 			<div class="charsheet__ac-modal-total">
 				<div class="charsheet__ac-modal-total-value">${breakdown.total}</div>
-				<div class="charsheet__ac-modal-total-label">Total AC</div>
+				<div class="charsheet__ac-modal-total-label">Current AC</div>
 			</div>
 		`}); contentEl.append(acDisplay);
 
 		// Breakdown list
 		const breakdownList = e_({outer: `<div class="charsheet__ac-modal-breakdown"></div>`}); contentEl.append(breakdownList);
 
-		if (!breakdown.components.length) {
-			breakdownList.insertAdjacentHTML("beforeend", `
-				<div class="charsheet__ac-modal-item">
-					<span class="charsheet__ac-modal-item-name">
-						<span class="charsheet__ac-modal-item-icon">🧍</span>
-						Base AC (Unarmored)
-					</span>
-					<span class="charsheet__ac-modal-item-value">10</span>
-				</div>
-			`);
-		} else {
-			breakdown.components.forEach(comp => {
-				const valueClass = comp.value > 0 && comp.type !== "base" && comp.type !== "armor" ? "charsheet__ac-modal-item-value--positive"
-					: comp.value < 0 ? "charsheet__ac-modal-item-value--negative" : "";
-				const displayValue = comp.type === "base" || comp.type === "armor" ? comp.value : this._formatMod(comp.value);
-				const subtypeHtml = comp.subtype ? `<span class="charsheet__ac-modal-item-subtype">(${comp.subtype})</span>` : "";
-
-				breakdownList.insertAdjacentHTML("beforeend", `
-					<div class="charsheet__ac-modal-item">
-						<span class="charsheet__ac-modal-item-name">
-							<span class="charsheet__ac-modal-item-icon">${comp.icon || "📦"}</span>
-							${comp.name}${subtypeHtml}
-						</span>
-						<span class="charsheet__ac-modal-item-value ${valueClass}">${displayValue}</span>
-					</div>
-				`);
-			});
-		}
+		breakdownList.innerHTML = this._getAcRowsHtml(breakdown.rows, {modal: true});
 
 		// Additional info
-		const equippedArmor = this._state.getItems().find(i => i.equipped && i._isArmor);
-		const equippedShield = this._state.getItems().find(i => i.equipped && i._isShield);
+		const items = this._state.getItems();
+		const equippedArmor = items.find(i => i.equipped && i._isArmor);
+		const equippedShield = items.find(i => i.equipped && i._isShield);
 
 		if (equippedArmor || equippedShield) {
 			const equipment = e_({outer: `<div class="charsheet__ac-modal-equipment"></div>`}); contentEl.append(equipment);
 			equipment.insertAdjacentHTML("beforeend", `<div class="charsheet__ac-modal-equipment-title">⚔️ Equipped Protection</div>`);
 
 			if (equippedArmor) {
-				equipment.insertAdjacentHTML("beforeend", `<div class="charsheet__ac-modal-equipment-item">🛡️ ${equippedArmor.name}</div>`);
+				equipment.insertAdjacentHTML("beforeend", `<div class="charsheet__ac-modal-equipment-item">🛡️ ${CharacterSheetClassUtils.escapeHtml(equippedArmor.name)}</div>`);
 			}
 			if (equippedShield) {
-				equipment.insertAdjacentHTML("beforeend", `<div class="charsheet__ac-modal-equipment-item">🔰 ${equippedShield.name}</div>`);
+				equipment.insertAdjacentHTML("beforeend", `<div class="charsheet__ac-modal-equipment-item">🔰 ${CharacterSheetClassUtils.escapeHtml(equippedShield.name)}</div>`);
 			}
 		}
 
@@ -22176,9 +23457,10 @@ class CharacterSheetPage {
 		try {
 			const state = this.getState();
 			const modStats = state?.getModifiedSpellStats?.(spellData);
-			// Read rarity/legality subschools from the character-spell when present
-			// (allows future override), otherwise from the canonical spell data —
-			// which is where the picker hover originates (Bug 7 Phase 5 fix).
+			// Resolve before choosing the custom hover, including callers which
+			// pass raw saved spells rather than the spell-list projection.
+			characterSpell = this._spells?.applyThelemarSpellRarity([characterSpell || spellData])[0]
+				|| characterSpell;
 			const subschools = characterSpell?.subschools || spellData?.subschools || [];
 			const hasCharsheetMods = modStats?.range?.changed || modStats?.duration?.changed
 				|| modStats?.notes?.length
@@ -22292,9 +23574,8 @@ class CharacterSheetPage {
 			htmlPtDuration += ` <span style="color: #10b981; font-weight: 600;">(${modStats.duration.modified})</span>`;
 		}
 
-		// Thelemar rarity/legality badges — fall back to spellData.subschools when
-		// characterSpell isn't available yet (e.g. in pickers, before the spell
-		// is added to the character). Bug 7 Phase 5 fix.
+		// getSpellHoverLink supplies the current metadata projection; direct
+		// callers without a character record can use the raw catalog tags.
 		let htmlPtRarity = "";
 		const subschools = characterSpell?.subschools || spellData?.subschools || [];
 		const rarity = subschools.find(s => s.startsWith("rarity:"))?.replace("rarity:", "");
@@ -22567,12 +23848,13 @@ class CharacterSheetPage {
 
 	// #region Settings Modal
 	async _showSettingsModal () {
+		let hasCharacterChanges = false;
 		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
 			title: "⚙️ Sheet Settings",
 			isMinHeight0: true,
 			isWidth100: true,
 			cbClose: () => {
-				this._saveCurrentCharacter();
+				if (hasCharacterChanges) this._saveCurrentCharacter();
 			},
 		});
 
@@ -22889,6 +24171,19 @@ class CharacterSheetPage {
 		// Build modal content
 		const settingsContent = ee`<div class="charsheet__settings-modal">
 			<div class="charsheet__settings-section">
+				<div class="charsheet__settings-section-title">This browser</div>
+				<div class="charsheet__settings-option charsheet__settings-option--checkbox">
+					<label class="charsheet__settings-checkbox-label">
+						<input type="checkbox" id="settings-reopen-last">
+						<span class="charsheet__settings-checkbox-text">
+							<span class="charsheet__settings-checkbox-title">Reopen my last character</span>
+							<span class="charsheet__settings-checkbox-desc">Turn off to start with the character chooser. Direct links still open the linked character.</span>
+						</span>
+					</label>
+				</div>
+			</div>
+
+			<div class="charsheet__settings-section">
 				<div class="charsheet__settings-section-title">📚 Source Filter</div>
 				<p class="charsheet__settings-section-intro">Select which sources to use when adding races, classes, spells, items, etc. Uncheck sources to exclude them from selection lists.</p>
 				${quickButtons}
@@ -22942,9 +24237,38 @@ class CharacterSheetPage {
 			</div>
 		</div>`;
 		modalInner.append(settingsContent);
+		const publicBooks = BrewUtil2?.getPublicBookCacheStatus?.();
+		if (publicBooks) {
+			const saved = publicBooks.bytes ? `Saved public books: ${Parser.bytesToHumanReadable(publicBooks.bytes)}.` : "The sheet saves public books after a successful load.";
+			const summary = e_({tag: "p", clazz: "charsheet__settings-section-intro", attrs: {role: "status"}, txt: `${saved} Clearing them keeps characters, installed books and this open sheet.`});
+			const clear = e_({
+				tag: "button",
+				clazz: "ve-btn ve-btn-default",
+				txt: "Clear public book cache",
+				attrs: {type: "button"},
+				style: "min-height: 44px;",
+				click: async () => {
+					clear.disabled = true;
+					const {phase} = await BrewUtil2.pClearPublicBookCache();
+					summary.textContent = phase === "cleared"
+						? "Public books cleared. The sheet will download them next time."
+						: "Could not clear public books. Check browser storage and retry.";
+					clear.disabled = phase === "cleared";
+				},
+			});
+			settingsContent.querySelector(".charsheet__settings-section").append(summary, clear);
+		}
+		const reopen = modalInner.querySelector("#settings-reopen-last");
+		this._bindReopenPreference(reopen);
+		settingsContent.addEventListener("change", event => {
+			if (event.target !== reopen) hasCharacterChanges = true;
+		});
+		quickButtons.addEventListener("click", event => {
+			if (event.target.closest("button")) hasCharacterChanges = true;
+		});
 
 		// Priority source handler
-		modalInner.querySelector("#settings-priority-source").addEventListener("change", (e) => {
+		modalInner.querySelector("#settings-priority-source")?.addEventListener("change", (e) => {
 			const value = (/** @type {*} */ (e.target)).value;
 			this._state.setPrioritySources(value ? [value] : null);
 		});
@@ -22990,7 +24314,7 @@ class CharacterSheetPage {
 		});
 
 		// Homebrew only button handler
-		modalInner.querySelector("#settings-source-homebrew").addEventListener("click", () => {
+		modalInner.querySelector("#settings-source-homebrew")?.addEventListener("click", () => {
 			[...modalInner.querySelectorAll(".source-checkbox")].forEach((el) => {
 				const src = el.value;
 				const isHomebrew = BrewUtil2.hasSourceJson(src) || PrereleaseUtil.hasSourceJson(src);
@@ -23359,10 +24683,10 @@ class CharacterSheetPage {
 	 *
 	 * @returns {Array} Fully prepared spell array
 	 */
-	getFilteredSpellData () {
+	getFilteredSpellData ({state = this._state} = {}) {
 		const all = this._spellsData || [];
 		const filtered = this.filterByAllowedSources(all);
-		const augmented = this._augmentSpellPoolWithSubclassGrants(filtered, all);
+		const augmented = this._augmentSpellPoolWithSubclassGrants(filtered, all, state);
 		if (this._spells) return this._spells.applyThelemarSpellRarity(augmented);
 		return augmented;
 	}
@@ -23375,13 +24699,13 @@ class CharacterSheetPage {
 	 * @param {Array} all - Full unfiltered pool
 	 * @returns {Array}
 	 */
-	_augmentSpellPoolWithSubclassGrants (filtered, all) {
+	_augmentSpellPoolWithSubclassGrants (filtered, all, state = this._state) {
 		if (!Array.isArray(all) || !all.length) return filtered;
 		// Skip the walk entirely when no source filter is active — `filtered === all`.
 		if (filtered === all || filtered.length === all.length) return filtered;
 
 		let classes;
-		try { classes = this._state?.getClasses?.() || []; } catch (e) { classes = []; }
+		try { classes = state?.getClasses?.() || []; } catch (e) { classes = []; }
 		if (!classes.length) return filtered;
 
 		// Collect (subclass, subclassChoice, additionalClassNames) tuples for every class.
@@ -23391,7 +24715,7 @@ class CharacterSheetPage {
 			const classData = (this._classes || []).find(c => c.name === cls.name && c.source === cls.source);
 			const subclass = CharacterSheetClassUtils.resolveFullSubclass(cls.subclass, classData);
 			if (!subclass) continue;
-			const subclassChoice = cls.subclassChoice || this._state.getSubclassChoice?.(cls.name) || null;
+			const subclassChoice = cls.subclassChoice || state.getSubclassChoice?.(cls.name) || null;
 			const additionalClassNames = CharacterSheetClassUtils.getAdditionalSpellListClasses({
 				className: cls.name,
 				subclass,
@@ -24182,12 +25506,26 @@ class CharacterSheetPage {
 	getDraconicResonances () { return this._draconicResonancesData; }
 	getMaterialsModule () { return this._materials; }
 
+	async _pLoadCraftingData ({isMaterialsOnly = false} = {}) {
+		const url = isMaterialsOnly ? `${Renderer.get().baseUrl}data/generated/gendata-item-materials.json` : DataUtil.craftingMaterial.getDataUrl();
+		// Keep loadJSON's entity metadata, but let the sheet report failures without a deferred global throw.
+		const data = await DataUtil.loadRawJSON(url, {isSilent: true});
+		const shared = ["itemMaterial", "draconicResonance"];
+		for (const prop of isMaterialsOnly ? shared : [...shared, "craftingMaterial", "craftingRecipe", "craftingRule"]) {
+			const entries = data?.[prop];
+			if (!Array.isArray(entries) || !entries.length || entries.some(it => !it?.name || !it.source)) throw new Error(`Missing or invalid ${prop} in ${url}`);
+		}
+		await DataUtil.pDoMetaMerge(url, data);
+		if (!isMaterialsOnly && this._siteItemMaterials && shared.some(prop => !CollectionUtil.deepEquals(data[prop], this._siteItemMaterials[prop]))) {
+			throw new Error("Crafting data and item materials are from different versions. Reload the sheet to retry.");
+		}
+		return data;
+	}
+
 	/**
 	 * Fetch the crafting catalog (materials, craftables, rules) on first use.
 	 *
-	 * `data/crafting.json` is ~2.5 MB — an order of magnitude larger than anything else the sheet
-	 * loads — and most characters never harvest or craft, so it stays out of the initial
-	 * `Promise.all` and is fetched when a crafting surface first asks for it. The promise is
+	 * Startup only needs the generated item materials and resonances. The full catalog promise is
 	 * cached, so concurrent callers share one request and a failed load is not retried in a loop.
 	 *
 	 * Indexes are built once, here, and handed to the state so every crafting surface reads the
@@ -24200,12 +25538,12 @@ class CharacterSheetPage {
 
 		this._pCraftingCatalog = (async () => {
 			try {
-				const json = await DataUtil.loadJSON(`${Renderer.get().baseUrl}data/crafting.json`);
+				const json = await this._pLoadCraftingData();
 				this._state.setCraftingCatalog(this.constructor._getCraftingCatalogWithBrew(json, this._craftingMaterialsBrewData));
 				this._installCraftingResultItems(this._state.getCraftingCatalog());
 				return this._state.getCraftingCatalog();
 			} catch (e) {
-				// Non-fatal: the crafting surfaces show an empty state rather than breaking the sheet
+				// The crafting surfaces notify the player; the rest of the sheet remains usable.
 				// eslint-disable-next-line no-console
 				console.warn("[CharSheet] Failed to load the crafting catalog:", e);
 				return null;
@@ -25754,6 +27092,9 @@ class CharacterSheetPage {
 			// setClassFeatureCatalog — reconcileClassFeatures above ran before the catalog
 			// was resolved, so its backfill had only empty stubs to copy from. Idempotent.
 			this._state.reconcileSubclassFeatureEntries();
+			// Overview paints before Combat. Initialize the feature-owned counters
+			// here, not as a side effect of first reading Combat's synthetic pips.
+			if (this._state.getClassLevel("Fighter")) this._state.ensureFighterFeatureUses();
 			// Repair manually-learned combat methods whose entity markers were lost so they
 			// resurface in getCombatMethods. Catalog-gated + idempotent; runs here (the
 			// post-catalog reconcile path) because the load-time effect apply happens before
@@ -26579,7 +27920,7 @@ class CharacterSheetPage {
 		abilityEl.addEventListener("change", renderAction);
 		skillEl.addEventListener("change", renderAction);
 		formEl.querySelector("#tool-check-cancel").addEventListener("click", () => doClose());
-		rollBtn.addEventListener("click", async () => {
+		rollBtn.addEventListener("click", async event => {
 			const tool = getTool();
 			const skill = skills.find(it => it.key === skillEl.value) || null;
 			if (!abilityEl.value) {
@@ -26588,7 +27929,7 @@ class CharacterSheetPage {
 			}
 			if (!skill) {
 				doClose();
-				await this._rollToolCheck({toolName: tool.name, ability: abilityEl.value});
+				await this._rollToolCheck({toolName: tool.name, ability: abilityEl.value, event});
 				return;
 			}
 			const customName = `${tool.name} + ${skill.name}`;
@@ -26617,7 +27958,7 @@ class CharacterSheetPage {
 				await this._saveCurrentCharacter();
 			}
 			doClose();
-			await this._rollSkillCheck(customKey, customName, null);
+			await this._rollSkillCheck(customKey, customName, event);
 		});
 		renderTool();
 		toolEl.focus();
@@ -27457,6 +28798,9 @@ class CharacterSheetPage {
 	// #endregion
 }
 
+// Opt in before navigation's load listener starts both shared loaders.
+BrewUtil2?.enablePublicBookCache?.();
+
 // Initialize on page load
 window.addEventListener("load", async () => {
 	try {
@@ -27467,7 +28811,7 @@ window.addEventListener("load", async () => {
 		ExcludeUtil.pInitialise().then(null); // don't await, as this is only used for search
 
 		const charSheet = new CharacterSheetPage();
-		await charSheet.pInit();
+		if (await charSheet.pInit() === false) return;
 
 		(/** @type {*} */ (window)).charSheet = charSheet; // For debugging
 		// One-word console shortcut for spawning test characters:

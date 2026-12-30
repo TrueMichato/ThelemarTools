@@ -8,6 +8,8 @@ import {
 import {getEncounterResourceDefaults} from "./encounterworkspace-resources.js";
 import {getEncounterMonsterXp} from "./encounterworkspace-assessment.js";
 import {getEncounterAbilityMod} from "./encounterworkspace-rollbreakdown.js";
+import {getEncounterMinionTurnDisposition} from "./encounterworkspace-minion-rulings.js";
+import {getPresentPartyMembers, isPartyMemberPresent} from "../partytracker/partytracker-roster.js";
 
 /**
  * Party members, the combat summary / XP award, and "Apply CR".
@@ -188,9 +190,9 @@ const isNum = value => typeof value === "number" && Number.isFinite(value);
 /** The `party.characterId` a roster character maps to: its Character Sheet id, else `pt:<roster id>`, else null. */
 export function getEncounterRosterCharacterId (rosterCharacter) {
 	const sheetId = rosterCharacter?.characterSheetId;
-	if (typeof sheetId === "string" && sheetId) return sheetId;
+	if (typeof sheetId === "string" && sheetId.trim()) return sheetId;
 	const id = rosterCharacter?.id;
-	return (typeof id === "string" || isNum(id)) && `${id}` ? `${ENCOUNTER_ROSTER_ID_PREFIX}${id}` : null;
+	return (typeof id === "string" || isNum(id)) && `${id}`.trim() ? `${ENCOUNTER_ROSTER_ID_PREFIX}${id}` : null;
 }
 
 /** Total class level of a roster character, or null when it lists no levelled class. */
@@ -201,11 +203,11 @@ function getRosterLevel (rosterCharacter) {
 }
 
 /**
- * Encounter stats (the shape `withEncounterPartyMembers` takes) from one roster character. The roster's numbers are
- * the Party Tracker's own, so nothing is estimated; a field the roster lacks falls back to `ENCOUNTER_PARTY_DEFAULTS`
+ * Encounter stats (the shape `withEncounterPartyMembers` takes) from one roster character. Only an explicit
+ * estimate is flagged; older rosters don't establish accuracy. A missing field falls back to `ENCOUNTER_PARTY_DEFAULTS`
  * (temp HP: 0) and is listed in `missing`. A roster without `initiativeBonus` (written before it was added) uses the
  * Dex modifier.
- * Returns {characterId, name, level, classLine, ac, hpMax, hpCurrent, hpTemp, speed, initBonus, passive, missing}.
+ * Returns {characterId, name, level, classLine, ac, hpMax, hpCurrent, hpTemp, speed, initBonus, passive, isEstimated, missing}.
  */
 export function getEncounterPartyStatsFromRoster (rosterCharacter) {
 	const rc = rosterCharacter && typeof rosterCharacter === "object" ? rosterCharacter : {};
@@ -228,15 +230,36 @@ export function getEncounterPartyStatsFromRoster (rosterCharacter) {
 		speed: Math.max(0, pick("speed", rc.speed?.walk)),
 		initBonus: pick("initBonus", isNum(rc.initiativeBonus) ? rc.initiativeBonus : rc.abilityMods?.dex),
 		passive: pick("passive", rc.passives?.perception),
+		isEstimated: rc.importStatus === "estimated",
 		missing,
 	};
 }
 
 /** Every roster character as encounter stats (empty for no roster). */
 export function getEncounterPartyFromRoster (envelope) {
-	return (Array.isArray(envelope?.characters) ? envelope.characters : [])
+	return getPresentPartyMembers(Array.isArray(envelope?.characters) ? envelope.characters : [])
 		.filter(it => it && typeof it === "object")
 		.map(getEncounterPartyStatsFromRoster);
+}
+
+/** Only explicit, unique roster links can exclude an existing snapshot. Missing/unlinked members stay in the fight. */
+export function getEncounterAbsentIds (state, envelope) {
+	const members = new Map();
+	for (const member of envelope?.characters || []) {
+		const id = getEncounterRosterCharacterId(member);
+		if (id) members.set(id, members.has(id) ? null : member);
+	}
+	return new Set(state.instances.filter(instance => instance.kind === "party"
+		&& instance.party?.characterId
+		&& !isPartyMemberPresent(members.get(instance.party.characterId))).map(instance => instance.id));
+}
+
+/** Read-only live participation view. Never persist this projection: snapshots, HP, selection and logs remain saved. */
+export function getEncounterPresentState (state, envelope) {
+	const absent = getEncounterAbsentIds(state, envelope);
+	if (!absent.size) return state;
+	const groups = state.groups.map(group => ({...group, memberIds: group.memberIds.filter(id => !absent.has(id))})).filter(group => group.memberIds.length);
+	return {...state, instances: state.instances.filter(instance => !absent.has(instance.id)), groups};
 }
 
 /** Map characterId → level for the difficulty rating, for roster characters with a levelled class. */
@@ -258,57 +281,88 @@ export function getEncounterRosterAgeText (updatedAt, {now = Date.now()} = {}) {
 	return `${days} day${days === 1 ? "" : "s"} ago`;
 }
 
-/**
- * "Refresh from Party Tracker": copy current HP, max HP, temp HP and AC from the roster onto the party members it
- * matches (by `party.characterId`). Fields the roster lacks are left alone, and nothing else — initiative, conditions,
- * death saves, effects, the turn — is touched.
- * Returns {state, updated: [{id, name, changes: [{key, before, after}]}]}.
- */
+/** Keep the roster values before limits, not the defaults used when adding a new character. */
+function getRefreshMember (raw) {
+	const {characterId, name, classLine, isEstimated} = getEncounterPartyStatsFromRoster(raw);
+	const read = value => isNum(value) && Number.isSafeInteger(Math.trunc(value)) ? Math.trunc(value) : null;
+	const max = read(raw.hp?.max);
+	return {
+		characterId,
+		rosterId: raw.id,
+		name,
+		classLine,
+		isEstimated,
+		values: {
+			hpCurrent: read(raw.hp?.current),
+			hpMax: max >= 1 ? max : null,
+			hpTemp: read(raw.hp?.temp),
+			ac: read(raw.ac),
+		},
+	};
+}
+
+/** Preview and apply use this same projection. Only unique links on both sides can change the fight. */
 export function withEncounterPartyRefreshedFromRoster (state, envelope) {
-	const byCharacterId = new Map();
-	for (const raw of Array.isArray(envelope?.characters) ? envelope.characters : []) {
-		if (!raw || typeof raw !== "object") continue;
-		const stats = getEncounterPartyStatsFromRoster(raw);
-		if (stats.characterId) byCharacterId.set(stats.characterId, {stats, rawCurrent: raw.hp?.current});
+	const members = (Array.isArray(envelope?.characters) ? envelope.characters : [])
+		.filter(it => it && typeof it === "object" && isPartyMemberPresent(it))
+		.map(getRefreshMember);
+	const party = state.instances.filter(it => it.kind === "party");
+	const ambiguous = new Set();
+	const index = (rows, key) => {
+		const out = new Map();
+		for (const row of rows) {
+			const id = key(row);
+			if (!id) continue;
+			if (out.has(id)) ambiguous.add(id);
+			out.set(id, row);
+		}
+		return out;
+	};
+	const roster = index(members, it => it.characterId);
+	const fight = index(party, it => it.party.characterId);
+	for (const member of members) {
+		member.fightId = fight.get(member.characterId)?.id ?? null;
+		member.isAmbiguous = ambiguous.has(member.characterId);
 	}
+	const disconnected = party.filter(it => !roster.has(it.party.characterId)).map(it => it.label || it.monster.name);
 	const updated = [];
 	const instances = state.instances.map(inst => {
-		const match = inst.kind === "party" && inst.party?.characterId ? byCharacterId.get(inst.party.characterId) : null;
-		if (!match) return inst;
-		const {stats, rawCurrent} = match;
-		const has = key => !stats.missing.includes(key);
-		const max = has("hpMax") ? stats.hpMax : inst.hp.max;
-		// Without a roster max, a roster current HP still applies, clamped to the encounter's max.
-		const current = stats.hpCurrent ?? (isNum(rawCurrent) ? Math.trunc(rawCurrent) : inst.hp.current ?? max);
-		const hp = {
-			max,
-			current: Math.max(0, Math.min(current, max)),
-			temp: has("hpTemp") ? stats.hpTemp : inst.hp.temp ?? 0,
-		};
-		const ac = has("ac") ? stats.ac : inst.party.ac;
+		const match = inst.kind === "party" && roster.get(inst.party.characterId);
+		if (!match || match.isAmbiguous) return inst;
+		const {hpCurrent, hpMax, hpTemp, ac: rosterAc} = match.values;
+		const max = hpMax ?? inst.hp.max;
+		let current = hpCurrent ?? inst.hp.current;
+		// A lower maximum can cap the fight's HP even without a roster current. Never fill an unknown HP.
+		const isNewCap = hpMax != null && (inst.hp.max == null || hpMax < inst.hp.max);
+		if (current != null && (hpCurrent != null || isNewCap)) current = Math.max(0, Math.min(current, max ?? Infinity));
+		const temp = hpTemp == null ? inst.hp.temp : Math.max(0, hpTemp);
+		const ac = rosterAc ?? inst.party.ac;
+		match.isLimited = (hpCurrent ?? inst.hp.current) !== current || (hpTemp ?? inst.hp.temp) !== temp;
 		const changes = [
-			["hpCurrent", inst.hp.current, hp.current],
-			["hpMax", inst.hp.max, hp.max],
-			["hpTemp", inst.hp.temp ?? 0, hp.temp],
+			["hpCurrent", inst.hp.current, current],
+			["hpMax", inst.hp.max, max],
+			["hpTemp", inst.hp.temp, temp],
 			["ac", inst.party.ac, ac],
 		].filter(([, before, after]) => before !== after).map(([key, before, after]) => ({key, before, after}));
 		if (!changes.length) return inst;
 		updated.push({id: inst.id, name: inst.label || inst.monster.name, changes});
-		const party = {...inst.party, ac};
 		return {
 			...inst,
-			party,
-			monster: getEncounterPartyMonster({name: inst.monster.name, ac, hpMax: max, speed: party.speed, initBonus: party.initBonus}),
-			hp: {...inst.hp, ...hp},
+			party: {...inst.party, ac},
+			monster: {
+				...inst.monster,
+				...(ac !== inst.party.ac ? {ac: [ac]} : {}),
+				...(max !== inst.hp.max ? {hp: {...inst.monster.hp, average: max, formula: String(max)}} : {}),
+			},
+			hp: {...inst.hp, max, current, temp},
 		};
 	});
-	if (!updated.length) return {state, updated};
-	return {state: EncounterWorkspaceState.validate({...state, instances}), updated};
+	return {state: updated.length ? EncounterWorkspaceState.validate({...state, instances}) : state, updated, members, disconnected};
 }
 
 /* ----- Combat summary / XP ----- */
 
-export const getEncounterIsDefeated = instance => !!instance.defeated || (instance.kind !== "party" && instance.hp?.max != null && instance.hp.current === 0);
+export const getEncounterIsDefeated = instance => !!instance.defeated || (instance.kind !== "party" && instance.hp?.max != null && instance.hp.current === 0 && !getEncounterMinionTurnDisposition(instance).canActAtZero);
 
 /**
  * Mockup combatSummary: {name, rounds, defeated: [{id, label, xp}], remaining: [label], xp, unratedCount,

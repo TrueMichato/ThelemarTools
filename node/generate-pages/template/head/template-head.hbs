@@ -14,7 +14,7 @@
 {{#if isFontAwesome}}	<link rel="stylesheet" href="css/fontawesome.css">
 {{/if}}
 	<link rel="stylesheet" href="css/main.css">
-{{#each stylesheets}}	<link rel="stylesheet" href="css/{{this}}.css">
+{{#each stylesheets}}	<link rel="stylesheet" href="css/{{this}}.css{{../assetQuery}}">
 {{/each}}
 
 	<!-- Favicons -->
@@ -50,6 +50,11 @@
 	<!-- OpenSearch -->
 	<link rel="search" href="open-search.xml" title="Search ThelemarTools" type="application/opensearchdescription+xml">
 
+{{#if importMap}}
+	<script type="importmap">
+{{{importMap}}}
+	</script>
+{{/if}}
 	<script type="text/javascript" src="sw-injector.js"></script>
 
 	<script blocking="render" type="module" src="js/styleswitch.js"></script>
@@ -57,7 +62,7 @@
 
 	<meta http-equiv="refresh" content="0; URL={{redirectHref}}"/>
 {{else}}
-	<script type="text/javascript" src="js/navigation.js"></script>
+	<script type="text/javascript" src="js/navigation.js{{assetQuery}}"></script>
 	<script type="module" src="js/browsercheck.js"></script>
 {{/if}}
 </head>

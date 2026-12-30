@@ -6,7 +6,7 @@ Source of truth: `js/journeytracker/journeytracker-party.js` (party adapter), `j
 
 ## The Party Roster Contract
 
-The Party Tracker page (`partytracker.html`) **writes** a roster and the Journey Tracker **reads** it. The two pages share nothing else. The Encounter Workspace is another reader of the same roster. The full contract, including the writer's rules and every reader, is in [Roster & store](../partytracker/05-roster-and-store.md).
+The Party Tracker page (`partytracker.html`) **writes** a roster and the Journey Tracker **reads** it. The two pages share nothing else. The Encounter Workspace is another reader of the same roster. The full contract, including the writer's rules and every reader, is in [Roster & store](../partytracker/05-roster-and-store.md). A [site restore](../partytracker/05-roster-and-store.md#restoring-a-site-backup) that removes a tracked party sends the same clear as a saved empty party; it never imports a roster from the file.
 
 | | |
 |---|---|
@@ -25,29 +25,46 @@ The page does not implement this transport itself. It reads the roster through t
 | Roster field | Becomes | Used for |
 |---|---|---|
 | `id`, `name` (required — characters without them are skipped) | `id`, `name`, `short`, `initials` | Tokens, labels |
+| `isPresent` | Adapter eligibility + absent IDs | Only `false` excludes future participation; old rosters default present |
 | `classes[{name, source, level}]` | `classes` | Level → proficiency bonus |
 | `abilities` | `abilities` | Skill bonuses when no explicit bonus is given |
 | `profBonus` | `profBonus` | Critical-forage rations, tool bonuses |
-| `skillProficiencies{key: 0\|1\|2}` | `skillProficiencies` | Skill bonuses; "already proficient?" for tool bonuses |
+| `skillProficiencies{key: 0\|1\|2}` | `skillProficiencies` | Skill bonuses; "already proficient?" for tool bonuses; a helper's +2/+4/+6 (−6/−4/−2) tier ([02](./02-journey-activities.md#primary-and-helpers)) |
 | `skillBonuses{key: total}` | `overrides.skillBonuses` | Read first — wins over computed bonuses |
 | `passives.perception` | `passivePerception` | Display |
 | `toolProficiencies[]` | `toolProficiencies` | Tool bonuses ([02](./02-journey-activities.md#tool-bonuses)) |
 | `journeyActions` (1–4) | `journeyActions` (default 1) | Tokens per step (before the journey's own extra actions, which live in the journey, not the roster) |
-| `hp{current, max, temp}`, `exhaustion`, `conditions[{name}]` | `status` | Read-only party status at Dawn |
+| `hp{current, max, temp}`, `exhaustion`, `conditions[{name}]` | `status`, `checkStatus` | Read-only status at Dawn and live Survival/Stealth modifiers and eligibility |
+| `settings.exhaustionRules` | `checkStatus.exhaustionRules` | The adapter exposes the resolved variant for [Why?](./02-journey-activities.md#why-this-roll) (default `thelemar`); do not subtract a second time from a called total |
+| `importStatus` | `importStatus` | Flags estimated bonuses. Older rosters without this field are `unknown`, not verified. |
 
-**Not read:** `abilityMods`, `speed`, `currentWeight`, `carryCapacity`, `ac`, `initiativeBonus`, `characterSheetId`, `settings.exhaustionRules`. Skill keys are camelCase (`SKILL_TO_ABILITY`). The 7 TGTT skills (`might`, `harvesting`, `endurance`, `engineering`, `cooking`, `culture`, `linguistics`) are kept only while the roster says `settings.enableTgtt`; other unknown keys are dropped. A missing optional field stays absent — it is never read as zero.
+**Not read:** `abilityMods`, `speed`, `currentWeight`, `carryCapacity`, `ac`, `initiativeBonus`, `characterSheetId`. Skill keys are camelCase (`SKILL_TO_ABILITY`). The 7 TGTT skills (`might`, `harvesting`, `endurance`, `engineering`, `cooking`, `culture`, `linguistics`) are kept only while the roster says `settings.enableTgtt`; other unknown keys are dropped. A missing optional bonus stays absent — it is never read as zero.
 
 ### Live behaviour
 
-- `createPartyAdapter({store, rosterStore, onChange})` → `pStart(engine)` gets the roster (or the manual party), subscribes once, and calls `engine.setPlayers(players, {source: "roster" | "manual", notice})`. Players are never saved in the journey and are never part of undo.
-- `stop()` unsubscribes. The page calls it on `pagehide` and calls `pStart` again on `pageshow` when the page comes back from the back/forward cache, which re-reads the roster.
-- Switching journeys gives the new journey the same party (`setEngine`).
-- The header's sync button shows the source. Notices: "Linked to the Party Tracker" when a roster appears; "Kira joined · Bram left the party · 2 heroes updated" for changes; "The Party Tracker's party is gone — using the manual party" when it disappears.
-- The adapter remembers every hero's name for the session (`nameFor`) so a hero who left still has a name on past results.
-- The "Open Party Tracker" links (sync popover, Setup → Party banner) use `PARTY_TRACKER_HREF` in `journeytracker-ui-core.js`, which is `partytracker.html`.
-- `test/e2e/specs/partytracker-journey.spec.ts` opens both pages in one browser and checks that HP, a condition, a skill proficiency, adding and removing a character on the Party Tracker reach the open Journey page live, and that an emptied party puts it back on the manual party.
+**Live party** means read-only data from Party Tracker in this browser, not a live link to player sheets or every rule. Status affects Journey's Survival and Stealth checks; a called total is final. **Expedition stock** belongs to the journey. Foraging and daily use change that stock, never a player's inventory.
 
-> **Only the Party Tracker page writes `partyRoster.v1`.** `partytracker.html` creates `PartyTrackerStore` (`js/partytracker/partytracker-store.js`), which publishes the roster, debounced, whenever the party changes, and clears it when the party is empty. The DM Screen Party Tracker panel is a read-only view of the same roster. Until the DM opens the page with a party, the Journey Tracker runs on the manual party. The page's first run imports the party from the old DM Screen panel, so a DM who used the panel gets a roster as soon as they open the page.
+At **Dawn** Journey follows the shared roster unless you explicitly chose manual play. If Party Tracker clears the roster, Dawn falls back to the manual list. After **Start the day**, through Camp and the night's review, Journey checks before replacing the party:
+
+| What changed | What the DM sees |
+|---|---|
+| Present / absent changes in the same roster | Active heroes update immediately, including **Live party · 0** when all are absent. Full roster IDs retain source continuity through reload. Unrolled assignments are suspended, not erased, and reconnect on return. Already rolled contributions and completed history stay. |
+| At least one live member ID still matches | HP, conditions, bonuses, renames, arrivals and departures update automatically. A returning match reconnects a disconnected party. |
+| The live party disappears, becomes empty or has no IDs in common | **Last known party** keeps the previous stats in this tab. **Keep current party** dismisses the offer. Select the party button to reconsider, or choose **Use live party** (when available) or **Use manual party**. |
+| A roster arrives during manual play | The manual heroes stay on the board. **Keep manual party** keeps this journey manual across reloads and future Dawns until you select **Use live party**. |
+| Opening a saved day without a matching party | **Journey paused** replaces the play controls and stops roll/advance shortcuts. Restore the original party in Party Tracker or choose a replacement. Switching journeys and exporting still work. A last-known live party is not saved, so leaving the journey can lead here. |
+
+This is **ID overlap, not campaign identity**. Two groups sharing an ID count as continuous; identical names alone never match. A gradual turnover is automatic while each update overlaps the last. Reload compares with the last **saved** membership, so a turnover with no intervening journey edit may need confirmation. [Completed steps](./01-journey-tracker.md#completed-travel-and-rest-steps) keep their own participants, DCs, results, rolls and Risk entries, even after an explicit switch.
+
+`createPartyAdapter({store, rosterStore, onChange})` reads the current published value on notifications, so the channel and storage event for one update do not apply it twice. `pStart(engine)` subscribes once, `stop()` unsubscribes on `pagehide`, and `pageshow` from the back/forward cache reads again. `setEngine` checks the incoming journey's evidence rather than carrying over the previous board. `nameFor` remembers departed heroes for this session only.
+
+`engine.setPlayers()` updates in-memory players and metadata **without saving or adding Undo**. A real journey edit or an explicit party decision persists the existing v1 `party` metadata plus `ids`, `preferManual` and `manualDefault` (distinguishes the generated list from edited heroes with the same IDs). No character documents or new storage keys. Older saves use available source and recorded participant, slot, guard or Stealth IDs from today's steps; insufficient evidence requires a choice. Decisions wait for pending journey writes, recheck the proposal and saved journey, and change the board only after a successful save. This is not an atomic lock between Journey tabs. Undo does not undo a party choice.
+
+Attendance does not edit stored slots or watch order. Unrolled jobs and fire-building by absent heroes no longer contribute or request rolls; called totals remain. An unattended watch window stays in the schedule as **Nobody on watch**, without rolling for the absentee or moving the recorded night event. Recorded guard rolls remain valid. Manual-party heroes are never excluded by a matching roster absentee.
+
+`test/e2e/specs/partytracker-journey.spec.ts` covers ordinary live edits, handoff, restore and Dawn fallback. `test/e2e/specs/journeytracker-party-change.spec.ts` covers cross-tab replacement, disappearance, manual play, keeping or accepting, reload, switching and unchanged closed history. `partytracker-attendance.spec.ts` covers attendance, Undo, all-absent reload, return and untouched Journey/combat history.
+
+> **Only the Party Tracker editor writes `partyRoster.v1`.** It shares a projection of the verified save, not the revisioned `PARTY_TRACKER_STORAGE` record. A genuinely empty saved party clears the roster; an all-absent party does not. If Party says **Saved here, not shared**, Journey may still show the previous party until **Retry sharing** succeeds. Party viewers follow the full save independently.
 
 ### Other readers
 
@@ -55,13 +72,16 @@ The Journey Tracker is not the only reader. The DM Screen panel, `DmScreenUtil.g
 
 ## The Manual Party
 
-Used whenever there is no roster. Edited in **Setup → Party** and saved under `journeyTracker.v1.manualParty` (StorageUtil, shared by every journey).
+Select the party button → **Use manual party** even if a roster is available. Edit heroes in **Setup → Party**. The list is saved under `journeyTracker.v1.manualParty` (StorageUtil, shared by every journey); the choice to use it belongs to each journey.
 
-- Record shape: `{id, name, level, journeyActions, skillBonuses}`. Level is clamped to 1–20 and sets the proficiency bonus; `journeyActions` to 1–4; only standard skill keys are kept. Passive Perception = 10 + the Perception bonus.
+While **Saving manual party** is visible, you can keep editing the draft. Writes run in order. The board uses the last successfully saved list, and switching the party source waits until the draft is saved. If a write fails, use **Retry save** in Setup or on the board before reloading. Unsaved edits live only in this tab.
+
+- Record shape: `{id, name, level, journeyActions, skillBonuses, skillTiers?}`. Level is clamped to 1–20 and sets the proficiency bonus; `journeyActions` to 1–4; only standard skill keys are kept. Passive Perception = 10 + the Perception bonus.
+- `skillTiers{key: 0|1|2}` (Setup → Party → "Skill bonuses & proficiency", the —/Prof./Exp. select) is only the helper tier for Primary and helpers. It becomes `player.skillTiers` and never changes the typed bonus. A manual hero without a tier helps as "not proficient".
 - First use: four placeholder heroes, **Hero 1–4** (ids `m1`–`m4`), level 1, one action each.
 - New heroes get ids like `m-<time>-<seq>`.
 
-**Display names:** in **Setup → Party**, enter the middle name, surname or nickname each hero goes by. This works for synced and manual heroes and is saved for every journey on this browser. Clear the field to restore the default. It does not rename the character in the Party Tracker or change their assignments.
+**Display names:** in **Setup → Party**, enter the middle name, surname or nickname each hero goes by. Clear the field to restore the default. Names are shared across journeys on this browser, keyed by the selected source and hero ID: a manual hero and a live hero with the same ID can have different names. A pending replacement does not change whose name you edit. The board uses the last saved name until the write succeeds; if it fails, use **Retry save** before reloading. Finished steps keep the name recorded at closure. This does not rename the character in the Party Tracker or change their assignments.
 
 ## Migrating from the DM Screen Panel
 
@@ -83,7 +103,7 @@ The old Journey Tracker panel (`PANEL_TYP_JOURNEY_TRACKER`, type **23**) saved i
 - Panels that were never used are skipped, so an empty leftover panel never triggers an import.
 - Already-imported panels are remembered by their **source path** in the board (for example `sls/1/ps/0/a/2` — slot, panel, tab) in `journeyTracker.v1.dmImport.imported`, so nothing is imported twice.
 - If the current journey is still pristine, the first import replaces it instead of adding a new journey.
-- If a roster is live, its heroes are passed to the converter (to turn raw d20s into totals).
+- The converter can use a live roster for **open** checks only. An earlier segment is closed when the save shows a later segment or camp in progress.
 - A report banner lists what came over, where from, notes, and anything that couldn't be mapped.
 
 ### What the converter does (`migrateJourney`)
@@ -91,12 +111,13 @@ The old Journey Tracker panel (`PANEL_TYP_JOURNEY_TRACKER`, type **23**) saved i
 `extractDmScreenJourneys` walks the board's slots, panels, tabs and exiled panels (and legacy saves without slots). For each journey, `migrateJourney` builds a fresh new-format state:
 
 - **Players:** Party Tracker heroes and manual heroes are carried over; manual ones are matched into the new manual party by id, then by name (`adoptManualPlayers`), and the untouched default party is replaced.
-- **Rolls:** "total" mode rolls are kept as totals. "Raw d20" rolls get the hero's bonus from a live roster; without one they're kept as the d20 only and listed as unmapped ("enter the total again").
-- **Day, phase, segments, camp:** the current day carries over in the same phase. Segments beyond the area's count are not imported. Two fire builders → the first is kept. The night's event goes on the first watch (the old tracker didn't record which). Assignments for heroes who are no longer in the party are dropped.
-- **Weather:** built-in weather maps directly; custom weather is kept with DC clamped to ±10 and Risk to ±5, with a note that Risk is now a suggestion only. Planned per-segment weather is kept. Weather-table rows that point at missing custom types are dropped.
+- **Rolls:** called totals stay final. Manual heroes had no bonus, so their raw d20 is the total. A synced hero's raw d20 can use a matching live bonus on an open step; without a match it stays unmapped. Closed checks without a recorded bonus retain the die, not a guessed total, even if that hero is still in the roster.
+- **Incomplete history:** earlier steps keep recorded identities (including departed job owners), rolls and Risk entries. A saved Risk modifier at the roll is a checkpoint, not another change. Unknown DCs, party size and outcomes stay unknown. [Correcting a finished step](./01-journey-tracker.md#correcting-a-finished-step) may require an explicit ruling on the Risk to carry forward.
+- **Day, phase, segments, camp:** the current day carries over in the same phase. Segments beyond the area's count are not imported. Open steps drop assignments for heroes missing from the saved party. Two fire builders → the first is kept. The night's event goes on the first watch (the old tracker didn't record which).
+- **Weather:** built-in weather maps directly; custom weather keeps its DC adjustment (clamped to ±10) and suggested Risk (`rmMod`, clamped to ±5). The suggestion is separate from [automatic travel, fire and hydration triggers](./01-journey-tracker.md#weather). Planned per-segment weather is kept. Weather-table rows that point at missing custom types are dropped.
 - **Supplies:** old daily burns become per-person or flat amounts.
 - **Timeline:** past days come over with what was used (gains on past days are not shown).
-- **Risk:** `reconcileImportedRisk` adds one ledger entry, **"Risk carried over from the DM Screen"** (id `import-dmscreen`), for any part of the old Risk Modifier that today's rolls don't explain — so Risk reads the same as it did on the DM Screen.
+- **Risk:** `reconcileImportedRisk` adds **"Risk carried over from the DM Screen"** (id `import-dmscreen`) for any remaining difference between the recorded day total and the reconstructed ledger.
 
 ## The DM Screen Signpost
 

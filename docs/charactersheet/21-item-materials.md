@@ -4,8 +4,10 @@ Covers the **Thelemar item-materials** system: 128 `itemMaterial` entities in
 `homebrew/TravelersGuidetoThelemar.json` (source `TGTT`) and the sheet-side engine in
 `js/charactersheet/charactersheet-materials.js` that projects them onto items.
 
-The same 128 entities are lifted into `data/crafting.json` and browsed on `crafting.html`
-as the fourth entity type (`MTL`) — see [`../crafting/05-item-materials.md`](../crafting/05-item-materials.md).
+The [sheet startup projection](16-crafting.md#lazy-loading) supplies these 128 materials and
+18 resonances even without an installed brew. Installed copies are deduplicated by
+case-insensitive `name|source`, with the generated record first. The same materials are
+browsable on `crafting.html` as [item materials (`MTL`)](../crafting/05-item-materials.md).
 
 ## The idea
 
@@ -378,13 +380,10 @@ affinity visibly wakes or sleeps before the modal is closed.
 
 ## Draconic Domain Resonance
 
-> *"An item forged from the remains of a dragon may carry a resonance drawn from that
-> dragon's domain."*
-
 Five materials — **Dragon Bone**, **Dragonhide**, **Dragon Scales**, **Dragon Teeth and
 Claws**, and **Wyrmcased Steel** — carry a `draconicResonanceSlot` effect. Slots are empty by
-default; Dragonhide has two slots and the others have one. Choices come from **18 resonances**,
-split into **9 Fear** and **9 Safety** domains.
+default; Dragonhide has two slots and the others have one. Choices come from **18 resonances**
+drawn from the source dragon's domain, split into **9 Fear** and **9 Safety** domains.
 
 ### Where the choice lives
 
@@ -392,6 +391,7 @@ The chosen resonance is stored at `item.material.resonance` as a `{name, source}
 for one slot or an array of references for multiple slots. This keeps existing single-choice
 saves readable while supporting Dragonhide's two slots. Because it hangs off `item.material`,
 **swapping the material voids the resonance automatically**; there is no orphan cleanup pass.
+The site's item details and portable item export preserve both references.
 
 ### Catalog
 
@@ -401,7 +401,7 @@ two consumers by different routes:
 
 | Consumer | Route | Handle |
 |---|---|---|
-| Character sheet | Brew merge in `charactersheet.js` | `charSheet.getDraconicResonances()`, `state.getDraconicResonanceCatalog()`, `globalThis.__csResonanceCatalog` |
+| Character sheet | `data/generated/gendata-item-materials.json`, then brew merge | `charSheet.getDraconicResonances()`, `state.getDraconicResonanceCatalog()`, `globalThis.__csResonanceCatalog` |
 | `crafting.html` | Lifted into `data/crafting.json` by `extractDraconicResonances` | `globalThis.__craftingDraconicResonances` |
 
 The crafting page **does not** list them; `_RenderItemMaterialImpl` prints the whole 18-row
@@ -860,6 +860,11 @@ Heart Stone −2) and clamps at both ends. The rules' off-ladder equivalents (`2
 labels, explanations, and progression live in `Parser.ITEM_MATERIAL_RULES` and
 `Parser.ITEM_MATERIAL_DAMAGE_DIE_PROGRESSION`, so the picker and Crafting page cannot drift.
 
+`js/itembuilder/itembuilder-composition-rules.js` shares the host and role tests, die steps,
+material axes and numeric upgrade projection with the [file editor](../itempack.md).
+The Sheet supplies the Parser progression and computes degradation first. The file editor
+uses the dependency-free fallback progression, no degradation, and only authored local effects.
+
 `CharacterSheetUpgrades.increaseDamageDie` **delegates to this same ladder**. It extracts the
 bare die from its input first, then calls `stepDamageDie`. `Superior` is the only author of a
 damage-die step in the setting, so this is one channel, not a sweep.
@@ -1032,7 +1037,6 @@ kind.
 ### Picker interaction model
 
 The picker is built around **finding** rather than browsing:
-than browsing:
 
 - A **filter box** takes focus on open and matches name, category, one-line summary **and**
   the material's note text — so typing `silver` finds Silver *and* Mercurial Steel, whose
@@ -1113,8 +1117,8 @@ The flag appears twice: as a chip in the picker row, so it is visible while scan
 the **first** element of the expanded detail panel — ahead of the damage and capacity numbers
 that made the material tempting.
 
-Applying still commits instantly. A confirm dialog is the wrong trade here: it would tax all
-124 eligible materials to protect against a mistake in one of them, and it demands an answer
+Applying still commits instantly. A confirm dialog is the wrong trade here: it would tax every
+selection to protect against an occasional mistake, and it demands an answer
 *before* the player can see whether they were right. Instead every apply and every clear
 raises an undo toast:
 
@@ -1464,7 +1468,7 @@ Ioun Sand matrix (effect-keyed detection, seat sizing without an invented bonus,
 restoration, idempotence, fragment exclusion, matrix-to-matrix moves, and the form-scoped MC
 rule), degradation (trigger matching, stacking vs non-stacking, axis zeroing, destruction,
 candidate scoping, short-rest repair listing, the sub-toggle and the save round-trip), and
-the two-tier risk flag (data-derived, absent for the other 123 materials), material undo
+the two-tier risk flag (data-derived, absent on materials without matching effects), material undo
 (restoring a previous material, restoring the absence of one, and the acknowledgement toast),
 the picker sort metrics (item-aware axis gating, projected damage die, `∞`/`−∞` ordering, and
 the null-not-lie rule for materials that cannot reprice or reweigh the item),
@@ -1507,7 +1511,7 @@ with opposite fixes:
 
 | Signal | Cause | Fix |
 |---|---|---|
-| `poolSize: 0` | The catalog was never loaded — brew missing, or a test that forgot `setItemMaterialCatalog` | Load it. *Every* material on the character is dead, not just this one |
+| `poolSize: 0` | The startup projection failed and no brew supplied materials, or a test forgot `setItemMaterialCatalog` | Check the projection request or load the catalog in the test. *Every* material is affected |
 | `poolSize: n` | This one reference is bad — renamed or mis-sourced material | Fix the reference |
 
 Read the record with `CharacterSheetMaterials.getUnresolvedReferences()`. `setItemMaterialCatalog`

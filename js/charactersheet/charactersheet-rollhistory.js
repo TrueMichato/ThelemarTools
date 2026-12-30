@@ -13,6 +13,7 @@ export class CharacterSheetRollHistory {
 	static ROLL_TYPES = {
 		ATTACK: {label: "Attack", color: "#dc3545"},
 		SPELL_ATTACK: {label: "Spell Attack", color: "#e65100"},
+		SPELL_CAST: {label: "Spell cast", color: "#1565c0"},
 		DAMAGE: {label: "Damage", color: "#8b0000"},
 		SPELL_DAMAGE: {label: "Spell Damage", color: "#8b0000"},
 		SAVE: {label: "Saving Throw", color: "#1976d2"},
@@ -134,7 +135,15 @@ export class CharacterSheetRollHistory {
 	toggle () {
 		this._isOpen = !this._isOpen;
 		if (this._panelEl) {
+			this._panelEl.inert = !this._isOpen;
 			this._panelEl.classList.toggle("charsheet__roll-history--open", this._isOpen);
+			this._toggleEl?.setAttribute("aria-expanded", String(this._isOpen));
+			if (this._isOpen) this._closeEl.focus();
+			else {
+				// A desktop log may close after a resize folded its launcher into More.
+				const trigger = this._toggleEl?.getClientRects().length ? this._toggleEl : document.getElementById("charsheet-btn-more");
+				trigger?.focus();
+			}
 		}
 		// Opening the log means the user has seen the rolls — clear the unread badge.
 		if (this._isOpen) {
@@ -158,23 +167,41 @@ export class CharacterSheetRollHistory {
 		const controls = e_({tag: "div", clazz: "charsheet__roll-history-controls"});
 
 		const btnClear = e_({tag: "button", clazz: "charsheet__roll-history-btn", title: "Clear all", txt: "🗑️"});
+		btnClear.setAttribute("aria-label", "Clear all rolls");
 		btnClear.addEventListener("click", () => this.clear());
 
 		const btnClose = e_({tag: "button", clazz: "charsheet__roll-history-btn", title: "Close", txt: "✕"});
+		btnClose.setAttribute("aria-label", "Close roll history");
 		btnClose.addEventListener("click", () => this.toggle());
+		this._closeEl = btnClose;
 
 		controls.append(btnClear, btnClose);
 		header.append(controls);
 
 		// Scrollable list
 		const list = e_({tag: "div", clazz: "charsheet__roll-history-list"});
+		list.tabIndex = 0;
+		list.setAttribute("role", "region");
+		list.setAttribute("aria-label", "Roll history");
 		this._listEl = list;
 
 		panel.append(header, list);
 
 		this._panelEl = e_({tag: "div", clazz: "charsheet__roll-history-wrapper"});
+		this._panelEl.id = "charsheet-roll-history";
+		this._panelEl.inert = true;
+		this._panelEl.addEventListener("keydown", evt => {
+			if (evt.key !== "Escape" || !this._isOpen) return;
+			evt.preventDefault();
+			evt.stopPropagation();
+			this.toggle();
+		});
 		this._panelEl.append(panel);
 
+		this._toggleEl = document.getElementById("charsheet-btn-rolllog");
+		this._toggleEl?.setAttribute("aria-controls", this._panelEl.id);
+		this._toggleEl?.setAttribute("aria-expanded", "false");
+		this._toggleEl?.setAttribute("aria-label", "Roll Log");
 		document.body.append(this._panelEl);
 
 		this._renderList();

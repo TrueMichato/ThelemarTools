@@ -46,6 +46,7 @@ if (cls.docsOnly) {
 if (staged.some(file => [
 	"homebrew/TravelersGuidetoThelemar.json",
 	"data/crafting.json",
+	"data/generated/gendata-item-materials.json",
 	"tools/materials_check.py",
 	"tools/config/alloy_recipes.yaml",
 ].includes(file))) {

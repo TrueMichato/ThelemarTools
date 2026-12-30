@@ -35,7 +35,16 @@ export function createToasts ({mount, duration = TOAST_MS}) {
 	const show = ({msg, sub, kind = "info", onUndo} = {}) => {
 		const el = h("div", {class: `toast toast--${kind}`, role: kind === "error" ? "alert" : "status"},
 			h("span", {class: "toast__t"}, msg, sub ? h("small", {}, sub) : null),
-			onUndo ? h("button", {type: "button", class: "btn btn--sm", "data-t": "undo", onclick: () => { dismiss(el); onUndo(); }}, "Undo") : null,
+			onUndo ? h("button", {
+				type: "button",
+				class: "btn btn--sm",
+				"data-t": "undo",
+				onclick: () => {
+					if (!live.has(el)) return;
+					dismiss(el);
+					onUndo();
+				},
+			}, "Undo") : null,
 			h("button", {type: "button", class: "btn btn--ghost btn--icon btn--sm", "data-t": "x", "aria-label": "Dismiss", onclick: () => dismiss(el)}, icon("x")));
 		el._ptReturn = mount.ownerDocument.activeElement;
 		const arm = () => { clearTimeout(el._ptTimer); el._ptTimer = setTimeout(() => dismiss(el), duration); };

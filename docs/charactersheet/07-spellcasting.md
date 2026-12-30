@@ -15,6 +15,23 @@ The `CharacterSheetSpells` module handles all spellcasting functionality:
 **File**: `js/charactersheet/charactersheet-spells.js`  
 **Lines**: ~2,661
 
+## Pearl of Power recovery
+
+Inventory's **Recover slot** control restores an eligible expended slot through
+the normal slot writers and spends the pearl's use in the same synchronous
+operation. Ordinary and Pact pools stay distinct. The XDMG pearl accepts only
+levels 1-3; the DMG pearl can instead convert a higher expended slot into one
+ordinary level-3 slot without refilling the high-level pool. A converted deficit
+cannot be claimed again by a second pearl. Full recovery clears this accounting.
+
+Converted slots can exceed the normal level-3 maximum, including on a pure
+Warlock. They remain visible, selectable for casting, and individually spendable
+after recalculation and save/reload; unused above-cap slots expire at long rest.
+The pearl still requires attunement, an on-person declaration, and permission to
+recover slots (a recovery-forbidden companion cannot use it). Cancellation,
+stale selections, and invalid or full pools consume nothing. Restore the pearl
+with **Declare dawn**, not merely by resting.
+
 ## Feywild Shard and cantrips
 
 An attuned Feywild Shard is an opt-in option on a **metamagic** cast, including
@@ -156,6 +173,14 @@ trigger. Shield's existing duration lifecycle still removes its bonus normally.
 Detached adapters use only their own guarded render callback; they never refresh
 or borrow the owner's page. Simulacrum refresh happens only after its guarded
 save succeeds.
+
+**Shield of Faith** spends its slot on cast. Use **Apply to Self** on the
+result to add +2 AC once. Cancelling a replacement keeps the spell and
+costs nothing. Replacing it or choosing **End** on the Overview concentration
+row removes the bonus immediately, subject to Lingering Spell. The old
+button cannot reapply the bonus, even after a new cast of the same spell.
+If saving the effect or ending concentration fails, retry **Save** rather
+than casting again. The live change and slot payment are already in effect.
 
 Play Mode's Cast and ordinary/pact upcast selection forward to that same engine,
 not a second slot-only implementation. Ritual and no-slot/capstone choices use
@@ -858,82 +883,54 @@ ordinary verbal cast outright. Cantrips, rituals, item spells, innate spells,
 and cast-menu choices use the same condition gate. Destructive item powers ask
 for confirmation before casting, so declining cannot alter concentration.
 
-### Basic Casting
+### Basic casting and upcasting
 
-```javascript
-async _castSpell(spellId) {
-    const spell = this._state.getKnownSpell(spellId);
-    if (!spell) return;
-    
-    // Cantrips don't require slots
-    if (spell.level === 0) {
-        this._displaySpellCast(spell);
-        return;
-    }
-    
-    // Check available slots
-    const availableSlots = this._getAvailableSlots(spell.level);
-    if (availableSlots.length === 0) {
-        JqueryUtil.doToast({
-            type: "warning",
-            content: `No spell slots available to cast ${spell.name}.`,
-        });
-        return;
-    }
-    
-    // If multiple slot levels available, show picker
-    if (availableSlots.length > 1) {
-        await this._showSlotPicker(spell, availableSlots);
-    } else {
-        this._castAtLevel(spell, availableSlots[0]);
-    }
-}
-```
+**Cast · L1 slot** spends one level-1 slot without asking for an extra
+confirmation. Check the label: the quick action can instead use a Pact slot,
+a feature, or a higher-level slot. Right-click or long-press for alternatives.
+Repeating the action while the same cast is still pending does not pay twice.
+If the selected slot changes during a prompt, check the new balance and
+choose again. Cancelling setup does not spend the slot or end concentration.
 
-### Upcasting
+The result and its session roll-history entry show the actual payment, for
+example **Level 1 slots 2 → 1 · Detect Magic continues · Saved**. That is not
+a hit or a target's saving throw. A failed follow-up does not undo the cast.
+**Not saved** means the cost was applied on this sheet but storage failed.
+Retry saving or export a backup before leaving; don't cast again to retry a
+save. After a character switch, check the original sheet, not the new one.
+The note describes that cast; later edits and retries don't rewrite it.
 
-```javascript
-async _showSlotPicker(spell, availableSlots) {
-    const {$modalInner, doClose} = await UiUtil.pGetShowModal({
-        title: `Cast ${spell.name}`,
-    });
-    
-    $modalInner.append(`<p>Choose a spell slot level:</p>`);
-    
-    availableSlots.forEach(slotLevel => {
-        const isPact = slotLevel.isPact;
-        const label = isPact ? `Pact Slot (${slotLevel.level}th)` : `${slotLevel.level}${Parser.numberToSuperscript(slotLevel.level)} Level`;
-        
-        $(`<button class="btn btn-default btn-sm">${label}</button>`)
-            .click(() => {
-                this._castAtLevel(spell, slotLevel);
-                doClose();
-            })
-            .appendTo($modalInner);
-    });
-}
+Pact slots and ordinary slots of the same level are different choices. A
+Signature cast, Star Map, innate spell or Cartographer grant shows its own
+uses. Cantrips, rituals and Spell Mastery don't spend a slot, but can still
+have other costs. A paid metamagic or variant stack appears on the same
+result. Wallet totals are in copper pieces. **Keep it** proceeds without
+optional consumption; closing the choice cancels the cast. DM permission
+waives only missing supplies for this cast, not owned supplies or slot costs.
 
-_castAtLevel(spell, slotInfo) {
-    // Consume the slot
-    if (slotInfo.isPact) {
-        this._state.consumePactSlot();
-    } else {
-        this._state.consumeSpellSlot(slotInfo.level);
-    }
-    
-    // Handle concentration
-    if (spell.concentration) {
-        this._startConcentration(spell);
-    }
-    
-    // Display cast message
-    this._displaySpellCast(spell, slotInfo.level);
-    
-    // Update UI
-    this._renderSpellSlots();
-    this._page.saveCharacter();
-}
-```
+See the [deployed spending audit](spending-audit.md) for other entry points,
+manual corrections and the differences between the rest paths.
+
+### Casting from an item
+
+An Inventory spell spends the selected item's charges or uses, not a spell
+slot. The source is checked again after each setup decision. If it changed,
+reopen the item's powers and choose again. For example, if a Staff of Power
+drops from two charges to one while you are deciding whether to end Detect
+Magic, Levitate won't roll or replace concentration. Declining destruction
+also leaves the item untouched.
+
+Starting an item power in Combat checks the same turn and action again at
+payment. The action is included in the save with the charges, including
+when you pick a charge cost in the item's dialog. If multiple pools match a
+legacy resource label or share the selected ID, the sheet asks you to check
+the link instead of charging the first one. Manual charge adjustments do not
+spend an action.
+
+Once the item payment is accepted, a failed follow-up or failed save is not
+a refund. Check the result for the actual balance. Save again or export the
+sheet rather than invoking the power twice. Spell scrolls and EFA Spell-Storing
+Items use their own rules.
 
 ---
 
@@ -967,58 +964,48 @@ resource is spent).
 
 ### Tracking Concentration
 
-```javascript
-// In CharacterSheetState._data
-concentration: {
-    spellName: "Bless",
-    spellId: "spell-1234",
-    startTime: 1234567890,
-    durationMinutes: 10,
-}
-```
+The Sheet stores `concentrations[]`. A caster normally has one spell; a
+manifester can maintain several powers. `getConcentration()` returns only the
+first entry. Use `getConcentrations()` for the entire list and
+`getConcentrationLabel()` to describe what a failed check would end.
 
 ### Starting Concentration
 
-```javascript
-_startConcentration(spell) {
-    // Check if already concentrating
-    const current = this._state.getConcentration();
-    if (current) {
-        // Confirm break concentration
-        if (!confirm(`You are concentrating on ${current.spellName}. Break concentration to cast ${spell.name}?`)) {
-            return false;
-        }
-        this._breakConcentration();
-    }
-    
-    // Parse duration
-    const durationMinutes = this._parseDuration(spell.duration);
-    
-    this._state.setConcentration({
-        spellName: spell.name,
-        spellId: spell.id,
-        startTime: Date.now(),
-        durationMinutes,
-    });
-    
-    return true;
-}
-
-_parseDuration(durationStr) {
-    // "Concentration, up to 1 minute" -> 1
-    // "Concentration, up to 10 minutes" -> 10
-    // "Concentration, up to 1 hour" -> 60
-    const match = durationStr.match(/up to (\d+) (minute|hour)/i);
-    if (!match) return 10; // Default
-    
-    const value = parseInt(match[1]);
-    const unit = match[2].toLowerCase();
-    
-    return unit === "hour" ? value * 60 : value;
-}
-```
+Casting **Shield of Faith** spends a slot and starts concentration. **Apply to
+Self** adds the spell's +2 AC to this character without paying again. Ending
+the spell removes that bonus, not the armor or unrelated bonuses. Recasting
+the same spell creates a different concentration entry, even though its spell
+ID is the same. A decision about the earlier cast cannot end the new one.
 
 ### Concentration Checks
+
+Enter each hit separately in **Overview** or **Combat** and choose **Damage**.
+The Sheet applies defenses first. A hit reduced to zero needs no check.
+Temporary HP absorbs damage but doesn't lower the DC: 27 damage against 10
+temporary HP costs 10 temporary HP and 17 HP, and suggests **DC 13**. Even a
+fully absorbed hit counts. An accepted material backlash is a separate hit.
+
+The editable default is **half the damage taken, rounded down, minimum 10**
+for everyone. The [2014 rule](../../data/conditionsdiseases.json#L1651) has
+no upper limit; the [2024 rule](../../data/conditionsdiseases.json#L1688)
+caps it at 30. For 70 damage the Sheet suggests **35**; enter **30** if
+your table uses the cap. The Sheet doesn't choose a rule from the spell,
+class or exhaustion setting.
+
+With a 7-damage hit, a total of 10 keeps the spell at the suggested DC;
+9 ends it. Closing **before** rolling, cancelling conditional modifiers or
+choosing **Skip (Keep)** keeps the damage and concentration without recording
+a check. **Break Concentration** ends it without rolling. Once rolled, the
+result counts even if you close while the dice move. Eligible powers can
+pay **Strain to Maintain** before closing; otherwise a failed check ends
+concentration. **Lingering Spell** can leave its effect until the end of
+the next turn without maintaining concentration.
+
+Death Ward and a successful intervention can keep you above zero. If you
+remain at zero HP, die or become incapacitated, concentration ends before
+any damage-only protection applies. **Undo last change** restores HP only.
+If the Sheet says **Save failed**, use **Characters → Retry save**, not
+Damage or Cast again. The Roll Log is session-only.
 
 Use the canonical state calculation, not a feat-name check or a second CON-save
 calculation. War Caster and other acquired effects contribute through named
@@ -1212,7 +1199,7 @@ this._state.toggleSpellPrepared(spellId);
 // Concentration
 this._state.getConcentration();
 this._state.setConcentration(info);
-this._state.clearConcentration();
+this._state.breakConcentration();
 ```
 
 ### With Combat Module

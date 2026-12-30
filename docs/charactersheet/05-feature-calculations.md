@@ -382,11 +382,10 @@ Increase Gravity is encoded as *conditional* modifiers rather than flat ones —
 advantage on `check:advantage:forcedmovement` / `save:advantage:forcedmovement`
 plus `skill:athletics +INT` gated on "when you shove a creature" — so the
 bonuses are offered per roll instead of leaking onto unrelated Athletics
-checks. Note the pre-existing generic gap recorded under CS-BUG-065: opting a
-*numeric* conditional in does not currently move a skill or save roll total,
-because `_rollSkillCheck` / `_rollSavingThrow` never consume
-`aggregated.bonus`. The advantage half works; the +INT is offered and
-displayed but not yet summed by those two handlers.
+checks. Selecting the shove bonus adds it to that roll only; the standing
+Athletics modifier stays unchanged. See the [conditional modifier
+contract](04-state-management.md#appliedconditionalids) for the generic
+skill and save handling.
 
 **Steel Hawk** (`GriffonsSaddlebag2`)
 
@@ -1339,9 +1338,10 @@ through generic companion controls. Play Mode also reports Arcane Firearm
 binding and Shimmering Field cover without persisting duplicate effect state.
 
 Short Rest now uses the same awaited save boundary as Long Rest. If persistence
-fails after cannon expiry, the complete pre-rest snapshot is reloaded and the
-previous Rest Undo snapshot remains available; the failed rest cannot strand a
-retired cannon or replace the player's last valid undo point.
+fails after cannon expiry and the owner is unchanged, the complete pre-rest
+snapshot restores the cannon and the previous Rest Undo remains available.
+[Rest safeguards](03-components-reference.md#confirming-and-undoing-a-rest)
+prevent replaying a snapshot over later edits.
 
 Explosive Cannon is a damage-triggered, one-shot level-9 Reaction opportunity.
 Only a surviving exact-owner cannon within 60 feet can arm it. Acceptance
@@ -1643,7 +1643,12 @@ four keys the pipeline now understands:
 waiver **only when the descriptor offers it**, dismisses any previous summon,
 and creates a real companion via `_createResourceCastSummon()`.
 `charactersheet.js` `_pCastSpellWithResource()` asks both questions at cast
-time, so the concentration choice is surfaced rather than assumed.
+time, so the concentration choice is surfaced rather than assumed. It checks
+the same actor, feature, spell offer, exact pool, balance, concentration and
+previous summon after the choices. The legacy State writer accepts names,
+so Page refuses ambiguous spell or pool matches. Cancel or a stale choice
+leaves the payment and Combat action untouched. The cast and Combat action
+share one guarded save; the result reports the actual pool change.
 `getSummonSpiritStats({spellLevel, baseLevel})` is the extracted stat
 arithmetic, shared with the Spells tab's own summon picker.
 

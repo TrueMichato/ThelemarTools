@@ -69,7 +69,7 @@ function makeRest (owner, overrides = {}) {
 		_characterLoadGeneration: 1,
 		_lastRestSnapshot: null,
 		getState: () => owner,
-		saveCharacter: jest.fn(() => { saves.push(copy(owner.toJson())); }),
+		saveCharacter: jest.fn(() => { saves.push(copy(owner.toJson())); return true; }),
 		renderCharacter: jest.fn(),
 		getMaterialsModule: () => null,
 		...overrides,
@@ -253,7 +253,7 @@ describe("owner Long Rest XPHB Simulacrum paid repair", () => {
 		expect(doClose).toHaveBeenCalledWith(true);
 		expect(page.saveCharacter).toHaveBeenCalledTimes(1);
 
-		expect(rest._onUndoRest()).toBe(true);
+		expect(await rest._onUndoRest()).toBe(true);
 		expect(tracked(owner, id)).toEqual(before);
 		expect(saves[1].currency).toEqual(before.currency);
 		expect(saves[1].companions.find(entry => entry.id === id).actorSnapshot).toEqual(before.actor);

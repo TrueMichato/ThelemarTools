@@ -812,50 +812,62 @@ describe("Shadow Sorcery (RHW) — Shadow Walk", () => {
  * accessor alone — an accessor test would have stayed green through the whole bug.
  */
 describe("Gated activatable features do not burn a use from the Features tab (CS-BUG-103)", () => {
+	let Page;
+	beforeAll(async () => {
+		const original = globalThis.window;
+		globalThis.window = {addEventListener () {}};
+		try {
+			({CharacterSheetPage: Page} = await import("../../../js/charactersheet/charactersheet.js"));
+		} finally {
+			globalThis.window = original;
+		}
+	});
+
 	const makeFeatures = (state) => {
-		const page = {
-			getState: () => state,
+		const page = Object.assign(Object.create(Page.prototype), {
+			_state: state,
+			_currentCharacterId: state.getId(),
 			getSpells: () => [],
-			saveCharacter: jest.fn(),
-			_getActivatableAbilityForFeature: (feature) => {
-				const af = state.getActivatableFeatures().find(a => a.feature?.id === feature.id);
-				return af && CharacterSheetState.isActivatableAbilityEntry(af) ? af : null;
-			},
+			_saveCurrentCharacter: jest.fn().mockResolvedValue(true),
+			_refreshResourceDisplays: jest.fn(),
 			_pUseFeatureAbility: jest.fn(),
-		};
+		});
 		const features = new CharacterSheetFeatures(page);
 		features.render = jest.fn();
 		return {features, page};
 	};
 
-	it("clicking Use on Umbral Form while Innate Sorcery is off spends NOTHING", () => {
+	it("clicking Use on Umbral Form while Innate Sorcery is off spends NOTHING", async () => {
 		const state = makeShadowSorcery(20);
 		const {features, page} = makeFeatures(state);
 		const feature = state.getFeatures().find(f => f.name === "Umbral Form");
 		expect(state.getUmbralFormStatus().usesRemaining).toBe(1);
 
-		features._useFeature(feature.id);
+		await features._useFeature(feature.id);
 
 		// The reading: the use survives, nothing activated, and the real handler was
 		// never reached (so the bare decrement below it must not have run either).
 		expect(state.getUmbralFormStatus().usesRemaining).toBe(1);
 		expect(state.isStateTypeActive("umbralFormRhw")).toBe(false);
 		expect(page._pUseFeatureAbility).not.toHaveBeenCalled();
+		expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
 	});
 
-	it("does NOT block the Features-tab use once Innate Sorcery is running", () => {
+	it("does NOT block the Features-tab use once Innate Sorcery is running", async () => {
 		const state = makeShadowSorcery(20);
 		state.activateState("innateSorcery", {source: "Innate Sorcery"});
-		const {features} = makeFeatures(state);
+		const {features, page} = makeFeatures(state);
 		const feature = state.getFeatures().find(f => f.name === "Umbral Form");
 		expect(state.getUnmetStateRequirementsForFeature(feature)).toEqual([]);
 
-		features._useFeature(feature.id);
+		await features._useFeature(feature.id);
 
 		// The guard is deliberately NARROW: with the gate satisfied it must not fire, so
 		// the pre-existing behaviour (the Features-tab card tracks the use by hand; the
 		// Overview toggle row is the surface that actually adopts the form) is unchanged.
 		expect(state.getFeatures().find(f => f.name === "Umbral Form").uses.current).toBe(0);
+		expect(page._saveCurrentCharacter).toHaveBeenCalledTimes(1);
+		expect(page._refreshResourceDisplays).toHaveBeenCalledTimes(1);
 	});
 
 	it("reports the missing prerequisite by NAME, and reports none once it is met", () => {
@@ -866,13 +878,13 @@ describe("Gated activatable features do not burn a use from the Features tab (CS
 		expect(state.getUnmetStateRequirementsForFeature(feature)).toEqual([]);
 	});
 
-	it("leaves an ungated classified ability on its normal pipeline", () => {
+	it("leaves an ungated classified ability on its normal pipeline", async () => {
 		const state = makeShadowSorcery(20);
 		const {features, page} = makeFeatures(state);
 		const feature = state.getFeatures().find(f => f.name === "Power of Shadow");
 		expect(state.getUnmetStateRequirementsForFeature(feature)).toEqual([]);
 
-		features._useFeature(feature.id);
+		await features._useFeature(feature.id);
 
 		// Reaches the real activation pipeline, and the guard never intercepts it.
 		expect(page._pUseFeatureAbility).toHaveBeenCalled();

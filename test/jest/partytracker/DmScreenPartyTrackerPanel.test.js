@@ -65,6 +65,24 @@ const legacyPanelState = () => ({
 });
 
 describe("getRosterPanelModel / getRosterPanelHtml", () => {
+	test("absent members leave active rows and HP totals, without becoming a missing roster", () => {
+		const model = getRosterPanelModel(envelope([kira(), bram({isPresent: false})]));
+		expect(model.rows.map(c => c.id)).toEqual(["k"]);
+		expect(model.summary).toContain("HP 30/40");
+		const empty = getRosterPanelModel(envelope([kira({isPresent: false})]), {legacyCount: 3});
+		expect(empty.hasRoster).toBe(true);
+		expect(getRosterPanelHtml(empty)).toContain("Everyone is absent");
+		expect(getRosterPanelHtml(empty)).not.toContain("imported automatically");
+	});
+
+	test("only estimated rows warn, without adding an editor to the panel", () => {
+		const model = getRosterPanelModel(envelope([kira({importStatus: "estimated"}), bram({importStatus: "calculated"}), {name: "Legacy"}]));
+		const html = getRosterPanelHtml(model);
+		expect(html.match(/>Estimated</g)).toHaveLength(1);
+		expect(html).toMatch(/Kira<\/span>\s*<span[^>]*>Estimated</);
+		expect(html).not.toMatch(/<input|<button|contenteditable/);
+	});
+
 	test("rows carry name, class line, HP (+temp), AC, conditions, exhaustion; the summary totals HP", () => {
 		const model = getRosterPanelModel(envelope([kira(), bram()]));
 		expect(model.hasRoster).toBe(true);

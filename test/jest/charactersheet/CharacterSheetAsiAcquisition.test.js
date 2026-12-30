@@ -41,7 +41,7 @@ function pageFor (state) {
 		getSpells: () => [],
 		getSkillsList: () => [],
 		filterByAllowedSources: values => values,
-		saveCharacter: jest.fn().mockResolvedValue(undefined),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 		_updateTabVisibility: jest.fn(),
 	};

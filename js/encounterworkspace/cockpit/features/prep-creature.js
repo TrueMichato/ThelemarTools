@@ -5,7 +5,7 @@
 
 import {h, kbd} from "../dom.js";
 import {getCockpitKeyLabels} from "../keymap.js";
-import {EncounterWorkspaceState, getEncounterPartyMonster} from "../../encounterworkspace-state.js";
+import {EncounterWorkspaceState, getEncounterPartyMonster, getEncounterEffectiveMonster} from "../../encounterworkspace-state.js";
 import {
 	ENCOUNTER_TEMPLATES,
 	getEncounterHasTemplate,
@@ -33,7 +33,7 @@ import {
 	getPrepQuickEditDiff,
 	validatePrepQuickEdit,
 } from "./prep-model.js";
-import {PREP_EDITOR_SECTIONS, pOpenPrepStatblockEditor} from "./prep-editor.js";
+import {PREP_EDITOR_SECTIONS, pOpenPrepStatblockEditor, getPrepLegendaryGroupContext} from "./prep-editor.js";
 import {acts, btn, diffList, esc, field, getErrorText, input, lbl, muted, plural, scopeSeg, seg, tip} from "./prep-ui.js";
 
 export const getPrepCreatureDraft = () => ({
@@ -42,6 +42,7 @@ export const getPrepCreatureDraft = () => ({
 	tplSel: "elite",
 	tplPreview: false,
 	legendary: {name: "", cost: "1", text: ""},
+	legendaryGroupDraft: {kind: "unchanged"},
 	traitSel: null,
 	crOverrides: {},
 });
@@ -270,6 +271,32 @@ function getLegendaryPreview (P, ids) {
 	}
 }
 
+export function getPrepLegendaryGroupPlan (state, {ids, draft}) {
+	const changes = [];
+	const skipped = [];
+	for (const id of ids) {
+		const instance = state.instances.find(it => it.id === id);
+		if (!instance || instance.kind === "party") {
+			skipped.push({id, reason: instance ? "party member" : "no longer in this encounter"});
+			continue;
+		}
+		try {
+			const change = BestiaryQuickActionsUi.getLegendaryGroupChange({monster: getEncounterEffectiveMonster(instance), operations: instance.statblockOperations || [], draft});
+			if (!change) {
+				skipped.push({id, reason: "group unchanged"});
+				continue;
+			}
+			EncounterWorkspaceState.withStatblockChanges(state, [{id, ...change}]);
+			changes.push({id, ...change});
+		} catch (e) {
+			skipped.push({id, reason: getErrorText(e)});
+		}
+	}
+	return {...changes.length ? EncounterWorkspaceState.withStatblockChanges(state, changes) : {state},
+		changedIds: changes.map(it => it.id),
+		skipped};
+}
+
 function renderLegendary (P, ids) {
 	const {api, ctx, S, rerender} = P;
 	if (!ids.length) return [muted("View or select a creature to give it legendary actions.")];
@@ -286,7 +313,35 @@ function renderLegendary (P, ids) {
 		S.legendary = {name: "", cost: "1", text: ""};
 		rerender();
 	};
+	const draft = S.legendaryGroupDraft || {kind: "unchanged"};
+	const groupPlan = getPrepLegendaryGroupPlan(ctx.state, {ids, draft});
+	const first = getTargets(P, ids).find(it => it.kind !== "party");
+	const groupEditor = BestiaryQuickActionsUi.getLegendaryGroupEditor({
+		getCurrent: () => S.legendaryGroupDraft?.kind === "set" ? S.legendaryGroupDraft.group
+			: S.legendaryGroupDraft?.kind === "remove" ? null : first ? getEncounterEffectiveMonster(first).legendaryGroup : null,
+		getDraft: () => S.legendaryGroupDraft || {kind: "unchanged"},
+		onChange: next => { S.legendaryGroupDraft = next; rerender(); },
+		isCurrent: () => P.getTargetIds().join("|") === ids.join("|"),
+		legendaryGroupContext: getPrepLegendaryGroupContext(api, P.getTargetIds),
+	});
+	const pApplyGroup = async () => {
+		const freshIds = P.getTargetIds();
+		const fresh = getPrepLegendaryGroupPlan(api.getState(), {ids: freshIds, draft: S.legendaryGroupDraft || {kind: "unchanged"}});
+		if (!fresh.changedIds.length) return api.toast("No eligible creatures have a changed legendary group.", {kind: "error"});
+		const next = await api.pCommit("Legendary group", state => getPrepLegendaryGroupPlan(state, {ids: freshIds, draft: S.legendaryGroupDraft}).state);
+		if (!next) return;
+		S.legendaryGroupDraft = {kind: "unchanged"};
+		api.toast(`Legendary group → ${plural(fresh.changedIds.length, "creature")}.`, {isUndo: true});
+		rerender();
+	};
 	return [
+		groupEditor,
+		ids.length > 1 ? tip("The current group shown is the first eligible creature's. Apply uses the viewed/selected scope; each creature keeps its own legendary actions.") : null,
+		draft.kind !== "unchanged" ? h("div.ewc-prep__preview", null,
+			h("span.ewc-prep__lbl", null, `Group preview · ${groupPlan.changedIds.length} of ${ids.length} eligible`),
+			groupPlan.skipped.length ? h("p.ewc-muted", null, `Skipped: ${groupPlan.skipped.map(it => `${ctx.labels.get(it.id) || it.id} (${it.reason})`).join(", ")}`) : null,
+			acts(btn("Apply legendary group", pApplyGroup, {key: "leg-group-apply", kind: "primary", disabled: !groupPlan.changedIds.length})),
+		) : null,
 		h("div.ewc-prep__grid", null,
 			field("Name", input({key: "leg-name", value: L.name, placeholder: "Tail Swipe", onInput: set("name")})),
 			field("Cost", input({key: "leg-cost", value: L.cost, isNum: true, onInput: set("cost")}), {hint: "1–9"}),

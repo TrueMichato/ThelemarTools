@@ -134,6 +134,7 @@ function makeInventory (state) {
 function makeRest (state) {
 	const page = makePage(state);
 	page._lastRestSnapshot = null;
+	page.saveCharacter.mockResolvedValue(true);
 	const rest = Object.create(CharacterSheetRest.prototype);
 	rest._state = state;
 	rest._page = page;
@@ -619,7 +620,7 @@ describe("EFA Experimental Elixir Long Rest UI transaction", () => {
 		}
 	});
 
-	test("canonical recovery runs exactly once and honors the generic exhaustion checkbox option", () => {
+	test("canonical recovery runs exactly once and honors the generic exhaustion checkbox option", async () => {
 		const state = makeState({level: 3});
 		addSupplies(state);
 		state.setExhaustion(2);
@@ -627,7 +628,7 @@ describe("EFA Experimental Elixir Long Rest UI transaction", () => {
 		const {rest, page} = makeRest(state);
 		const onLongRest = jest.spyOn(state, "onLongRest");
 
-		const result = rest._commitLongRestTransaction({
+		const result = await rest._commitLongRestTransaction({
 			restOptions: {clearTempHp: true, reduceExhaustion: false},
 			experimentalElixirDraft: prepared.draft,
 		});
@@ -654,7 +655,7 @@ describe("EFA Experimental Elixir Long Rest UI transaction", () => {
 		expect(state._data.features.at(-1).uses.current).toBe(1);
 	});
 
-	test("any modal-choice failure rolls back the one full snapshot with no success/undo boundary", () => {
+	test("any modal-choice failure rolls back the one full snapshot with no success/undo boundary", async () => {
 		const state = makeState({level: 3});
 		addSupplies(state);
 		const oldVial = createVial(state);
@@ -662,7 +663,7 @@ describe("EFA Experimental Elixir Long Rest UI transaction", () => {
 		const prepared = state.prepareEfaExperimentalElixirLongRestDraft({decision: "decline"});
 		const {rest, page} = makeRest(state);
 
-		const result = rest._commitLongRestTransaction({
+		const result = await rest._commitLongRestTransaction({
 			experimentalElixirDraft: prepared.draft,
 			applyModalChoices: () => {
 				state.setCurrentHp(1);

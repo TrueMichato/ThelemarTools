@@ -7,8 +7,8 @@ import httpServer from "http-server";
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 /** Port 0 atomically acquires a free port; binding errors never reuse someone else's server. */
-export async function startLocalServer ({port = 0} = {}) {
-	const server = httpServer.createServer({root: REPO_ROOT, cache: 600, cors: true});
+export async function startLocalServer ({port = 0, before = []} = {}) {
+	const server = httpServer.createServer({root: REPO_ROOT, cache: 600, cors: true, before});
 	await new Promise((resolve, reject) => {
 		server.server.once("error", reject);
 		server.listen(port, "127.0.0.1", resolve);

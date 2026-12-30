@@ -28,7 +28,9 @@ beforeAll(async () => {
 	};
 	globalThis.DataUtil = {
 		...(savedDataUtil || {}),
-		loadJSON: dataUtilLoadJSON,
+		craftingMaterial: {getDataUrl: () => "data/crafting.json"},
+		loadRawJSON: dataUtilLoadJSON,
+		pDoMetaMerge: async () => {},
 	};
 	await import("../../../js/charactersheet/charactersheet.js");
 	CharacterSheetPage = globalThis.CharacterSheetPage;
@@ -306,7 +308,7 @@ describe("EFA Artillerist Tools of the Trade", () => {
 			getItems: () => planItems,
 			filterByAllowedSources: values => values,
 			getSkillsList: () => [],
-			saveCharacter: jest.fn().mockResolvedValue(undefined),
+			saveCharacter: jest.fn().mockResolvedValue(true),
 			renderCharacter: jest.fn(),
 		};
 		const engine = new CharacterSheetRespecEngine({page, state: liveState});
@@ -391,7 +393,8 @@ describe("EFA Artillerist Tools of the Trade", () => {
 		const quickBuild = fs.readFileSync("js/charactersheet/charactersheet-quickbuild.js", "utf8");
 		const sheet = fs.readFileSync("js/charactersheet/charactersheet.js", "utf8");
 
-		for (const source of [builder, levelUp, quickBuild]) expect(source).toMatch(/processPendingFeatureChoices/);
+		for (const source of [builder, levelUp]) expect(source).toMatch(/processPendingFeatureChoices/);
+		expect(quickBuild).toMatch(/CharacterSheetLevelUp\.pResolveLevelChoices\s*\(/);
 		expect(sheet).toMatch(/const value = optionValue\(opt\);[\s\S]*finalize\(value\)/);
 	});
 
@@ -431,7 +434,7 @@ describe("EFA Artillerist Tools of the Trade", () => {
 		const tceWorkweeks = CharacterSheetCrafting.getCraftingWorkweeks(recipe, {state: tce, items: page.getItems()});
 
 		expect(dataUtilLoadJSON).toHaveBeenCalledTimes(1);
-		expect(dataUtilLoadJSON).toHaveBeenCalledWith(expect.stringMatching(/data\/crafting\.json$/));
+		expect(dataUtilLoadJSON).toHaveBeenCalledWith(expect.stringMatching(/data\/crafting\.json$/), {isSilent: true});
 		expect(recipe.value).toBeUndefined();
 		expect(recipe.resultItem).toEqual(expect.objectContaining({type: "WD|DMG", rarity: "rare"}));
 		expect(item).toEqual(expect.objectContaining({type: "WD|DMG", rarity: "rare"}));
@@ -475,7 +478,7 @@ describe("EFA Artillerist Tools of the Trade", () => {
 			getItems: () => planItems,
 			filterByAllowedSources: values => values,
 			getSkillsList: () => [],
-			saveCharacter: jest.fn().mockResolvedValue(undefined),
+			saveCharacter: jest.fn().mockResolvedValue(true),
 			renderCharacter: jest.fn(),
 		};
 		const engine = new CharacterSheetRespecEngine({page, state});

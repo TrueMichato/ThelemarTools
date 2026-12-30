@@ -41,7 +41,7 @@ function workspace (state, overrides = {}) {
 		getRaces: () => [],
 		getBackgrounds: () => [],
 		filterByAllowedSources: values => values,
-		saveCharacter: jest.fn().mockResolvedValue(undefined),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 		...overrides,
 	};

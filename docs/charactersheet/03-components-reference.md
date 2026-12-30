@@ -49,8 +49,26 @@ On startup, the saved-character list is populated before the URL character
 finishes loading. `_pLoadCharacter(id)` sets the select's **value** to the
 committed loaded ID after its async work, including when recovery from the
 active-character mirror supplies an option absent from the initial list.
-Choosing "Create New Character" still clears the select and starts a separate
-character; changing characters saves the previous one first.
+Choosing **New draft** clears the selection and starts a separate character.
+Switching saves the previous character first unless it is an untouched draft.
+
+### Standard Sheet on a phone
+
+**Characters** opens the local library. The wrench (**More**) in the header
+reveals the management tools, including **Roll Log** and **Settings**. It is
+separate from **More** in the bottom tab bar, which lists additional tabs.
+The header keeps its open or closed state when moving between desktop and
+phone. At larger text sizes the tools wrap; scroll down, not sideways.
+
+**Roll Log** marks unread rolls as seen. The list scrolls independently;
+**Close** or Escape inside the log returns focus to its button, or to **More**
+if the screen narrowed and hid the button. Roll history belongs to this tab
+and clears on reload.
+
+On Overview, edit current or temporary HP directly, or enter an amount and
+choose **Damage**. If a concentration check opens, its editable DC and all
+three choices stay in the dialog. The choices wrap below the explanation on
+narrow screens.
 
 ### Data Caches
 
@@ -642,6 +660,37 @@ _renderSpellList()
 **Lines**: ~2,008  
 **Role**: Items & Equipment
 
+**Using items.** Inventory and Combat share one pending choice per inventory
+row. Closing a prompt, switching characters, replacing the item or changing
+its quantity, charges, equipment or attunement invalidates the choice.
+A cancelled scroll check costs nothing; a completed failed check consumes
+the scroll. Healing reports HP actually gained, not the uncapped roll.
+Staff healing still goes to the chosen recipient; **Apply to Self** works
+only on the original character. A manual recharge reuses the displayed roll.
+Gemstone buttons spend or restore the socket's uses, not the host's charges.
+If the result says **Not saved**, retry Save or export a backup instead of
+repeating the action.
+
+**Pearl of Power and Winged Boots.** Their source-qualified powers use the
+same guarded item controls as other equipment. Pearl recovery asks for an
+expended ordinary or Pact slot and confirms the attuned pearl is physically
+on your person; it need not be equipped. The DMG pearl can convert a higher
+slot to a temporary ordinary level-3 slot, whereas XDMG only restores slots
+of level 3 or lower. A rest does not restore either pearl's daily use.
+
+Winged Boots grant no passive flight. DMG boots have a 240-minute bank,
+consume at least one minute per flight, fly at walking speed, and recover
+120 minutes per 720 minutes unused. XDMG boots spend one of four charges per
+activation for 60 minutes of 30-foot flight, with `1d4` charges restored at dawn.
+Unequipping or ending attunement ends active flight, not the bank's recharge.
+
+The powers dialog shows remaining time and offers **Declare elapsed time**
+and **Declare dawn**. Time means shared, declared game minutes, not elapsed
+wall-clock time; rests already advance that clock. Stop flight before
+declaring unused time. Dawn is a separately confirmed event affecting every
+dawn-recharging item; do not declare the same dawn twice. The sheet does not
+track altitude or adjudicate the boots' 30-foot-per-round descent.
+
 ### Key Methods
 
 ```javascript
@@ -765,34 +814,66 @@ merging never change stored rows, source identity, ownership, or resource uses.
 ## CharacterSheetRest
 
 **File**: `js/charactersheet/charactersheet-rest.js`  
-**Lines**: ~391  
 **Role**: Rest Mechanics
 
 ### Key Methods
 
 ```javascript
-// Short Rest
 _showShortRestDialog()
-_performShortRest(hitDiceSpent)
-
-// Long Rest
 _showLongRestDialog({focusAdventurersAtlas = false, focusSimulacrum = null} = {})
-_performLongRest()
+await _onUndoRest()
 ```
+
+### Confirming and undoing a rest
+
+**Will recover** shows automatic changes. An item at 4/5 charges with a
+`1d6` recharge shows the formula and a maximum gain of one, without rolling.
+Expand **Won’t recover / expires** to check full counters, other recharge
+times and expirations. **Check manually** flags unclear balances or unsupported
+formulas instead of promising a refill. **Your choices** keeps the existing
+controls for Hit Dice, effects and other options. Expanding details does not
+reset a draft.
+
+Only **Finish** applies a rest. A rolled Hit Die stays in the dialog until
+confirmation. A repeated click cannot spend it or advance the clock twice.
+If the character changes while the dialog is open, reopen the rest and check
+the current HP, dice and choices. A failed save normally restores the sheet
+and leaves the previous Undo intact. If the sheet changed during the save,
+no older snapshot is applied; check the original character before retrying.
+
+After a successful save, the **Saved** notification shows actual changes,
+with extra rows available on demand. If that item rolled 3, it reports the
+roll separately from **+1 (4 → 5/5)**. A roll that restored nothing still
+appears in Roll History. The Hit Die preview and saved HP reflect the HP cap,
+not just the sum of rolls.
+
+**Undo Short Rest** or **Undo Long Rest** in Quick Actions restores the last
+completed rest once, in this session only. Use it before making other edits.
+Switching or reloading the character, changing the saved copy, or applying a
+follow-up such as an item repair can make Undo unsafe. Instead of losing those
+changes, correct the affected HP, Hit Dice, slots, counters and time manually.
+If Undo fails to save and nothing else has changed, the rested state is
+restored and Undo can be retried. A failed optional prompt never reverses a
+saved rest.
 
 ### Short Rest Effects
 
-1. Spend hit dice to heal
-2. Recover certain class features
-3. Recover Warlock pact slots
+1. Optionally spend Hit Dice to heal.
+2. Recover eligible counters, including standalone feat and innate spell uses.
+   A shared feature and resource recover once, even on a partial refill.
+3. Refill Pact slots. Ordinary spell slots need a separate eligible recovery choice.
+4. Recharge items marked for short rests, not time-of-day items.
 
 ### Long Rest Effects
 
-1. Regain all HP
-2. Recover hit dice (up to half total)
-3. Recover all spell slots
-4. Recover all class features
-5. Reset death saves
+1. Regain all HP and reset death saves.
+2. Recover half the dice of each type, rounded down (minimum one, capped at maximum).
+3. Refill ordinary and Pact slots and recover eligible counters.
+4. Recharge items marked for long rests, dawn, dusk or midnight. A short-rest-only
+   item does not recharge here. Rolled recharges are capped by the missing charges.
+
+See the [recovery calculation](04-state-management.md#rest-recovery-calculation)
+for direct State differences and the boundaries of the projection.
 
 ### XPHB Simulacrum repair during the owner's Long Rest
 
@@ -808,8 +889,8 @@ opens this ordinary owner Long Rest dialog and focuses that copy's amount input.
 PHB copies use their separate alchemical laboratory repair flow, not this fieldset.
 The owner's recovery completes first, then `repairSimulacrum` commits only paid HP
 before the normal awaited owner save. The copy never rests or refills its pools.
-Payment/projection/save failures roll back the whole rest; **Undo Rest** restores
-pre-rest companion snapshots and the exact currency denominations together.
+Payment/projection/save failures use the same guarded rollback; **Undo Rest**
+restores pre-rest companion snapshots and the exact currency denominations together.
 Duplicate confirmation and stale character identity/navigation are guarded.
 
 Focused coverage: `CharacterSheetSimulacrumRest.test.js` drives the actual dialog
@@ -821,24 +902,75 @@ second repair implementation.
 ## CharacterSheetLevelUp
 
 **File**: `js/charactersheet/charactersheet-levelup.js`  
-**Lines**: ~3,628  
 **Role**: Level Progression
 
 ### Key Methods
 
 ```javascript
-// Main flow
-showLevelUpDialog(className)
-_applyLevelUp(choices)
-
-// Feature options
-_findFeatureOptions(feature, characterLevel)
-_renderFeatureChoices(features)
-
-// ASI/Feats
-_renderASIChoice()
-_applyASI(choices)
+showLevelUp(className)
+showMulticlass()
+_buildLevelUpCandidate(choices, draft)
+_reviewLevelUp(candidate, choices, draft)
+_applyLevelUp(choices, draft)
 ```
+
+**Ordinary Level Up** adds one level to an existing class. Expand **What
+changes** beside Finish to compare actual gains, losses and remaining uses.
+Missing required choices return to the relevant section. Unfilled spell or
+weapon mastery slots are optional; a deferred feature or companion setup
+remains pending. Only a material loss adds a confirmation.
+
+The preview does not roll dice. Finish collects the late choices, rolls HP
+once if requested and records the bare die. A rejected save keeps the wizard
+open; retrying with the same selections reuses the completed choices and
+die. Changing the selections rebuilds the candidate, not the die. HP returns
+to the recalculated maximum, including earlier levels affected by Constitution
+or a feat. The calculation uses the same level history as reload. Missing
+earlier levels use inferred class order and averages, not invented rolls. If
+the resulting history is still inconsistent, State uses averages even though
+the new die is recorded.
+
+This is not a rest. For example, leveling an XPHB or TGTT Fighter from 3 to 4
+changes a partly used Second Wind from 1/2 to 1/3 and a full one from 2/2 to
+3/3. PHB retains one use. Spell slots and other pools keep their own scaling
+rules.
+
+**Add Class** adds the first level of a different class. If there are no
+level-one choices, **What changes** appears in the class list. Otherwise
+it appears beside **Confirm & Add** in Level 1 Choices. The review shows
+the class and source, character level, recalculated HP, grants and changes
+to slots and uses. Pact slots stay separate from ordinary spell slots.
+The original starting class and its saving throws do not change.
+
+**Add Anyway** overrides only the listed ability prerequisites. Required
+choices still have to be made, but a skill already learned does not count
+as an available pick. Spells and cantrips can be left for the Spells tab.
+**Decide later** keeps a queued choice pending. Cancelling a late picker
+returns to the last dialog without applying the class. A refused save keeps
+the choices for retry; after a confirmed save, a refresh warning means
+reload the character, not add the class again.
+
+**Quick Build** advances an existing character or continues after Builder
+has created and saved level 1. In **Review & Confirm**, expand **What
+changes** to see the net result and each level in class allocation order.
+The character level and the level in that class are separate. For example,
+after Fighter 2, the next row can be **Level 3: Warlock [PHB] 1**. Feature
+reference cards describe rules; the disclosure reports what the sheet gains
+or loses, including remaining uses and the recalculated full HP.
+
+Quick Build uses the dice entered or rolled on **Hit Points**; opening
+Review doesn't roll them again. Unlike advancing one level at a time,
+the spellbook and prepared-spell pickers collect a batch, and weapon
+masteries are a final loadout. Known spells retain their individual level
+owners. Matching choices and dice use the same class rules; a batch is not
+a sequence of rests.
+
+**Build Character** collects outstanding feature, spell, scribing and
+companion choices, asks about material losses, then saves the batch once.
+Cancel a late choice to return to Review without applying any levels.
+Invalid choices return to their step. A refused save keeps the choices
+and dice for retry. If a save succeeded but the sheet couldn't refresh,
+reload the saved character rather than submitting the build again.
 
 ### Level Up Choices
 
@@ -854,6 +986,11 @@ class-feature references determine the slots, including Fighter 6/14 and Rogue
 cross-source discovery requires an exact catalog match for class, class source,
 feature source, name, and level. Complete feature data does not silently fall
 back to standard levels. Level-19 Epic Boons retain their separate feat policy.
+
+For class-granted feats, the class lists the permitted categories explicitly:
+`FS` alone does not grant `FS:R` or `FS:P`. Quick Build checks prerequisites
+against the feature gained at that level as well as the existing sheet. A
+Ranger can choose a Fighting Style at level 2 without first saving that level.
 
 Both wizards use canonical feat eligibility, so an already-owned repeatable ASI
 remains available at another improvement opportunity even when saved feat
@@ -879,7 +1016,7 @@ and repair/rebuild from evidenced history. Other Respec choices remain available
 
 ### Export Formats
 
-1. **JSON**: Full character data for backup/transfer (download / clipboard)
+1. **JSON**: **Preview raw data** and **Copy to Clipboard** use the same serialized character. The read-only textarea receives its `.value` directly so encoded dice attributes and markup in notes stay literal. The download adds `fileType` and `siteVersion` and uses different indentation.
 2. **Print/PDF**: Opens a self-contained print-optimized HTML document via `CharacterSheetPdf` (browser “Save as PDF”). Not a binary PDF file generator.
 3. **NPC / bestiary**: Converts the live sheet to a 5etools homebrew monster via `CharacterSheetNpcExporter` (preview, Copy JSON, Download, Save to Homebrew).
 
@@ -900,8 +1037,11 @@ Print button / Export dialog "Print / PDF"
 `CharacterSheetModal.pGetShow({isMinHeight0: true, hasFooter: true})`.
 `eleModalInner` scrolls the file/JSON form; `eleModalFooter` holds nonshrinking
 Cancel/Import actions. Only `charsheet__import-*` selectors own this layout;
-other dialogs retain their existing behavior. Files still populate the editable
-JSON preview and commit through the unchanged `_importCharacterData()` path.
+other dialogs retain their existing behavior. Files populate the editable
+JSON preview. The dialog and Play Mode both use `_importCharacterData()` to
+unwrap the file, check class rules and stage the character before changing the
+live sheet. Play Mode uses the replacement path and reports success only after
+the save succeeds.
 
 ### NPC export pipeline
 
@@ -956,7 +1096,7 @@ unchanged generic/EFA controls in `CharacterSheetPdf.test.js`.
 _showExportDialog()
 _showImportDialog()
 _showNpcExportDialog()
-_importJson(jsonStr)
+_importCharacterData(rawData, {replaceExisting})
 _openPdfPrintView()
 _printCharacter() // live UI quick print (not parchment layout)
 ```
@@ -1224,6 +1364,12 @@ Rendered inline in the **Skills** tab via `_renderLoreSkillsSection()` in `chara
 ## Filtered picker grammar (empty / reset / disclosure / popovers)
 
 **Helper**: `js/charactersheet/charactersheet-filter-picker-helpers.js` (`CharacterSheetFilterPickerHelpers`).
+
+Add Item and Add Spell call `bindPickerEvents` after building their initial
+results. It focuses search immediately and paints the latest typed value at
+most once per animation frame. Each modal aborts its own listeners and pending
+frame on close. Filter buttons still act immediately. Add Item still groups
+the first 150 sorted matches; Add Spell still virtualizes the full result.
 
 Shared UX for Add Spell / Item / Feat, conditions source filter, builder spell pickers, and custom-abilities search:
 

@@ -1,4 +1,6 @@
 import {expect, test} from "@playwright/test";
+import {CharacterFirstVisitPage} from "../pages/CharacterFirstVisitPage";
+import {CharacterSheetPage} from "../pages/CharacterSheetPage";
 import {clearCharacterStorage} from "../utils/characterStorage";
 
 /**
@@ -165,6 +167,29 @@ test.describe("Character spawner", () => {
 		expect(result.classes.join()).toContain("Paladin 6");
 		expect(result.classes.join()).toContain("Devotion");
 		expect(result.race).toContain("Human");
+	});
+
+	test("CS-BUG-185 (FIXED): save: false leaves no roster entry or unload recovery after Quick Build", async ({page}) => {
+		const spec = "fighter/champion/5";
+		const sheet = new CharacterFirstVisitPage(page);
+		await sheet.visit("?id=");
+		const savedId = await new CharacterSheetPage(page).spawnSavedCharacter(spec, "Saved Fighter");
+		const savedIds = async () => (await sheet.importer.roster()).map(row => row.id);
+		expect(await savedIds()).toEqual([savedId]);
+
+		const result = await spawn(page, spec);
+		expectClean(result, spec);
+		expect(result.level).toBe(5);
+		expect(result.classes.join()).toContain("Champion");
+
+		const {id} = await sheet.read();
+		expect(id).toBeTruthy();
+		expect(id).not.toBe(savedId);
+		expect(await savedIds()).toEqual([savedId]);
+		await sheet.visit("?id=");
+		expect((await sheet.read()).id).not.toBe(id);
+		expect(await savedIds()).toEqual([savedId]);
+		expect((await sheet.readRecoveryAndQueue(id)).rescue).toBeNull();
 	});
 
 	test("stores its spec so the character can be respawned against newer code", async ({page}) => {

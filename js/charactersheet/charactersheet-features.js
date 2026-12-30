@@ -960,11 +960,11 @@ class CharacterSheetFeatures {
 		// click through the page's real activation pipeline (rolls/applies effects, consumes
 		// the right resource, opens the right modal) instead of a bare use decrement.
 		if (this._page?._getActivatableAbilityForFeature?.(feature)) {
-			Promise.resolve(this._page._pUseFeatureAbility(feature)).catch(e => {
+			return Promise.resolve(this._page._pUseFeatureAbility(feature)).catch(e => {
 				// eslint-disable-next-line no-console
 				console.error("[CharSheet Features] Error using ability:", e);
+				JqueryUtil.doToast({type: "warning", content: "Ability did not finish. Check the remaining uses before trying again."});
 			});
-			return;
 		}
 
 		// (CS-BUG-103) A feature whose active state is GATED by an unmet `requiresStates`
@@ -985,12 +985,40 @@ class CharacterSheetFeatures {
 		// Plain uses-tracking features (not classified abilities): decrement the use count.
 		if (!feature.uses) return;
 		if (feature.uses.current > 0) {
-			this._state.setFeatureUses(featureId, feature.uses.current - 1);
-			this.render();
-			this._page.saveCharacter();
+			return this._page._pRunResourceAction(`feature:${featureId}`, owner => {
+				const {current} = feature.uses;
+				this._state.setFeatureUses(featureId, current - 1);
+				return this._page._pFinishResourceAction(owner, `${feature.name} ${current} → ${current - 1}`);
+			});
 		} else {
 			JqueryUtil.doToast({type: "warning", content: `No uses of ${feature.name} remaining!`});
 		}
+	}
+
+	refreshUseControls () {
+		const features = new Map(this._state.getFeatures().map(it => [it.id, it]));
+		let entries;
+		for (const card of document.querySelectorAll(".charsheet__feature[data-feature-id]")) {
+			const feature = features.get(card.dataset.featureId);
+			if (!feature) continue;
+			const badge = card.querySelector(".charsheet__feature-uses");
+			if (badge && feature.uses) badge.textContent = `${feature.uses.current}/${feature.uses.max}`;
+			const use = card.querySelector(".charsheet__feature-use");
+			if (use) {
+				entries ||= this._state.getActivatableFeatures();
+				use.disabled = !this._page._canUseFeature(feature, this._page._getActivatableAbilityForFeature(feature, entries));
+			}
+		}
+		const feats = new Map(this._state.getFeats().map(it => [it.id, it]));
+		for (const card of document.querySelectorAll(".charsheet__feat[data-feat-id]")) {
+			const feat = feats.get(card.dataset.featId);
+			if (!feat?.uses) continue;
+			const use = card.querySelector(".charsheet__feat-activate");
+			if (!use) continue;
+			use.disabled = feat.uses.current < 1;
+			card.querySelector(".charsheet__feat-uses").textContent = `(${feat.uses.current}/${feat.uses.max})`;
+		}
+		this._renderFeaturesSummary();
 	}
 
 	_toggleResourcePip (resourceId, pip) {
@@ -1063,10 +1091,11 @@ class CharacterSheetFeatures {
 		// optional-feature combat methods (which already group correctly).
 		const {optionalFeatures, autoGrantedCombatMethods, standaloneFeatures, featureOptions} =
 			CharacterSheetClassUtils.partitionClassFeaturesForDisplay(features, this._state.getClericFeatureDisplayContext?.());
+		const entries = this._state.getActivatableFeatures?.();
 
 		// Render standalone class features
 		standaloneFeatures.forEach(feature => {
-			const featureEl = this._renderFeature(feature);
+			const featureEl = this._renderFeature(feature, entries);
 			container.append(featureEl);
 		});
 
@@ -1095,7 +1124,7 @@ class CharacterSheetFeatures {
 				const groupBody = groupContainer.querySelector(".charsheet__feature-group-body");
 
 				group.features.forEach(feature => {
-					const featureEl = this._renderFeature(feature);
+					const featureEl = this._renderFeature(feature, entries);
 					groupBody.append(featureEl);
 				});
 
@@ -1150,7 +1179,7 @@ class CharacterSheetFeatures {
 				const groupBody = groupContainer.querySelector(".charsheet__feature-group-body");
 
 				group.features.forEach(feature => {
-					const featureEl = this._renderFeature(feature);
+					const featureEl = this._renderFeature(feature, entries);
 					groupBody.append(featureEl);
 				});
 
@@ -2306,7 +2335,7 @@ class CharacterSheetFeatures {
 		return featureTypes.map(ft => ft.replace(/:/g, " ")).join(", ");
 	}
 
-	_renderFeature (feature) {
+	_renderFeature (feature, entries = null) {
 		const isExpanded = this._expandedFeatures.has(feature.id);
 		const isEfaExperimentalElixir = CharacterSheetClassUtils.isExactEfaExperimentalElixir(feature);
 		const efaExperimentalElixirUi = isEfaExperimentalElixir
@@ -2320,7 +2349,7 @@ class CharacterSheetFeatures {
 		// Tongue) get a working Use button here even when they carry no `uses` pool of their
 		// own (Guided Strike spends Channel Divinity; Forked Tongue opens the swap modal).
 		// This features-area button is the single canonical "use this ability" path.
-		const abilityEntry = this._page?._getActivatableAbilityForFeature?.(feature) || null;
+		const abilityEntry = this._page?._getActivatableAbilityForFeature?.(feature, entries) || null;
 		const isAbility = !!abilityEntry;
 		const featureUtility = CharacterSheetState.getFeatureInteractionDescriptor?.(feature)?.utilityAction || null;
 		const featureUtilityLabel = CharacterSheetState.getFeatureInteractionDescriptor?.(feature)?.utilityLabel || "Resolve";
@@ -2627,7 +2656,7 @@ class CharacterSheetFeatures {
 					<button type="button" class="charsheet__feature-toggle glyphicon ${isExpanded ? "glyphicon-chevron-down" : "glyphicon-chevron-right"}" aria-expanded="${isExpanded}"></button>
 					<span class="charsheet__feature-name">${featureNameHtml}</span>
 					${feature.level ? `<span class="badge badge-secondary">Lvl ${feature.level}</span>` : ""}
-					${hasUses ? `<span class="badge badge-info">${feature.uses.current}/${feature.uses.max}</span>` : ""}
+					${hasUses ? `<span class="badge badge-info charsheet__feature-uses">${feature.uses.current}/${feature.uses.max}</span>` : ""}
 					${relentlessRageDc != null ? `<span class="badge badge-info" title="Resets to DC 10 after a short or long rest">Next save DC ${relentlessRageDc}</span>` : ""}
 					${isPrimalFocus && this._state.hasPrimalFocus?.() ? `<span class="badge ${this._state.getPrimalFocusMode?.() === "predator" ? "badge-danger" : "badge-info"}">${this._state.getPrimalFocusMode?.() === "predator" ? "🎯" : "🛡️"} ${(this._state.getPrimalFocusMode?.() || "predator").toTitleCase()}</span>` : ""}
 					${primalFocusSwitchesBadge}
@@ -2641,7 +2670,7 @@ class CharacterSheetFeatures {
 					<div class="charsheet__feature-actions">
 						${efaExperimentalElixirUi?.actionHtml || ""}
 						${featureUtility ? `<button class="ve-btn ve-btn-xs ve-btn-info charsheet__feature-utility" data-utility="${featureUtility}">${featureUtilityLabel}</button>` : ""}
-						${showUseBtn ? `<button class="ve-btn ve-btn-xs ve-btn-primary charsheet__feature-use" title="${isAbility ? "Use this ability" : "Use Feature"}">Use</button>` : ""}
+						${showUseBtn ? `<button class="ve-btn ve-btn-xs ve-btn-primary charsheet__feature-use" title="${isAbility ? "Use this ability" : "Use Feature"}" ${this._page?._canUseFeature?.(feature, abilityEntry) === false ? "disabled" : ""}>Use</button>` : ""}
 						<button class="ve-btn ve-btn-xs ${this._state.getFeatureNote?.(feature.id) ? "ve-btn-warning" : "ve-btn-default"} charsheet__feature-note" title="${this._state.getFeatureNote?.(feature.id) ? "Edit Note" : "Add Note"}">
 							<span class="glyphicon glyphicon-comment"></span>
 						</button>
@@ -2790,7 +2819,7 @@ class CharacterSheetFeatures {
 			// feat the page exposes an Inspiring-Leader-style handler for + that carries uses.
 			const isActivatableFeat = /^inspiring leader$/i.test(feat.name || "") && feat.uses;
 			const featUsesStr = isActivatableFeat
-				? `<span class="ve-muted ml-2 ve-small">(${feat.uses.current}/${feat.uses.max})</span>`
+				? `<span class="ve-muted ml-2 ve-small charsheet__feat-uses">(${feat.uses.current}/${feat.uses.max})</span>`
 				: "";
 			const featActivateBtn = isActivatableFeat
 				? `<button class="ve-btn ve-btn-xs ve-btn-primary charsheet__feat-activate" title="Use ${feat.name}" ${feat.uses.current > 0 ? "" : "disabled"}>Use</button>`
@@ -2859,6 +2888,7 @@ class CharacterSheetFeatures {
 		container.innerHTML = "";
 
 		const resources = this._state.getResources();
+		const limitedAbilities = (this._state.getCustomAbilities?.() || []).filter(a => a.mode === "limited");
 
 		// Check if character uses the combat methods system (has traditions or methods)
 		const usesCombatSystem = this._state.usesCombatSystem?.() || false;
@@ -2886,32 +2916,14 @@ class CharacterSheetFeatures {
 					</div>
 				`});
 
-				// Use button - decrease stamina by 1
-				stamina.querySelector(".charsheet__stamina-use-btn").addEventListener("click", () => {
-					const current = this._state.getStaminaCurrent() || 0;
-					if (current > 0) {
-						this._state.setStaminaCurrent(current - 1);
-						this._page?._saveCurrentCharacter?.();
-						this._page?._refreshResourceDisplays?.();
-					}
-				});
-
-				// Restore button - increase stamina by 1
-				stamina.querySelector(".charsheet__stamina-restore-btn").addEventListener("click", () => {
-					const current = this._state.getStaminaCurrent() || 0;
-					const max = this._state.getStaminaMax() || 0;
-					if (current < max) {
-						this._state.setStaminaCurrent(current + 1);
-						this._page?._saveCurrentCharacter?.();
-						this._page?._refreshResourceDisplays?.();
-					}
-				});
+				stamina.querySelector(".charsheet__stamina-use-btn").addEventListener("click", () => this._page._pAdjustStamina(-1));
+				stamina.querySelector(".charsheet__stamina-restore-btn").addEventListener("click", () => this._page._pAdjustStamina(1));
 
 				container.append(stamina);
 			}
 		}
 
-		if (!resources.length && !usesCombatSystem) {
+		if (!resources.length && !usesCombatSystem && !limitedAbilities.length) {
 			container.append(e_({outer: `<p class="ve-muted text-center">No class resources</p>`}));
 			return;
 		}
@@ -2963,20 +2975,10 @@ class CharacterSheetFeatures {
 			});
 
 			// Restore button - increase current by 1
-			row.querySelector(".charsheet__resource-restore-btn").addEventListener("click", () => {
-				if (resource.current < resource.max) {
-					this._state.setResourceCurrent(resource.id, resource.current + 1);
-					this._page?._saveCurrentCharacter?.();
-					this._page?._refreshResourceDisplays?.();
-				}
-			});
+			row.querySelector(".charsheet__resource-restore-btn").addEventListener("click", () => this._page._pRestoreResource(resource.id));
 
 			container.append(row);
 		});
-
-		// Add limited-use custom abilities
-		const customAbilities = this._state.getCustomAbilities?.() || [];
-		const limitedAbilities = customAbilities.filter(a => a.mode === "limited");
 
 		limitedAbilities.forEach(ability => {
 			// Get the uses display (handles both self-contained and linked resources)
@@ -2998,7 +3000,7 @@ class CharacterSheetFeatures {
 					<span class="charsheet__resource-name">${ability.name}</span>
 					<span class="charsheet__resource-recharge ve-muted ve-small ml-2">(${uses.recharge === "short" ? "Short" : "Long"})</span>
 					<div class="charsheet__resource-uses ml-auto">
-						<button class="ve-btn ve-btn-xs ve-btn-danger mr-2 charsheet__ability-use-btn" ${!canUse ? "disabled" : ""}>Use</button>
+						<button class="ve-btn ve-btn-xs ve-btn-danger mr-2 charsheet__ability-use-btn" ${!canUse ? "disabled" : ""}>${this._page._getLimitedAbilityUseLabel(ability)}</button>
 						<span class="charsheet__resource-current">${uses.current}</span>
 						<span class="charsheet__resource-max">/ ${uses.max}</span>
 						<button class="ve-btn ve-btn-xs ve-btn-success ml-2 charsheet__ability-restore-btn" ${!canRestore ? "disabled" : ""}>+</button>
@@ -3006,19 +3008,8 @@ class CharacterSheetFeatures {
 				</div>
 			`});
 
-			row.querySelector(".charsheet__ability-use-btn").addEventListener("click", () => {
-				if (this._state.useCustomAbility(ability.id)) {
-					this._page?._saveCurrentCharacter?.();
-					this._page?._refreshResourceDisplays?.();
-				}
-			});
-
-			row.querySelector(".charsheet__ability-restore-btn").addEventListener("click", () => {
-				if (this._state.restoreCustomAbilityUse(ability.id)) {
-					this._page?._saveCurrentCharacter?.();
-					this._page?._refreshResourceDisplays?.();
-				}
-			});
+			row.querySelector(".charsheet__ability-use-btn").addEventListener("click", () => this._page._pUseLimitedAbility(ability.id));
+			row.querySelector(".charsheet__ability-restore-btn").addEventListener("click", () => this._page._pUseLimitedAbility(ability.id, {restore: true}));
 
 			container.append(row);
 		});

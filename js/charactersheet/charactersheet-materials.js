@@ -14,6 +14,7 @@
  */
 
 import {CharacterSheetModal} from "./charactersheet-modal.js";
+import * as MaterialRules from "../itembuilder/itembuilder-composition-rules.js";
 
 // Project globals — typed via globalThis cast for TypeScript checkJs
 const {e_, ee, Renderer} = /** @type {*} */ (globalThis);
@@ -46,23 +47,15 @@ class CharacterSheetMaterials {
 	// Constants
 	// ==========================================
 
-	/**
-	 * The Weapon Damage Progression from the material rules. Wider than the upgrade
-	 * ladder in `CharacterSheetUpgrades.increaseDamageDie`, which caps at 1d12 — that
-	 * helper is deliberately left alone so the `Superior` upgrade is unchanged.
-	 */
 	static DIE_LADDER = Parser.ITEM_MATERIAL_DAMAGE_DIE_PROGRESSION?.map(it => it.die)
-		|| ["1d4", "1d6", "1d8", "1d10", "1d12", "2d6", "2d8", "2d10", "2d12", "3d8", "3d10"];
+		|| MaterialRules.DIE_LADDER;
 
 	/** Off-ladder dice the rules call out as equivalents, mapped to their ladder step. */
-	static DIE_EQUIVALENTS = Object.fromEntries(
-		(Parser.ITEM_MATERIAL_DAMAGE_DIE_PROGRESSION || [
-			{equivalent: "2d4", step: 5},
-			{equivalent: "3d6", step: 9},
-		])
+	static DIE_EQUIVALENTS = Parser.ITEM_MATERIAL_DAMAGE_DIE_PROGRESSION ? Object.fromEntries(
+		Parser.ITEM_MATERIAL_DAMAGE_DIE_PROGRESSION
 			.map((it, ix) => it.equivalent ? [it.equivalent, (it.step ?? ix + 1) - 1] : null)
 			.filter(Boolean),
-	);
+	) : MaterialRules.DIE_EQUIVALENTS;
 
 	/** Iron, not steel, is the metal baseline for density-derived weight. */
 	static METAL_BASELINE_DENSITY = 7.87;
@@ -236,12 +229,7 @@ class CharacterSheetMaterials {
 	 * and its affinity applies *only* in that role. Only weapons are genuinely ambiguous: a
 	 * crystal blade might be forged as the edge or carried as a focus.
 	 */
-	static KIND_ROLES = {
-		weapon: ["strikingSurface", "focus"],
-		armor: ["protectiveLayer"],
-		shield: ["protectiveLayer"],
-		other: ["focus"],
-	};
+	static KIND_ROLES = MaterialRules.KIND_ROLES;
 
 	static CATEGORY_LABELS = {
 		metal: "Metals",
@@ -262,26 +250,14 @@ class CharacterSheetMaterials {
 	/**
 	 * Move a damage die along the Weapon Damage Progression.
 	 *
-	 * Unlike `CharacterSheetUpgrades.increaseDamageDie`, this walks the full 11-step
-	 * material ladder and accepts NEGATIVE steps (Gold −1, Heart Stone −2).
+	 * Accepts NEGATIVE steps (Gold −1, Heart Stone −2).
 	 *
 	 * @param {string} damageDie e.g. "1d6", "2d6", "1d10"
 	 * @param {number} steps Signed number of steps to move.
 	 * @returns {string} The stepped die, or the input unchanged if it is off-ladder.
 	 */
 	static stepDamageDie (damageDie, steps = 1) {
-		if (!damageDie || !steps) return damageDie;
-		const norm = String(damageDie).trim().toLowerCase();
-		const match = norm.match(/^(\d+)d(\d+)$/);
-		if (!match) return damageDie;
-
-		const canonical = `${parseInt(match[1])}d${parseInt(match[2])}`;
-		let idx = CharacterSheetMaterials.DIE_LADDER.indexOf(canonical);
-		if (idx === -1) idx = CharacterSheetMaterials.DIE_EQUIVALENTS[canonical] ?? -1;
-		if (idx === -1) return damageDie;
-
-		const newIdx = Math.max(0, Math.min(idx + steps, CharacterSheetMaterials.DIE_LADDER.length - 1));
-		return CharacterSheetMaterials.DIE_LADDER[newIdx];
+		return MaterialRules.stepDamageDie(damageDie, steps, CharacterSheetMaterials.DIE_LADDER, CharacterSheetMaterials.DIE_EQUIVALENTS);
 	}
 
 	// ==========================================
@@ -365,13 +341,7 @@ class CharacterSheetMaterials {
 		}
 	}
 
-	/**
-	 * Resolve an item's Draconic Domain Resonance reference to its full entity. Mirrors
-	 * `resolveMaterial`: the reference is stored on the item, the entity lives in the catalog.
-	 * @param {object} item
-	 * @param {Array<object>} [allResonances]
-	 * @returns {object|null}
-	 */
+	/** Read the stored resonance references from either save shape. */
 	static getResonanceRefs (item) {
 		const value = item?.material?.resonance;
 		return (Array.isArray(value) ? value : [value]).filter(ref => ref?.name);
@@ -415,25 +385,15 @@ class CharacterSheetMaterials {
 		return plus && value > 0 ? `+${value}` : String(value);
 	}
 
-	static isWeapon (item) { return !!(item?.weapon || item?.type === "M" || item?.type === "R"); }
-	static isArmor (item) { return !!(item?.armor || item?.type === "LA" || item?.type === "MA" || item?.type === "HA" || (item?.ac != null && item?.acBonus == null)); }
-	static isShield (item) { return !!(item?.shield || item?.type === "S" || item?.acBonus != null); }
+	static isWeapon = MaterialRules.isWeapon;
+	static isArmor = MaterialRules.isArmor;
+	static isShield = MaterialRules.isShield;
 
 	/** The `appliesTo` bucket an item falls into, for gating material effects. */
-	static getItemKind (item) {
-		if (CharacterSheetMaterials.isShield(item)) return "shield";
-		if (CharacterSheetMaterials.isArmor(item)) return "armor";
-		if (CharacterSheetMaterials.isWeapon(item)) return "weapon";
-		return "other";
-	}
+	static getItemKind = MaterialRules.getItemKind;
 
 	/** Whether a material may be applied to this item at all. */
-	static isEligible (item, material) {
-		if (!material) return false;
-		const kind = CharacterSheetMaterials.getItemKind(item);
-		if (!Array.isArray(material.appliesTo)) return true;
-		return material.appliesTo.includes(kind);
-	}
+	static isEligible = MaterialRules.isEligible;
 
 	/** Every material this item could legally be made from. */
 	getEligibleMaterials (item) {
@@ -455,11 +415,7 @@ class CharacterSheetMaterials {
 	}
 
 	/** The roles this item could host, given what the material is capable of. */
-	static getAvailableRoles (item, material) {
-		const kindRoles = CharacterSheetMaterials.KIND_ROLES[CharacterSheetMaterials.getItemKind(item)] || [];
-		const matRoles = material?.roles?.length ? material.roles : kindRoles;
-		return kindRoles.filter(r => matRoles.includes(r));
-	}
+	static getAvailableRoles = MaterialRules.getAvailableRoles;
 
 	/**
 	 * Which part of the item this material actually forms. Defaults to the first role the item
@@ -786,36 +742,16 @@ class CharacterSheetMaterials {
 
 		const kind = CharacterSheetMaterials.getItemKind(item);
 		const fx = CharacterSheetMaterials.getMaterialEffects(item, mat);
-		const out = {...item};
 		const degradation = opts.isSkipDegradation ? null : CharacterSheetMaterials.getDegradationStatus(item, mat);
 
 		// --- Damage: signed steps along the progression ---
 		// A degraded edge subtracts further steps, so the two are summed before stepping —
 		// stepping twice would round through the ladder's off-ladder rungs differently.
-		const dmgSteps = CharacterSheetMaterials.axisValue(mat.damage) + (degradation?.damageStepDelta || 0);
-		if (dmgSteps && kind === "weapon") {
-			if (out.dmg1) out.dmg1 = CharacterSheetMaterials.stepDamageDie(out.dmg1, dmgSteps);
-			if (out.dmg2) out.dmg2 = CharacterSheetMaterials.stepDamageDie(out.dmg2, dmgSteps);
-		}
-
-		// --- Protection: sets the BASE AC of armour, before Dex and shield ---
-		const protection = degradation?.zeroedAxes?.includes("protection")
-			? 0
-			: CharacterSheetMaterials.axisValue(mat.protection);
-		if (protection && kind === "armor") out.ac = protection;
-
-		// --- Critical: each positive point lowers the threshold by 1 ---
-		// Weapons only: a crit threshold on a breastplate is inert — nothing rolls
-		// against it — so setting one would have the summary promise an effect that
-		// never lands.
-		const critical = degradation?.zeroedAxes?.includes("critical")
-			? 0
-			: CharacterSheetMaterials.axisValue(mat.critical);
-		if (critical && kind === "weapon") {
-			const baseCrit = Number(out.critThreshold) || 20;
-			// Clamped both ways: never an impossible crit, never past the natural 20.
-			out.critThreshold = Math.max(2, Math.min(20, baseCrit - critical));
-		}
+		const out = MaterialRules.projectMaterialAxes(item, {
+			damage: CharacterSheetMaterials.axisValue(mat.damage) + (degradation?.damageStepDelta || 0),
+			protection: degradation?.zeroedAxes?.includes("protection") ? 0 : CharacterSheetMaterials.axisValue(mat.protection),
+			critical: degradation?.zeroedAxes?.includes("critical") ? 0 : CharacterSheetMaterials.axisValue(mat.critical),
+		}, CharacterSheetMaterials.stepDamageDie);
 
 		// --- Penetration ---
 		const penetration = CharacterSheetMaterials.getPenetration(item, mat);

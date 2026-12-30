@@ -78,7 +78,7 @@ export class AsiAcquisitionPage {
 	}
 
 	async spawn (name: string, source: string, level: number, both = false): Promise<void> {
-		await this.page.evaluate(async ({name, source, level, both}) => {
+		const subclass = await this.page.evaluate(async ({name, source, both}) => {
 			const cs = (window as typeof window & AsiRuntime).charSheet;
 			cs._state.setSetting("thelemar_asiFeat", both);
 			cs._state.setSetting("enableTgtt", source === "TGTT");
@@ -104,9 +104,11 @@ export class AsiAcquisitionPage {
 			cs._state.setSetting("enableTgtt", source === "TGTT");
 			cs._state.setPrioritySources([source, "XPHB", "PHB"]);
 			await cs.saveCharacter();
-		}, {name, source, level, both});
+			return subclass;
+		}, {name, source, both});
 		for (let current = 1; current < level; current++) {
 			await this.openLevelUp();
+			if (await this.levelUp.isAccordionVisible("subclass")) await this.levelUp.selectSubclass(subclass, source);
 			await this.levelUp.autoFillAllSelections();
 			await this.levelUp.finish();
 			await this.levelUp.expectModalClosed();

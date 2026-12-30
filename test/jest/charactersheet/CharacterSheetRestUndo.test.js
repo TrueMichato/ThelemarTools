@@ -2,10 +2,10 @@
  * Undo an accidental short/long rest (round-44 Bug #8) — MECHANICS.
  *
  * A rest mutates ~15 (short) / ~26 (long) pieces of state, so rather than an
- * inverse-ops undo (fragile) the sheet snapshots the FULL character state via
- * `toJson()` before applying a rest, stashes it transiently on the page
- * (`page._lastRestSnapshot`, session-only — never persisted), and restores it
- * verbatim via `loadFromJson()` when the player clicks "Undo last rest".
+ * inverse-ops undo (fragile) the sheet captures the full raw character state
+ * before applying a rest. Only a completed rest publishes the Undo snapshot,
+ * with the matching post-rest state. These mechanics tests explicitly seal
+ * their simulated rests; CharacterSheetRestSafety drives the actual dialogs.
  *
  * The Rest module's constructor wires DOM listeners (node env has no document),
  * so we build a prototype instance with an injected state + fake page — exactly
@@ -13,10 +13,7 @@
  * and therefore no-ops here; this file exercises the capture/restore MECHANICS.
  *
  * Assertions read the character's meaningful, user-visible state via public
- * getters rather than raw `toJson()` deep-equality: `loadFromJson()` legitimately
- * back-fills default fields and recomputes derived values (e.g. `hp.max`), so a
- * raw JSON compare is noisy. The getter-based `fields()` snapshot is the state the
- * player actually cares about round-tripping.
+ * getters rather than calling the mutating `toJson()` serializer to compare data.
  */
 
 import fs from "node:fs";
@@ -51,7 +48,7 @@ function makeRest (state) {
 		saveCalls: [],
 		renderCalls: 0,
 		getState: () => state,
-		saveCharacter () { this.saveCalls.push(fields(state)); },
+		saveCharacter () { this.saveCalls.push(fields(state)); return true; },
 		renderCharacter () { this.renderCalls++; },
 	};
 	rest._state = state;
@@ -121,7 +118,7 @@ function fields (state) {
 
 describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 	describe("_captureRestSnapshot", () => {
-		it("stores a transient snapshot on the page tagged with the rest type", () => {
+		it("keeps the pre-commit snapshot private until the rest completes", async () => {
 			const state = makeWornCaster();
 			const {rest, page} = makeRest(state);
 
@@ -129,34 +126,36 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 
 			expect(snap).toBeTruthy();
 			expect(snap.restType).toBe("short");
+			expect(page._lastRestSnapshot).toBeNull();
+			expect(await rest._onUndoRest()).toBe(false);
+			rest._sealRestSnapshot(snap);
 			expect(page._lastRestSnapshot).toBe(snap);
 			expect(rest.hasRestUndoAvailable()).toBe(true);
 		});
 
 		it("captures a deep copy that is independent of later state mutation", () => {
 			const state = makeWornCaster();
-			const {rest, page} = makeRest(state);
-
-			rest._captureRestSnapshot("short");
-			const hpAtCapture = page._lastRestSnapshot.json.hp.current;
+			const {rest} = makeRest(state);
+			const snapshot = rest._captureRestSnapshot("short");
+			const hpAtCapture = snapshot.json.hp.current;
 
 			// Mutate the live state AFTER capture — the snapshot must not change.
 			state.setHp(1, 30, 0);
 
-			expect(page._lastRestSnapshot.json.hp.current).toBe(hpAtCapture);
-			expect(page._lastRestSnapshot.json.hp.current).not.toBe(state.getHp().current);
+			expect(snapshot.json.hp.current).toBe(hpAtCapture);
+			expect(snapshot.json.hp.current).not.toBe(state.getHp().current);
 		});
 	});
 
 	describe("Short rest undo round-trip", () => {
-		it("restores the full pre-rest state (HP, temp HP, slots, hit dice, exhaustion, conditions)", () => {
+		it("restores the full pre-rest state (HP, temp HP, slots, hit dice, exhaustion, conditions)", async () => {
 			const state = makeWornCaster();
 			const {rest} = makeRest(state);
 
 			const before = fields(state);
 
 			// Capture, then simulate a short rest's mutations.
-			rest._captureRestSnapshot("short");
+			const snapshot = rest._captureRestSnapshot("short");
 			state.heal(10); // some HP back
 			state.setHp(state.getHp().current, undefined, 0); // temp cleared
 			state.adjustHitDieCurrent("d6", -1); // spent a hit die to heal
@@ -165,7 +164,8 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 			// Sanity: state actually changed.
 			expect(fields(state)).not.toEqual(before);
 
-			const undone = rest._onUndoRest();
+			rest._sealRestSnapshot(snapshot);
+			const undone = await rest._onUndoRest();
 
 			expect(undone).toBe(true);
 			expect(fields(state)).toEqual(before);
@@ -173,13 +173,13 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 	});
 
 	describe("Long rest undo round-trip", () => {
-		it("restores the full pre-rest state after a long rest's many mutations", () => {
+		it("restores the full pre-rest state after a long rest's many mutations", async () => {
 			const state = makeWornCaster();
 			const {rest} = makeRest(state);
 
 			const before = fields(state);
 
-			rest._captureRestSnapshot("long");
+			const snapshot = rest._captureRestSnapshot("long");
 			// Simulate a long rest: full HP, reset temp, restore all slots, recover
 			// hit dice, drop a level of exhaustion, remove a condition.
 			state.setHp(state.getMaxHp(), state.getMaxHp(), 0);
@@ -193,7 +193,8 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 
 			expect(fields(state)).not.toEqual(before);
 
-			const undone = rest._onUndoRest();
+			rest._sealRestSnapshot(snapshot);
+			const undone = await rest._onUndoRest();
 
 			expect(undone).toBe(true);
 			expect(fields(state)).toEqual(before);
@@ -206,7 +207,7 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 			expect(state.getConditionNames()).toContain("poisoned");
 		});
 
-		it("restores canonical time and exact lifecycle removals from the pre-rest snapshot", () => {
+		it("restores canonical time and exact lifecycle removals from the pre-rest snapshot", async () => {
 			const state = makeWornCaster();
 			state.addClass({name: "Artificer", source: "EFA", level: 2});
 			const {rest} = makeRest(state);
@@ -233,7 +234,7 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 					},
 				});
 				state.setDeathSaveFailures(3);
-				rest._captureRestSnapshot("long");
+				const snapshot = rest._captureRestSnapshot("long");
 
 				expect(state.advanceGameTimeMinutes(1440, {
 					reason: "test-rest",
@@ -242,7 +243,8 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 				expect(state.getGameTimeMinutes()).toBe(1440);
 				expect(state.getInventory().some(row => row.id === created.itemId)).toBe(false);
 
-				expect(rest._onUndoRest()).toBe(true);
+				rest._sealRestSnapshot(snapshot);
+				expect(await rest._onUndoRest()).toBe(true);
 				expect(state.getGameTimeMinutes()).toBe(0);
 				expect(state.getInventory().some(row => row.id === created.itemId)).toBe(true);
 				expect(state.getInventory()
@@ -258,7 +260,7 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 			}
 		});
 
-		it("restores the exact Steel Defender generation replaced after the Long Rest", () => {
+		it("restores the exact Steel Defender generation replaced after the Long Rest", async () => {
 			const state = new CharacterSheetState();
 			state.loadFromJson({
 				abilities: {int: 18},
@@ -287,7 +289,7 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 			state.addItem({id: toolItemId, name: "Smith's Tools", source: "XPHB", type: "AT"}, 1);
 			const {rest} = makeRest(state);
 
-			rest._captureRestSnapshot("long");
+			const snapshot = rest._captureRestSnapshot("long");
 			state.onLongRest();
 			expect(state.replaceFeatureCompanionAfterLongRest({
 				companionId,
@@ -300,7 +302,8 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 				lastReplacementLongRestMinute: 480,
 			});
 
-			expect(rest._onUndoRest()).toBe(true);
+			rest._sealRestSnapshot(snapshot);
+			expect(await rest._onUndoRest()).toBe(true);
 			expect(state.getGameTimeMinutes()).toBe(0);
 			expect(state.getCompanion(companionId)).toMatchObject({
 				active: false,
@@ -336,13 +339,14 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 				cover: state.getCoverProjection(),
 			};
 
-			rest._captureRestSnapshot(restType);
+			const snapshot = rest._captureRestSnapshot(restType);
 			const expired = state.expireEfaEldritchCannonsForRest({minutes});
 			expect(expired.count).toBe(2);
 			expect(state.listEfaEldritchCannons()).toEqual([]);
 			expect(state.getCoverProjection()).toBeNull();
 
-			expect(rest._onUndoRest()).toBe(true);
+			rest._sealRestSnapshot(snapshot);
+			expect(await rest._onUndoRest()).toBe(true);
 			expect(state.listEfaEldritchCannons()).toEqual(before.cannons);
 			expect(state.toJson().generatedClassSummonRevisions).toEqual(before.revisions);
 			expect(state.getEfaEldritchCannonCreationState().freeUse).toEqual(before.creationResource);
@@ -355,39 +359,40 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 	});
 
 	describe("Undo is single-level and clears after use", () => {
-		it("returns true once, then reports no undo available and refuses a second undo", () => {
+		it("returns true once, then reports no undo available and refuses a second undo", async () => {
 			const state = makeWornCaster();
 			const {rest, page} = makeRest(state);
 
-			rest._captureRestSnapshot("long");
+			const snapshot = rest._captureRestSnapshot("long");
 			state.setHp(1, 30, 0);
-
-			expect(rest._onUndoRest()).toBe(true);
+			rest._sealRestSnapshot(snapshot);
+			expect(await rest._onUndoRest()).toBe(true);
 			expect(rest.hasRestUndoAvailable()).toBe(false);
 			expect(page._lastRestSnapshot).toBeNull();
 
 			// A second undo has nothing to restore and must not change state.
 			const stateAfter = fields(state);
-			expect(rest._onUndoRest()).toBe(false);
+			expect(await rest._onUndoRest()).toBe(false);
 			expect(fields(state)).toEqual(stateAfter);
 		});
 
-		it("only remembers the most recent rest (capturing again overwrites the snapshot)", () => {
+		it("only remembers the most recent completed rest", async () => {
 			const state = makeWornCaster();
 			const {rest, page} = makeRest(state);
 
-			rest._captureRestSnapshot("short");
-			const firstSnap = page._lastRestSnapshot;
-
+			const firstSnap = rest._captureRestSnapshot("short");
 			state.setHp(1, 30, 0);
+			rest._sealRestSnapshot(firstSnap);
 			const afterFirstMutation = fields(state);
 
-			rest._captureRestSnapshot("long");
+			const next = rest._captureRestSnapshot("long");
+			expect(page._lastRestSnapshot).toBe(firstSnap);
+			state.setExhaustion(6);
+			rest._sealRestSnapshot(next);
 			expect(page._lastRestSnapshot).not.toBe(firstSnap);
 			expect(page._lastRestSnapshot.restType).toBe("long");
-
-			state.setExhaustion(6);
-			rest._onUndoRest();
+			expect(await rest._onUndoRest(firstSnap)).toBe(false);
+			expect(await rest._onUndoRest()).toBe(true);
 
 			// Restores to the SECOND snapshot, not the first.
 			expect(fields(state)).toEqual(afterFirstMutation);
@@ -395,14 +400,14 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 	});
 
 	describe("Undo is persisted (guardrail #2)", () => {
-		it("saves the character after restoring, so a reload reflects the undo (save state == pre-rest)", () => {
+		it("saves the character after restoring, so a reload reflects the undo (save state == pre-rest)", async () => {
 			const state = makeWornCaster();
 			const {rest, page} = makeRest(state);
 
 			const before = fields(state);
 
 			// Simulate a long rest (which normally also calls saveCharacter) + its mutations.
-			rest._captureRestSnapshot("long");
+			const snapshot = rest._captureRestSnapshot("long");
 			state.setHp(state.getMaxHp(), state.getMaxHp(), 0);
 			for (let lvl = 1; lvl <= 9; lvl++) {
 				const max = state.getSpellSlotsMax(lvl);
@@ -413,7 +418,8 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 
 			const savesBeforeUndo = page.saveCalls.length;
 
-			expect(rest._onUndoRest()).toBe(true);
+			rest._sealRestSnapshot(snapshot);
+			expect(await rest._onUndoRest()).toBe(true);
 
 			// The undo must persist: saveCharacter was called exactly once more...
 			expect(page.saveCalls.length).toBe(savesBeforeUndo + 1);
@@ -424,21 +430,21 @@ describe("#8 — Undo rest (full-snapshot capture/restore)", () => {
 			expect(page.renderCalls).toBeGreaterThan(0);
 		});
 
-		it("does NOT save when there is nothing to undo", () => {
+		it("does NOT save when there is nothing to undo", async () => {
 			const state = makeWornCaster();
 			const {rest, page} = makeRest(state);
 
-			expect(rest._onUndoRest()).toBe(false);
+			expect(await rest._onUndoRest()).toBe(false);
 			expect(page.saveCalls.length).toBe(0);
 		});
 	});
 
 	describe("_onUndoRest with no snapshot", () => {
-		it("is a safe no-op that returns false", () => {
+		it("is a safe no-op that returns false", async () => {
 			const state = makeWornCaster();
 			const {rest} = makeRest(state);
 			expect(rest.hasRestUndoAvailable()).toBe(false);
-			expect(rest._onUndoRest()).toBe(false);
+			expect(await rest._onUndoRest()).toBe(false);
 		});
 	});
 });

@@ -90,6 +90,29 @@ describe("R37 Bug #8 — Inspiring Leader temp HP + use synthesis", () => {
 		// A linked resource is created so the Resources panel tracks it.
 		expect(real.getResources().some(r => r.name === "Inspiring Leader")).toBe(true);
 	});
+
+	test("only the feat's own pool updates its uses on spending and correction", () => {
+		const real = new CharacterSheetState();
+		real.addFeat({name: "Inspiring Leader", source: "PHB"});
+		const [feat] = real.getFeats();
+		const pool = real.getResources().find(r => r.featId === feat.id);
+		real.setResourceCurrent(pool.id, 0);
+		expect(feat.uses.current).toBe(0);
+		real.setResourceCurrent(pool.id, 1);
+		expect(feat.uses.current).toBe(1);
+
+		for (const other of [
+			{id: "namesake", featId: "another-feat"},
+			{id: "other-grant", name: "Separate gift"},
+			{id: "die", triggeredDiePool: {die: "d6"}},
+			{id: "registry", registryManaged: true},
+		]) {
+			const separate = real.addResource({name: feat.name, featId: feat.id, max: 1, ...other});
+			real.setResourceCurrent(separate.id, 0);
+			expect(separate.current).toBe(0);
+			expect(feat.uses.current).toBe(1);
+		}
+	});
 });
 
 describe("R37 Bug #10 — Reading Speed (TGTT)", () => {

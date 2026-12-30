@@ -7,6 +7,7 @@
 import {getEncounterRollFromPackedDice} from "../encounterworkspace-roll.js";
 import {getEncounterResourcePanel, renderEncounterInlineResources} from "../encounterworkspace-resource-view.js";
 import {getEncounterConcentration, getEncounterConcentrationTargets} from "../encounterworkspace-fx.js";
+import {getEncounterMinionTurnDisposition} from "../encounterworkspace-minion-rulings.js";
 import {h, kbd, replaceKeepingFocus} from "./dom.js";
 import {COCKPIT_TALLY_BUCKETS, getCockpitAcValue, getCockpitCrText, getCockpitHpState} from "./model.js";
 import {getCockpitSigned, getCockpitStageDeltas} from "./stage-model.js";
@@ -57,7 +58,7 @@ export class EncounterCockpitStatblock {
 	_getHead (instance, ctx) {
 		const label = ctx.labels.get(instance.id);
 		const hp = instance.hp || {};
-		const hpState = getCockpitHpState(hp);
+		const hpState = getCockpitHpState(hp, getEncounterMinionTurnDisposition(instance));
 		const effective = ctx.getEffective(instance);
 		const derived = ctx.getDerived(instance) || {};
 		const acBase = getCockpitAcValue(effective?.ac);
@@ -82,7 +83,9 @@ export class EncounterCockpitStatblock {
 			name,
 			ctx.isTurn(instance.id) ? h("span.ewc-vh__tag", null, "Their turn") : null,
 			hpState.cls === "is-down" || instance.defeated ? h("span.ewc-vh__tag.ewc-vh__tag--bad", null, instance.defeated ? "Defeated" : "Down")
-				: hpState.word === "Bloodied" ? h("span.ewc-vh__tag.ewc-vh__tag--warn", null, "Bloodied") : null,
+				: ["Bloodied", "Delayed"].includes(hpState.word) ? h("span.ewc-vh__tag.ewc-vh__tag--warn", {
+					title: hpState.word === "Delayed" ? "Source-trait delay: can act at 0 HP until its turn ends." : null,
+				}, hpState.word) : null,
 			instance.defeated || hpState.cls === "is-down" ? h("button.ewc-btn.ewc-btn--sm.ewc-vh__revive", {
 				type: "button",
 				"data-ewc-fk": "vh-revive",

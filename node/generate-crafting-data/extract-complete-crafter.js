@@ -24,6 +24,13 @@ const GROUP_TO_CATEGORY = {
 
 const _findRule = (data, name) => (data.variantrule || []).find(it => it.name === name);
 
+/** The DMG lists dragon slaying as an example, not a distinct item (also see JttRC). */
+export function getCompleteCrafterMaterialEntries (rule) {
+	return MiscUtil.getWalker().walk(MiscUtil.copyFast(rule.entries || []), {
+		string: str => str.replaceAll("{@item arrow of dragon slaying}", "{@item Arrow of Slaying|DMG|arrow of dragon slaying}"),
+	});
+}
+
 /**
  * Named materials — "Bone", "Adamantine", "Darkwood", … — each described with `{@b Unit value:}`,
  * `{@b Armor:}`, `{@b Weapon:}` and `{@b Other:}` lines.
@@ -37,7 +44,7 @@ export function extractCompleteCrafterMaterials (completeCrafterData, {fnDeriveE
 
 	const out = [];
 
-	for (const group of rule.entries || []) {
+	for (const group of getCompleteCrafterMaterialEntries(rule)) {
 		if (typeof group !== "object" || !group.name) continue;
 		const materialCategory = GROUP_TO_CATEGORY[group.name] || "other";
 
@@ -64,7 +71,7 @@ export function extractCompleteCrafterMaterials (completeCrafterData, {fnDeriveE
 					...(/Determined by the creature's CR/i.test(text) ? {valueByCr: true} : {}),
 				},
 				entries: material.entries || [],
-				usedIn: extractItemRefs(material.entries),
+				usedIn: extractItemRefs(material.entries, {isKeepDisplayText: true}),
 			};
 
 			const value = parseValueToCopper(_getLabelledLine(material.entries, /Unit value/i));

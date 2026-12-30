@@ -1,13 +1,29 @@
 # The Crafting Data Generator
 
-`data/crafting.json` is produced by `node/generate-crafting-data.js`. It is committed to the repo
-so the page loads instantly and works offline.
+`node/generate-crafting-data.js` writes two committed files from one extraction:
+
+- `data/crafting.json` — the full catalog for `crafting.html` and on-demand Sheet crafting.
+- `data/generated/gendata-item-materials.json` — only the final `itemMaterial` and
+  `draconicResonance` arrays, in the same order, for Character Sheet startup.
+
+Regenerate and deploy them together. The `gendata-` prefix keeps the projection out of
+generic data walks. `CraftingDataFreshness.test.js` checks exact projection contents and
+both files' bytes rather than relying on an upstream schema. Workbox revisions cover both
+paths; a site-wide offline install can precache the full file independently of Sheet requests.
+
+The catalog contains typed links understood by the matching renderer. When changing the
+standalone asset revision, update both hand-written shells (`crafting.html` and
+`charactersheet.html`), including `data-crafting-query` on `js/utils.js`. The page,
+hover loader and on-demand Sheet reader use `DataUtil.craftingMaterial.getDataUrl()`
+to request the same revision. The worker only maps its own revision to the precached
+catalog. The startup material projection does not contain these links.
 
 ## Running it
 
 ```sh
-npm run gen:crafting          # just the crafting data
-npm run gen                   # everything, including crafting
+npm run gen:crafting              # also populates missing .cache/crafting/ inputs
+npm run gen:crafting -- --offline # repeat using only cached and local books
+npm run gen                       # everything, including crafting
 ```
 
 Flags:
@@ -44,6 +60,19 @@ attention rather than silent data loss.
 Embedded statblock references use the committed `type`, `tag`, `source`, `name` key order.
 Upstream property ordering therefore cannot create a byte-only freshness mismatch.
 
+### References in the generated catalog
+
+The catalog keeps each book's source ID. After extraction, a source-qualified variant rule or
+skill with a matching projection links to `{@craftingRule Name|source|display}` on `crafting.html`.
+The skill prefix belongs to the destination, not the visible link. Hovers check the bundled
+catalog before trying optional books, even if an earlier lookup already missed that source.
+Ordinary `{@variantrule}` and `{@skill}` references outside the catalog are unchanged.
+
+Item links can use `{@craftingMaterial}` for converted spell components and food ingredients,
+or `{@craftingRecipe}` for matching item UIDs whose entries are retained. A harvest-table row
+with the same name is not an item. Links to unbundled equipment, tables, spells, creatures
+and other entities still require their original books; a site-only check reports those links.
+
 ## Pipeline
 
 ```
@@ -54,7 +83,7 @@ load books ─┬─ extract-hamund-materials     ─┐
             │
             ├─ extract-recipes               ─→ craftingRecipe
             ├─ extract-rules                 ─→ craftingRule
-            └─ extract-item-materials        ─→ itemMaterial
+            └─ extract-item-materials        ─→ itemMaterial, draconicResonance
                         │
                         ├─ dedupe by name|source
                         ├─ backfill crafter from the Hamund craft index
@@ -114,6 +143,11 @@ Genuine one-offs (`Hooked Horror` → `Hook Horror`) live in a small `NAME_ALIAS
 that describe a *category* rather than a stat block (`Dragon (any)`, `Mephit`, `Lycanthropes`) are
 recognised as generic and reported separately from real misses.
 
+The resolver's best candidate is not necessarily a safe link. The generated *Parts by
+Creature* table corrects only exact cells with a single matching MM identity, separately
+from harvest metadata. Do not pick an age, variant or different printing to make a
+category link pass `LinkCheck`.
+
 ### Ingredient matching
 
 Ingredient text and material names rarely agree, so `build-graph.js` indexes each material under
@@ -129,15 +163,16 @@ and `A or B or C` alternative sets.
 ```
 craftingMaterial  1875
 craftingRecipe    456
-craftingRule      46
+craftingRule      53
 itemMaterial      128
+draconicResonance 18
 
-Effect-tag coverage  2314/2316 (99.9%)
+Effect-tag coverage  2329/2331 (99.9%)
 Materials linked to a craftable  642
 Recipes with ingredients         444
 External craft targets (DMG/etc) 206
 
-12 unresolved creature name(s)
+13 unresolved creature name(s)
 63 unresolved ingredient reference(s)
 2 entit(ies) with no effect tags
 ```

@@ -14,6 +14,7 @@
  */
 
 import "./setup.js";
+import {jest} from "@jest/globals";
 
 if (typeof globalThis.document === "undefined") {
 	globalThis.document = {
@@ -115,6 +116,100 @@ describe("Bug 2 — _useConsumable actually heals + decrements (dispatch fix)", 
 		expect(delta).toBeLessThanOrEqual(10);
 		// One consumed (qty 2 → 1).
 		expect(state.getItems().find(i => i.id === id).quantity).toBe(1);
+	});
+
+	describe("Inventory payment decisions", () => {
+		afterEach(() => jest.restoreAllMocks());
+
+		test("a pending confirmation cannot spend a second portion or the replacement character's stack", async () => {
+			const state = newState();
+			const inv = makeInventory(state);
+			const id = addPotion(state, {name: "Potion of Speed", type: "P", source: "DMG"}, 2);
+			inv._page.saveCharacter = jest.fn();
+			const prompt = jest.spyOn(InputUiUtil, "pGetUserBoolean").mockResolvedValue(true);
+			await Promise.all([inv._useConsumable(id), inv._useConsumable(id)]);
+			expect(prompt).toHaveBeenCalledTimes(1);
+			expect(state.getItemRaw(id).quantity).toBe(1);
+			expect(inv._page.saveCharacter).toHaveBeenCalledTimes(1);
+
+			const pending = inv._useConsumable(id);
+			inv._page._characterLoadGeneration = 2;
+			await pending;
+			expect(state.getItemRaw(id).quantity).toBe(1);
+			expect(inv._page.saveCharacter).toHaveBeenCalledTimes(1);
+		});
+
+		test("a removed scroll cannot roll on another character or consume a same-ID replacement", async () => {
+			const state = newState();
+			const inv = makeInventory(state);
+			const id = addPotion(state, {name: "Spell Scroll", type: "SC", attachedSpells: [{name: "Test spell", level: 4}]});
+			inv._page._rollSkillCheck = jest.fn(async () => ({isSuccess: true}));
+			inv._page.saveCharacter = jest.fn();
+			jest.spyOn(InputUiUtil, "pGetUserBoolean").mockImplementation(async () => {
+				state.removeItem(id);
+				state.addItem({id, name: "Other Scroll", type: "SC"});
+				return true;
+			});
+			await inv._useConsumable(id);
+			expect(state.getItemRaw(id)?.name).toBe("Other Scroll");
+			expect(inv._page._rollSkillCheck).not.toHaveBeenCalled();
+			expect(inv._page.saveCharacter).not.toHaveBeenCalled();
+		});
+
+		test("a capped heal reports the actual change and a rejected save without consuming twice", async () => {
+			const state = newState();
+			const inv = makeInventory(state);
+			state.setHp(19, 20);
+			const id = addPotion(state, POTION_SHAPES[0].props, 2);
+			const toast = jest.spyOn(JqueryUtil, "doToast");
+			inv._page.saveCharacter = jest.fn(async () => false);
+			await inv._useConsumable(id, {maximize: true});
+			expect(state.getCurrentHp()).toBe(20);
+			expect(state.getItemRaw(id).quantity).toBe(1);
+			expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+				type: "warning", content: expect.stringMatching(/Healed 1 HP.*2 → 1.*Not saved/i),
+			}));
+		});
+
+		test("manual charges change only the selected copy and refresh Combat without spending a portion", async () => {
+			const state = newState();
+			const inv = makeInventory(state);
+			const item = {name: "Trial Wand", charges: 3, _isCustom: true};
+			const first = addPotion(state, item);
+			const second = addPotion(state, item);
+			inv._page.saveCharacter = jest.fn(async () => true);
+			inv._page._combat = {renderCombatItemPowers: jest.fn()};
+			await inv._useCharge(second);
+			expect(state.getItemRaw(second)).toMatchObject({chargesCurrent: 2, quantity: 1});
+			expect(state.getItemRaw(first).chargesCurrent ?? item.charges).toBe(3);
+			await inv._restoreCharge(second);
+			await inv._restoreCharge(second);
+			expect(state.getItemRaw(second)).toMatchObject({chargesCurrent: 3, quantity: 1});
+			expect(inv._page._combat.renderCombatItemPowers).toHaveBeenCalledTimes(2);
+			expect(inv._page.saveCharacter).toHaveBeenCalledTimes(2);
+		});
+
+		test("a rolled recharge cannot replace a later adjustment and a fresh confirmation uses a single roll", async () => {
+			const state = newState();
+			const inv = makeInventory(state);
+			const id = addPotion(state, {name: "Trial Wand", charges: 5, chargesCurrent: 2, recharge: "dawn", rechargeAmount: "1d6"});
+			inv._page.saveCharacter = jest.fn(async () => true);
+			inv._page._rollHistory = {addRoll: jest.fn()};
+			const random = jest.spyOn(Math, "random").mockReturnValue(0.4);
+			jest.spyOn(InputUiUtil, "pGetUserBoolean").mockImplementationOnce(async () => {
+				state.setItemCharges(id, 1);
+				return true;
+			}).mockResolvedValue(true);
+			await inv._pRechargeItemCharges(id);
+			expect(state.getItemRaw(id).chargesCurrent).toBe(1);
+			expect(inv._page._rollHistory.addRoll).not.toHaveBeenCalled();
+			expect(inv._page.saveCharacter).not.toHaveBeenCalled();
+			random.mockClear();
+			await inv._pRechargeItemCharges(id);
+			expect(random).toHaveBeenCalledTimes(1);
+			expect(state.getItemRaw(id).chargesCurrent).toBe(4);
+			expect(inv._page._rollHistory.addRoll).toHaveBeenCalledWith(expect.objectContaining({total: 3, breakdown: expect.stringContaining("[3]")}));
+		});
 	});
 
 	test("R47 Bug 4 — a heal refreshes the HP display (calls page._renderHp) so the regained HP is visible", async () => {

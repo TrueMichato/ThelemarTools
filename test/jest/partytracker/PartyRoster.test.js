@@ -69,7 +69,7 @@ const CONTRACT_FIELDS = [
 	"abilityMods", "profBonus", "skillBonuses", "passives",
 	"hp", "conditions", "exhaustion",
 	"speed", "currentWeight", "carryCapacity",
-	"ac", "initiativeBonus", "characterSheetId",
+	"ac", "initiativeBonus", "characterSheetId", "importStatus", "isPresent",
 ];
 
 describe("toRosterCharacter — every contract field", () => {
@@ -106,6 +106,7 @@ describe("toRosterCharacter — every contract field", () => {
 		expect(rc.ac).toBe(15);
 		expect(rc.initiativeBonus).toBe(3); // Dex 2 + stored +1
 		expect(rc.characterSheetId).toBe("cs-kira-123");
+		expect(rc.importStatus).toBe("unknown");
 	});
 
 	test("the 18 core skill keys only while TGTT is off; derived maps share them", () => {
@@ -224,6 +225,31 @@ describe("PartyRosterStore transport", () => {
 		writer.clear();
 		expect(ls.getItem(ROSTER_KEY)).toBeNull();
 		expect(fn).toHaveBeenLastCalledWith(null);
+	});
+
+	test("failed clear keeps the previous roster and sends no false removal", () => {
+		const env = writer.publish([kira()], STD);
+		const fn = jest.fn();
+		reader.subscribe(fn);
+		jest.spyOn(ls, "removeItem").mockImplementation(() => { throw new Error("blocked"); });
+		const result = writer.clear();
+		expect(reader.get()).toEqual(env);
+		expect(fn).not.toHaveBeenCalled();
+		expect(result).toBe(false);
+	});
+
+	test("absent or silently non-writing storage cannot announce a publish or clear", () => {
+		const fn = jest.fn();
+		reader.subscribe(fn);
+		const missing = createPartyRosterStore({localStorage: null, BroadcastChannel: BC});
+		expect(missing.publish([bram()], STD)).toBeNull();
+		expect(missing.clear()).toBe(false);
+		jest.spyOn(ls, "setItem").mockImplementationOnce(() => {});
+		expect(writer.publish([bram()], STD)).toBeNull();
+		ls.setItem(ROSTER_KEY, JSON.stringify(buildEnvelope([kira()], STD)));
+		jest.spyOn(ls, "removeItem").mockImplementationOnce(() => {});
+		expect(writer.clear()).toBe(false);
+		expect(fn).not.toHaveBeenCalled();
 	});
 
 	test("without BroadcastChannel the storage event delivers (and other keys are ignored)", () => {

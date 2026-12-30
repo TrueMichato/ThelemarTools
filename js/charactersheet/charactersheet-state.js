@@ -1483,6 +1483,12 @@ class FeatureModifierParser {
 		// ===================
 		// SKILL PROFICIENCIES
 		// ===================
+		// Subclass grants may spell out the ability, e.g. Charisma (Intimidation).
+		// Normalize only a complete, unconditional grant, not a check or a choice.
+		const proficiencyText = options.isSubclassFeature
+			? plainText.replace(/((?:^|[.!?])\s*you gain proficiency in the )(\w+) \(\s*(\w+(?: \w+){0,2})\s*\)(?= skill(?:\.|$))/gi,
+				(match, prefix, ability, skill) => abilities.includes(ability.toLowerCase()) && skillNames.includes(skill.toLowerCase()) ? prefix + skill : match)
+			: plainText;
 		skillNames.forEach(skill => {
 			const skillKey = skill.replace(/\s+/g, "");
 			const profPatterns = [
@@ -1506,7 +1512,7 @@ class FeatureModifierParser {
 				{pattern: new RegExp(`(?:you\\s+)?(?:gain|have)\\s+expertise\\s+(?:in|with)\\s+(?:the\\s+)?${skill}(?:\\s+skill)?`, "gi"), expertise: true},
 			];
 			profPatterns.forEach(({pattern, proficiency, expertise}) => {
-				if (pattern.test(plainText)) {
+				if (pattern.test(proficiencyText)) {
 					modifiers.push({
 						type: `proficiency:skill:${skillKey}`,
 						value: expertise ? 2 : 1,
@@ -4953,6 +4959,9 @@ class CharacterSheetState {
 		for (const inventoryRow of this._data?.inventory || []) {
 			CharacterSheetState._normalizeInventoryItemBonuses(inventoryRow?.item);
 			CharacterSheetState._ensureItemDamageRiderIds(inventoryRow?.item);
+			if (CharacterSheetState.getItemCuratedMechanics(inventoryRow?.item).powers.length) {
+				inventoryRow.item.itemPowers = this._normalizeItemPowers(inventoryRow.item);
+			}
 		}
 	}
 
@@ -6091,8 +6100,8 @@ class CharacterSheetState {
 
 	static COMPANION_ACTOR_VERSION = 1;
 
-	/** Clone catalogs without invoking acquisition setters or replacing live global handles. */
-	_createDetachedActorState (data, context = null) {
+	/** Isolate mutable data and runtime receipts, sharing only read-only sheet catalogs. */
+	createDetachedCopy (data = this._data, {cloneCatalogs = false} = {}) {
 		const actor = new CharacterSheetState({isDetached: true});
 		for (const key of [
 			"_allSpells", "_allItems", "_allFeats", "_classCatalog", "_classFeatureCatalog",
@@ -6100,14 +6109,26 @@ class CharacterSheetState {
 			"_itemMaterialCatalog", "_draconicResonanceCatalog", "_divineFavorCatalog",
 			"_classSummonTemplateCatalog",
 		]) {
-			if (this[key]) actor[key] = MiscUtil.copyFast(this[key]);
+			if (this[key]) actor[key] = cloneCatalogs ? MiscUtil.copyFast(this[key]) : this[key];
 		}
 		if (this._psionicCatalog) {
-			actor._psionicCatalog = new Map(
+			actor._psionicCatalog = cloneCatalogs ? new Map(
 				[...this._psionicCatalog].map(([key, value]) => [key, MiscUtil.copyFast(value)]),
-			);
+			) : this._psionicCatalog;
 		}
 		actor._data = MiscUtil.copyFast(data);
+		return actor;
+	}
+
+	/** The candidate already ran migrations and reconciliation. Do not replay them on the live actor. */
+	publishCharacterCandidate (candidate) {
+		this._data = MiscUtil.copyFast(candidate._data);
+		this._improvedPotentSpellcastingReceipts.clear();
+	}
+
+	/** Clone catalogs without invoking acquisition setters or replacing live global handles. */
+	_createDetachedActorState (data, context = null) {
+		const actor = this.createDetachedCopy(data, {cloneCatalogs: true});
 		actor._companionActorContext = context ? MiscUtil.copyFast(context) : null;
 		actor._suppressAutomaticEquipment = true;
 		return actor;
@@ -6459,7 +6480,6 @@ class CharacterSheetState {
 		for (const state of [...(this._data.activeStates || [])]) {
 			if (state.effectOwnerId !== actorId || (concentrationOnly && !state.concentration)) continue;
 			if (concentrationSpellNames && !concentrationSpellNames.includes(state.spellName || state.name)) continue;
-			for (const condition of state.grantsConditions || []) this.removeCondition(condition);
 			this.removeActiveState(state.id);
 		}
 		this._data.companions = (this._data.companions || []).filter(companion =>
@@ -6753,9 +6773,10 @@ class CharacterSheetState {
 		this._data.customModifiers.speed = {...this._getDefaultState().customModifiers.speed, ...this._data.customModifiers.speed};
 		this._data.customModifiers.senses = {...this._getDefaultState().customModifiers.senses, ...this._data.customModifiers.senses};
 		if (!Object.hasOwn(data.customModifiers || {}, "initiativeAdjustment")) {
-			// Retain the old scalar remainder, without guessing a historical feature owner.
+			// Subtract what the old cache included, not just today's standing bonuses.
+			// Otherwise a leaked conditional becomes a permanent manual adjustment.
 			this._data.customModifiers.initiativeAdjustment = (this._data.customModifiers.initiative || 0)
-				- this._getNamedInitiativeTotal();
+				- this._getNamedInitiativeTotal({includeLegacyConditionals: true});
 			if (this._data.customModifiers.initiativeAdjustment
 				&& (this._data.namedModifiers || []).some(mod => this._isGeneratedLiveInitiativeModifier(mod))) {
 				// eslint-disable-next-line no-console
@@ -9385,6 +9406,12 @@ class CharacterSheetState {
 
 		// (b) Remove duplicate generic resource rows owned by the synthetic system.
 		if (this._data.resources?.length) {
+			const wind = this.getFeature("Second Wind");
+			// A marked, exact mirror is not an independent tracker. Keep its ID:
+			// linked custom abilities and favorites refer to this row across loads.
+			const windMirror = wind?.id && wind.uses && this._data.resources.find(r =>
+				r.id && r.name === wind.name && r.mirrorsFeatureUses === true && r.featureId === wind.id,
+			);
 			this._data.resources = this._data.resources.filter(r => {
 				// (CS-BUG-112) Canonicalise so the classic-PHB `(N uses)` upgrade rows
 				// ("Indomitable (two uses)") resolve onto the base pool they duplicate.
@@ -9396,7 +9423,7 @@ class CharacterSheetState {
 				// (not just the derived has*() gate) is sufficient — this also keeps Arcane
 				// Shot removal decoupled from subclass-detection repair (S1), whose fix only
 				// affects whether the SYNTHETIC row renders, not whether the duplicate is stale.
-				if (n === "second wind") return !this.hasFeature?.("Second Wind");
+				if (n === "second wind") return !wind || r === windMirror;
 				if (n === "arcane shot") return !(this.hasArcaneShot?.() || this.hasFeature?.("Arcane Shot"));
 				if (n === "indomitable") return !(this.hasIndomitable?.() || this.hasFeature?.("Indomitable"));
 				return true;
@@ -12835,8 +12862,54 @@ class CharacterSheetState {
 		return receiptValues;
 	}
 
+	_adoptLegacyLevelFeatSkills (parent, decisions) {
+		if (this._data.progressionOwnership?.initialized || parent.scope !== "level"
+			|| parent.status !== "resolved" || parent.receipt || !parent.semanticKey) return;
+		const [ref] = CharacterSheetProgression._getFeatDecisionSelections(parent);
+		if (!ref?.name || !ref.source) return;
+		const uid = CharacterSheetProgression.getEntityUid(ref);
+		const children = decisions.filter(row => row.parentSemanticKey === parent.semanticKey && row.meta?.levelFeatChoice);
+		if (children.length !== 2 || children.some(row => row.status !== "resolved" || row.provenance?.ownerUid !== uid)) return;
+
+		// Old ASI-or-feat picks can have a different decision key. Require a single
+		// placement in both the saved history and the rebuilt graph, not just a name.
+		const matches = this._data.feats.filter(feat => CharacterSheetProgression.getEntityUid(feat) === uid);
+		const [feat] = matches;
+		if (matches.length !== 1 || !feat.id || feat.sourceDecisionKey || feat.isOriginFeat || feat._divineFavor
+			|| feat.classFeatProgression || feat.linkedToOptFeature || feat.repeatable
+			|| this._data.feats.some(other => other !== feat && (other.id === feat.id || other.sourceDecisionKey === parent.semanticKey))) return;
+		const history = this._data.levelHistory.filter(row => CharacterSheetProgression.getEntityUid(row.choices?.feat) === uid);
+		const [entry] = history;
+		if (history.length !== 1 || entry.level !== parent.characterLevel || (entry.classLevel != null && entry.classLevel !== parent.classLevel)
+			|| entry.class?.name !== parent.className || entry.class?.source !== parent.classSource) return;
+		const recorded = (entry.decisions || []).filter(row => ["feat", "asiOrFeat"].includes(row.type));
+		if (recorded.length > 1 || recorded.some(row => row.receipt || row.status !== "resolved"
+			|| CharacterSheetProgression.getEntityUid(CharacterSheetProgression._getFeatDecisionSelections(row)[0]) !== uid)) return;
+		const classLevels = this._data.levelHistory.filter(row => row.level <= entry.level
+			&& row.class?.name === parent.className && row.class?.source === parent.classSource);
+		if (classLevels.length !== parent.classLevel || new Set(classLevels.map(row => row.level)).size !== classLevels.length) return;
+		const claims = decisions.filter(row => CharacterSheetProgression._getFeatDecisionSelections(row)
+			.some(choice => CharacterSheetProgression.getEntityUid(choice) === uid));
+		if (claims.length !== 1 || claims[0] !== parent) return;
+
+		for (const [type, rank] of [["skills", 1], ["expertise", 2]]) {
+			const child = children.find(row => row.meta.featChoiceKey === type);
+			const selected = feat.choices?.[type];
+			if (!child || child.meta.featId !== feat.id || child.count !== 1 || !Array.isArray(selected) || selected.length !== 1) return;
+			const key = this.normalizeSkillProficiencyKey(selected[0]);
+			const effect = feat.appliedEffects?.skillProficiencies?.[key];
+			const ownership = this._data.progressionOwnership?.values?.[type]?.[key];
+			const sources = ownership?.sources;
+			if (!key || !Array.isArray(child.selection) || child.selection.length !== 1 || this.normalizeSkillProficiencyKey(child.selection[0]) !== key
+				|| effect?.before !== rank - 1 || effect.after !== rank || this.getSkillProficiency(key) !== rank
+				|| ownership?.preserved || !Array.isArray(sources) || sources.length !== 1 || sources[0] !== `feat:${feat.id}`) return;
+		}
+		feat.sourceDecisionKey = parent.semanticKey;
+	}
+
 	adoptLegacyProgressionEvidence (manifest) {
 		for (const decision of manifest?.decisions || []) {
+			if (decision.type === "feat" || decision.type === "asiOrFeat") this._adoptLegacyLevelFeatSkills(decision, manifest.decisions);
 			if (
 				decision.meta?.legacyCumulative
 				&& ["knownSpells", "cantrips"].includes(decision.type)
@@ -15598,6 +15671,7 @@ class CharacterSheetState {
 		}
 		if (damage <= 0) return false;
 
+		this._suppressItemCombatEffectsOnDamage();
 		const startingHp = this._data.hp.current;
 		const maxHp = this.getMaxHp();
 		const rawDamage = damage;
@@ -17644,7 +17718,7 @@ class CharacterSheetState {
 	 */
 	_getDynamicSkillFeatureComponents (skill) {
 		const out = [];
-		const skillModifiers = this.getNamedModifiersByType(`skill:${skill}`);
+		const skillModifiers = this.getNamedModifiersByType(`skill:${skill}`, {includeConditional: false});
 
 		skillModifiers.forEach(mod => {
 			if (mod.derivedSkill) return;
@@ -18317,10 +18391,10 @@ class CharacterSheetState {
 						usedDex = true;
 					}
 				} else if (armorType === "medium") {
-					const cappedDex = Math.min(2, dexMod);
+					const maxDex = this._getMediumArmorMaxDex();
+					const cappedDex = Math.min(maxDex, dexMod);
 					if (cappedDex !== 0) {
-						const isCapped = dexMod > 2;
-						components.push({type: "dex", name: `DEX modifier${isCapped ? " (max 2)" : ""}`, value: cappedDex, icon: "🎯"});
+						components.push({type: "dex", name: `DEX modifier${dexMod > maxDex ? ` (max ${maxDex})` : ""}`, value: cappedDex, icon: "🎯"});
 						usedDex = true;
 					}
 				}
@@ -18440,10 +18514,25 @@ class CharacterSheetState {
 			components.push({type: "custom", name: "Custom Modifier", value: customBonus, icon: "⚙️"});
 		}
 
-		// Active state bonuses
-		const stateBonus = this.getBonusFromStates("ac");
-		if (stateBonus !== 0) {
-			components.push({type: "state", name: "Active Effects", value: stateBonus, icon: "🔮"});
+		// Keep the aggregate row for existing consumers (a Shield spell isn't equipped gear).
+		const sources = [];
+		const stateBonus = this.getBonusFromStates("ac", {
+			onBonus: (effect, value) => {
+				if (!value) return;
+				// Historic state ids can collide. Never borrow another effect's clock.
+				const matches = effect.stateId ? this._data.activeStates.filter(s => s.active && s.id === effect.stateId) : [];
+				const owner = matches.length === 1 ? matches[0] : null;
+				const rounds = owner?.roundsRemaining;
+				sources.push({
+					name: effect.stateName || effect.source || "Active effect",
+					value,
+					isSpell: owner?.isSpellEffect === true,
+					roundsRemaining: this.isInCombat() && Number.isInteger(rounds) && rounds > 0 ? rounds : null,
+				});
+			},
+		});
+		if (sources.length || stateBonus !== 0) {
+			components.push({type: "state", name: "Active Effects", value: stateBonus, icon: "🔮", sources});
 		}
 		const cover = this.getCoverProjection();
 		if (cover) {
@@ -18612,9 +18701,10 @@ class CharacterSheetState {
 	 * so renderers can offer dual canonical-vs-effective displays.
 	 *
 	 * @param {string} skill - The skill key (e.g., "athletics", "stealth")
+	 * @param {{overrideAbility?: string|null}} [opts] Ability chosen for this roll only.
 	 * @returns {{total: number, canonical: number, components: Array<{type: string, name: string, value: number, icon: string, isCanonical: boolean}>, ability: string|null}}
 	 */
-	getSkillBreakdown (skill) {
+	getSkillBreakdown (skill, {overrideAbility = null} = {}) {
 		const normalizedSkill = skill.toLowerCase().replace(/\s+/g, "");
 
 		const derivedModifier = this._getDerivedSkillModifier(normalizedSkill);
@@ -18685,7 +18775,7 @@ class CharacterSheetState {
 		const components = [];
 
 		// Determine effective ability via the single resolver (base + pin + feature auto-MAX).
-		const resolved = this._resolveSkillAbility(normalizedSkill);
+		const resolved = this._resolveSkillAbility(normalizedSkill, {overrideAbility});
 		const ability = resolved.ability;
 		const canonicalResolved = resolved.requiresStateTypeId
 			? this._resolveSkillAbility(normalizedSkill, {ignoreStateGatedSwaps: true})
@@ -19225,7 +19315,7 @@ class CharacterSheetState {
 	}
 
 	getItemDefenses () {
-		return this._data.itemDefenses || {
+		const defenses = this._data.itemDefenses || {
 			resist: [],
 			immune: [],
 			vulnerable: [],
@@ -19234,6 +19324,81 @@ class CharacterSheetState {
 			spellImmunities: [],
 			regeneration: [],
 		};
+		return {...defenses, combatEffects: this.getItemCombatEffects()};
+	}
+
+	/**
+	 * Live item combat effects, including passive suppression that cannot be cached at equip time.
+	 * @param {Array<object>} [items] Flattened inventory rows.
+	 * @returns {Array<object>}
+	 */
+	getItemCombatEffectStatuses (items = this.getItems()) {
+		return items.flatMap(item => {
+			const row = {item, equipped: item.equipped, attuned: item.attuned, quantity: item.quantity};
+			return (item.effects || []).filter(effect => typeof effect?.type === "string" && effect.type.startsWith("combat:")
+				&& this._isItemEffectsActive(row, effect)).flatMap(effect => {
+				const [, type, ...targetParts] = effect.type.split(":");
+				if (!type || (type !== "note" && !targetParts.join(":"))) return [];
+				const runtime = item.combatEffectStates?.[effect.type] || {};
+				const reasons = [];
+				if (runtime.manuallySuppressed) reasons.push(effect.suppressionLabel || "Suppressed by an external effect");
+				if (effect.suppressOnDamageUntilTurnStart && runtime.damageSuppressed) reasons.push("Damage taken; returns at the start of your next turn");
+				if (effect.suppressWhileIncapacitated && (this.isIncapacitated() || this._isGenuinelyUnconscious())) reasons.push("Incapacitated");
+				for (const condition of effect.suppressionConditions || []) {
+					if (this.hasCondition(condition)) reasons.push(condition);
+				}
+				if (effect.suppressWhenImmobile && ["walk", "fly", "swim", "climb", "burrow"].every(speed => this.getSpeedByType(speed) <= 0)) reasons.push("Speed is 0");
+				const source = item.name || "Magic Item";
+				return [{
+					type,
+					target: type === "note" ? effect.note || effect.name || targetParts.join(":") || source : targetParts.join(":"),
+					source,
+					name: effect.name || source,
+					itemId: item.id,
+					effectType: effect.type,
+					active: !reasons.length,
+					reasons,
+					damageSuppressed: !!runtime.damageSuppressed,
+					manuallySuppressed: !!runtime.manuallySuppressed,
+					suppressionLabel: effect.suppressionLabel,
+				}];
+			});
+		});
+	}
+
+	getItemCombatEffects (items = this.getItems()) {
+		return this.getItemCombatEffectStatuses(items).filter(effect => effect.active)
+			.map(({type, target, source, name}) => ({type, target, source, name}));
+	}
+
+	setItemCombatEffectSuppressed (itemId, effectType, suppressed) {
+		const row = this._findInventoryRow(itemId);
+		if (!row?.item?.effects?.some(effect => effect.type === effectType && effect.suppressionLabel)) return false;
+		row.item.combatEffectStates ||= {};
+		const runtime = row.item.combatEffectStates[effectType] ||= {};
+		runtime.manuallySuppressed = !!suppressed;
+		return true;
+	}
+
+	_suppressItemCombatEffectsOnDamage () {
+		for (const row of this._data.inventory) {
+			for (const effect of row.item?.effects || []) {
+				if (!effect.suppressOnDamageUntilTurnStart || !this._isItemEffectsActive(row, effect)) continue;
+				row.item.combatEffectStates ||= {};
+				const runtime = row.item.combatEffectStates[effect.type] ||= {};
+				runtime.damageSuppressed = true;
+			}
+		}
+	}
+
+	resetItemCombatEffectsAtTurnStart () {
+		for (const row of this._data.inventory) {
+			for (const effect of row.item?.effects || []) {
+				if (effect.suppressOnDamageUntilTurnStart && row.item.combatEffectStates?.[effect.type]) {
+					row.item.combatEffectStates[effect.type].damageSuppressed = false;
+				}
+			}
+		}
 	}
 
 	/**
@@ -20418,10 +20583,18 @@ class CharacterSheetState {
 	 * and exhaustion, so a destination's own bonuses share those effects exactly once.
 	 */
 	_getSpeedCalculation (type, {walkCalculation = null} = {}) {
-		const itemSpeedBonus = this._data.itemBonuses?.speedBonus || {};
-		const itemSpeedStatic = this._data.itemBonuses?.speedStatic || {};
-		const itemSpeedEqual = this._data.itemBonuses?.speedEqual || {};
-		const itemSpeedMultiply = this._data.itemBonuses?.speedMultiply || {};
+		const itemSpeed = {
+			bonus: {...this._data.itemBonuses?.speedBonus},
+			static: {...this._data.itemBonuses?.speedStatic},
+			equal: {...this._data.itemBonuses?.speedEqual},
+			multiply: {...this._data.itemBonuses?.speedMultiply},
+		};
+		for (const item of this.getItems()) {
+			const power = item.itemPowers?.find(it => it.effectType === "modifySpeed");
+			if (!(power?.timeBank || power?.durationMinutes) || !this.isItemSpeedPowerActive(item, power)) continue;
+			CharacterSheetState.mergeItemSpeedModifications(itemSpeed, item.modifySpeed || power.modifySpeed);
+		}
+		const {bonus: itemSpeedBonus, static: itemSpeedStatic, equal: itemSpeedEqual, multiply: itemSpeedMultiply} = itemSpeed;
 		const ignoresSpeedReductions = this.hasSpeedReductionImmunityFromStates();
 		const conditionMultiplier = ignoresSpeedReductions ? Math.max(1, this.getSpeedMultiplierFromConditions()) : this.getSpeedMultiplierFromConditions();
 		const activeEffects = this.getActiveStateEffects();
@@ -20592,10 +20765,11 @@ class CharacterSheetState {
 		});
 	}
 
-	_getNamedInitiativeTotal () {
+	_getNamedInitiativeTotal ({includeLegacyConditionals = false} = {}) {
 		return (this._data.namedModifiers || []).reduce((total, mod) => {
 			if (!mod.enabled || (!["initiative", "check:all", "d20:all", "check:dex"].includes(mod.type)
 				&& !mod.type?.startsWith("check:dex:"))) return total;
+			if (!includeLegacyConditionals && CharacterSheetState._isRollOnlyFlat(mod)) return total;
 			const {advantage, disadvantage} = this._parseModifierType(mod.type);
 			if (advantage || disadvantage) return total;
 			return total + this._getNamedModifierEffectiveValue(mod);
@@ -20845,6 +21019,7 @@ class CharacterSheetState {
 				// attacks always use STR or DEX; spell attacks (cha/int/wis) are excluded.
 				// Finesse weapons (and TGTT natural weapons) encode "finesse" here — those
 				// resolve to STR *or* DEX, both penalised, so they are penalised too.
+				if (!parts[2] && ["spell", "feature"].includes(parts[1])) return false;
 				const ability = parts[2] || (parts[1] === "ranged" ? "dex" : "str");
 				return ability === "str" || ability === "dex" || ability === "finesse";
 			}
@@ -21863,7 +22038,9 @@ class CharacterSheetState {
 			return this._companionPolicyFailure("actor-slot-recovery-forbidden", "This duplicate cannot regain Pact slots.");
 		}
 		if (this._data.spellcasting.pactSlots) {
-			this._data.spellcasting.pactSlots.current = Math.max(0, Math.min(current, this._data.spellcasting.pactSlots.max));
+			const pact = this._data.spellcasting.pactSlots;
+			pact.current = Math.max(0, Math.min(current, pact.max));
+			if (pact.recoveredAsLower) pact.recoveredAsLower = Math.min(pact.recoveredAsLower, pact.max - pact.current);
 		}
 	}
 
@@ -21915,6 +22092,7 @@ class CharacterSheetState {
 			this._data.efaArtificerTinker.drainSlotAvailable = false;
 		}
 		slot.current = next;
+		if (slot.recoveredAsLower) slot.recoveredAsLower = Math.min(slot.recoveredAsLower, Math.max(0, slot.max - next));
 		this._ordinarySpellSlotMutationRevisions ||= {};
 		if (next !== previous) {
 			this._ordinarySpellSlotMutationRevisions[level] = (this._ordinarySpellSlotMutationRevisions[level] || 0) + 1;
@@ -22197,7 +22375,7 @@ class CharacterSheetState {
 			const existing = this._data.spellcasting.spellSlots[level];
 			// A caster keeps a (possibly empty) entry for every level so the grid stays stable;
 			// a non-caster only materialises a level that some bonus actually grants.
-			const shouldExist = casterLevel > 0 || targetMax > 0;
+			const shouldExist = casterLevel > 0 || targetMax > 0 || (existing?.current || 0) > (existing?.max || 0);
 			if (!shouldExist) {
 				if (existing) delete this._data.spellcasting.spellSlots[level];
 				continue;
@@ -25579,14 +25757,14 @@ class CharacterSheetState {
 		}
 	}
 
-	restoreInnateSpells (restType = "long") {
+	restoreInnateSpells (restType = "long", {fromRest = false, isDialog = false} = {}) {
 		if (!this._data.spellcasting.innateSpells) return;
 		this._data.spellcasting.innateSpells.forEach(spell => {
-			if (spell.uses && spell.recharge) {
-				if (restType === "long" || (restType === "short" && spell.recharge === "short")) {
-					spell.uses.current = spell.uses.max;
-				}
-			}
+			if (!spell.uses || !spell.recharge) return;
+			if (fromRest && spell.id && this._data.resources.some(r => r.linkedInnateSpellId === spell.id)) return;
+			const target = CharacterSheetState._getRecoveryTarget({...spell.uses, recharge: spell.recharge}, restType);
+			if (target != null) spell.uses.current = target;
+			else if (!isDialog && restType === "long") spell.uses.current = spell.uses.max;
 		});
 	}
 
@@ -28338,10 +28516,11 @@ class CharacterSheetState {
 	 * @param {number} ctx.naturalRoll The natural d20 the player rolled.
 	 * @param {number} [ctx.effectiveRoll] The die after minimums/floors (defaults to naturalRoll).
 	 * @param {boolean} [ctx.isAdvantage] True when the roll already had advantage.
+	 * @param {boolean} [ctx.isDisadvantage] Extra Luck cancels this source instead of rolling another die.
 	 * @param {string} [ctx.rollType] "check" | "save" | "attack" (informational).
 	 * @returns {Array<{id: string, name: string, kind: string, remaining: number, max: number, description: string}>}
 	 */
-	getD20InterventionOffers ({naturalRoll, effectiveRoll, isAdvantage = false, rollType = "check"} = {}) {
+	getD20InterventionOffers ({naturalRoll, effectiveRoll, isAdvantage = false, isDisadvantage = false, rollType = "check"} = {}) {
 		const natural = Number.isFinite(naturalRoll) ? naturalRoll : null;
 		if (natural == null) return [];
 		const effective = Number.isFinite(effectiveRoll) ? effectiveRoll : natural;
@@ -28365,7 +28544,9 @@ class CharacterSheetState {
 					kind: "advantage",
 					remaining: extraLuck.remaining,
 					max: extraLuck.max,
-					description: "Bonus action: gain advantage on this roll (roll a second d20 and keep the higher). Rolls once on the Gambling Table.",
+					description: isDisadvantage
+						? "Bonus action: cancel disadvantage and use the first d20. Rolls once on the Gambling Table."
+						: "Bonus action: gain advantage on this roll (roll a second d20 and keep the higher). Rolls once on the Gambling Table.",
 				});
 			}
 		}
@@ -28394,9 +28575,10 @@ class CharacterSheetState {
 	 * @param {object} ctx
 	 * @param {number} ctx.naturalRoll
 	 * @param {number} [ctx.effectiveRoll]
+	 * @param {number} [ctx.disadvantageFirstDie] The face a normal roll would have used.
 	 * @returns {{applied: boolean, effectiveRoll: number, naturalRoll: number, secondDie?: number, tableRoll?: object, remaining?: number, name?: string}}
 	 */
-	applyD20Intervention (id, {naturalRoll, effectiveRoll} = {}) {
+	applyD20Intervention (id, {naturalRoll, effectiveRoll, disadvantageFirstDie} = {}) {
 		const natural = Number.isFinite(naturalRoll) ? naturalRoll : 0;
 		const effective = Number.isFinite(effectiveRoll) ? effectiveRoll : natural;
 		const fail = {applied: false, effectiveRoll: effective, naturalRoll: natural};
@@ -28404,7 +28586,7 @@ class CharacterSheetState {
 		switch (id) {
 			case "gamblerExtraLuck": {
 				if (!this.useExtraLuck()) return fail;
-				const secondDie = this._rollGamblerRandomInt(20, "extra-luck");
+				const secondDie = disadvantageFirstDie == null ? this._rollGamblerRandomInt(20, "extra-luck") : null;
 				const tableRoll = this.getGamblerLastTableRoll();
 				const receipt = this.createGamblerFortuneResolution(tableRoll, "Extra Luck");
 				if (receipt) {
@@ -28414,8 +28596,8 @@ class CharacterSheetState {
 				return {
 					applied: true,
 					name: "Extra Luck",
-					naturalRoll: Math.max(natural, secondDie),
-					effectiveRoll: Math.max(effective, secondDie),
+					naturalRoll: disadvantageFirstDie ?? Math.max(natural, secondDie),
+					effectiveRoll: Math.max(effective, disadvantageFirstDie ?? secondDie),
 					secondDie,
 					tableRoll,
 					resolutionId: receipt?.resolutionId,
@@ -31336,22 +31518,13 @@ class CharacterSheetState {
 				case "Fighter": {
 					const source = cls.source || "PHB";
 					const is2024 = source === "XPHB" || source === "TGTT";
+					const limits = CharacterSheetState._getFighterUseLimits(cls);
 
-					// Second Wind healing (1d10 + fighter level), uses scale in XPHB
 					if (level >= 1) {
 						calculations.secondWindHealing = `1d10+${level}`;
-						// XPHB: Uses = 2 at level 1, +1 at levels 4, 10, 16; PHB: 1 use per rest
-						if (is2024) {
-							calculations.secondWindUses = level >= 16 ? 5 : level >= 10 ? 4 : level >= 4 ? 3 : 2;
-						} else {
-							calculations.secondWindUses = 1;
-						}
+						calculations.secondWindUses = limits.secondWindUses;
 					}
-
-					// Action Surge uses
-					if (level >= 2) {
-						calculations.actionSurgeUses = level >= 17 ? 2 : 1;
-					}
+					if (level >= 2) calculations.actionSurgeUses = limits.actionSurgeUses;
 
 					// Stamina Enthusiast (TGTT specialty): +2 stamina max (handled by the generic
 					// resource:stamina modifier parser) AND an alternate Second Wind mode that
@@ -38281,9 +38454,8 @@ class CharacterSheetState {
 
 		// Steel Hawk (TGS2 Fighter): Eagle Eye's automatic Perception proficiency,
 		// Predatory Instinct's initiative advantage, and Bird Caller's conditional
-		// Animal Handling advantage. Advantage-carrying modifiers stay `enabled: true`
-		// even when conditional (only NUMERIC conditionals must be disabled — see
-		// CS-BUG-065); `aggregateModifiers` still routes them into `conditionalsAvailable`.
+		// Animal Handling advantage. `aggregateModifiers` routes conditional
+		// grants to the picker regardless of the registry's initial enabled flag.
 		if (calculations.hasEagleEye && !alreadyProcessed("Eagle Eye")) {
 			effects.push({
 				type: "skillProficiency",
@@ -40069,22 +40241,9 @@ class CharacterSheetState {
 
 			// ===== GENERIC MODIFIERS =====
 			case "modifier": {
-				// Conditional modifiers that carry an advantage/disadvantage flag (e.g.
-				// Danger Sense's "save:dex:advantage … against effects you can see")
-				// stay ENABLED: they contribute 0 to the numeric quick-total (the
-				// adv/dis sentinel is zeroed in _recalculateCustomModifiers), so the
-				// only thing being enabled buys them is visibility to
-				// getModifiersForType()/getAdvantageState().
-				//
-				// A purely NUMERIC conditional bonus (e.g. Increase Gravity's "+INT to
-				// Athletics when you shove") must stay DISABLED. `_recalculateCustomModifiers`
-				// gates on `enabled` alone and never on `conditional`, so enabling one
-				// leaks its value into customModifiers and therefore into getSkillMod()/
-				// getSaveMod() — i.e. it would apply to EVERY roll, not just the
-				// conditional one. Disabling costs nothing: aggregateModifiers() still
-				// surfaces disabled conditionals in `conditionalsAvailable`, so the
-				// per-roll opt-in picker keeps offering them. (CS-BUG-065 was withdrawn
-				// after this was measured; see docs/charactersheet/known-bugs.md.)
+				// Preserve the registry's disabled-by-default numeric conditionals.
+				// The picker still offers them (CS-BUG-053); neither enabled state
+				// makes a conditional check or save bonus a standing grant.
 				const {advantage: advFromType, disadvantage: disFromType} = this._parseModifierType(effect.modType);
 				const carriesAdvFlag = advFromType || disFromType || effect.advantage || effect.disadvantage;
 				this._addClassFeatureModifier({
@@ -40666,6 +40825,7 @@ class CharacterSheetState {
 				priorMinute,
 				newMinute,
 			});
+			const itemPowers = this._advanceItemPowerTime();
 			return {
 				ok: true,
 				code: "game-time-advanced",
@@ -40675,7 +40835,7 @@ class CharacterSheetState {
 				reason: normalizedReason,
 				identity: normalizedIdentity,
 				receiptId,
-				updated: [...companionLifecycle.updated, ...generatedLifecycle.updated],
+				updated: [...companionLifecycle.updated, ...generatedLifecycle.updated, ...itemPowers],
 				removed: generatedLifecycle.removed,
 			};
 		} catch (error) {
@@ -41956,13 +42116,25 @@ class CharacterSheetState {
 	}
 
 	getEfaArtificerTinkerOptions () {
+		const status = this.getEfaArtificerTinkerStatus();
+		return {
+			...status,
+			tinkersMagic: {
+				...status.tinkersMagic,
+				itemUids: [...CharacterSheetState.EFA_TINKERS_MAGIC_ITEM_UIDS],
+				items: this._getEfaTinkersMagicCatalogOptions(),
+			},
+		};
+	}
+
+	// Row and action controls do not need the catalog of items a player could create.
+	getEfaArtificerTinkerStatus () {
 		const classLevel = this._getEfaArtificerClassLevel();
 		const tinkersMagicMax = Math.max(1, this.getAbilityMod("int"));
 		const tinkersMagicSpent = Math.min(
 			tinkersMagicMax,
 			Math.max(0, Number(this._data.efaArtificerTinker?.tinkersMagicUsesSpent) || 0),
 		);
-		const tinkersMagicItems = this._getEfaTinkersMagicCatalogOptions();
 		const eligibleTools = this.getEligibleSpellCastFocusInventoryRows(this._getEfaTinkersMagicFocusRequirement());
 		const replicateItems = this.getGeneratedFeatureItemRows(CharacterSheetState.EFA_REPLICATE_MAGIC_ITEM_OWNER)
 			.map(row => ({
@@ -42001,8 +42173,6 @@ class CharacterSheetState {
 			classLevel,
 			tinkersMagic: {
 				available: classLevel >= 1 && !!eligibleTools.length && tinkersMagicSpent < tinkersMagicMax,
-				itemUids: [...CharacterSheetState.EFA_TINKERS_MAGIC_ITEM_UIDS],
-				items: tinkersMagicItems,
 				eligibleToolItemIds: eligibleTools.map(row => row.id),
 				uses: {remaining: tinkersMagicMax - tinkersMagicSpent, max: tinkersMagicMax},
 				unavailableReason: classLevel < 1
@@ -42357,7 +42527,7 @@ class CharacterSheetState {
 						generatedItemId: result.generatedItemId,
 						itemUid: preview.item.itemUid,
 					},
-					uses: this.getEfaArtificerTinkerOptions().tinkersMagic.uses,
+					uses: this.getEfaArtificerTinkerStatus().tinkersMagic.uses,
 				};
 			}
 
@@ -44340,9 +44510,145 @@ class CharacterSheetState {
 			value,
 			name,
 		}),
+		initiativeAdvantage: ({name, conditional}) => ({
+			type: "initiative",
+			value: 0,
+			advantage: true,
+			activation: "carried",
+			name,
+			...(conditional ? {conditional} : {}),
+		}),
+		conditionImmunity: ({condition, name, unlessIncapacitated}) => ({
+			type: `conditionImmunity:${condition}`,
+			activation: "carried",
+			name,
+			unlessIncapacitated,
+		}),
+		combatDisadvantage: ({target, name, suppressOnDamageUntilTurnStart, suppressWhenImmobile, suppressWhileIncapacitated, suppressionConditions, suppressionLabel}) => ({
+			type: `combat:disadvantage:${target}`,
+			name,
+			...(suppressOnDamageUntilTurnStart ? {suppressOnDamageUntilTurnStart} : {}),
+			...(suppressWhenImmobile ? {suppressWhenImmobile} : {}),
+			...(suppressWhileIncapacitated ? {suppressWhileIncapacitated} : {}),
+			...(suppressionConditions ? {suppressionConditions} : {}),
+			...(suppressionLabel ? {suppressionLabel} : {}),
+		}),
 	});
 
 	static ITEM_MECHANIC_REGISTRY = Object.freeze([
+		{
+			names: ["Sentinel Shield"],
+			sources: ["DMG", "XDMG"],
+			effects: [{template: "skillAdvantage", skill: "perception", name: "Sentinel"}],
+		},
+		{
+			names: ["Spellguard Shield"],
+			sources: ["DMG", "XDMG"],
+			effects: [{template: "combatDisadvantage", target: "spellAttacksAgainst", name: "Spellguard"}],
+		},
+		{
+			names: ["Cloak of Displacement"],
+			sources: ["DMG"],
+			effects: [{
+				template: "combatDisadvantage",
+				target: "attacksAgainst",
+				name: "Displacement",
+				suppressOnDamageUntilTurnStart: true,
+				suppressWhenImmobile: true,
+				suppressWhileIncapacitated: true,
+				suppressionConditions: ["Restrained"],
+				suppressionLabel: "Unable to move (external effect)",
+			}],
+		},
+		{
+			names: ["Cloak of Displacement"],
+			sources: ["XDMG"],
+			effects: [{
+				template: "combatDisadvantage",
+				target: "attacksAgainst",
+				name: "Displacement",
+				suppressOnDamageUntilTurnStart: true,
+				suppressWhenImmobile: true,
+				suppressionLabel: "Speed is 0 (external effect)",
+			}],
+		},
+		{
+			names: ["Pearl of Power"],
+			sources: ["DMG"],
+			powers: [{
+				id: "ability:pearl-of-power:daily",
+				name: "Recover Spell Slot",
+				kind: "ability",
+				actionType: "action",
+				effectType: "slotRecovery",
+				slotRecovery: {maxLevel: 3, convertHigher: true},
+				requiresEquipped: false,
+				usesMax: 1,
+				usesKey: "daily:derived:pearl-of-power:dmg",
+				usageType: "dawn",
+				invokeLabel: "Recover slot",
+				isReferenceOnly: false,
+				replacesPowerIds: ["reference:pearl-of-power:other", "reference:pearl-of-power:action"],
+				description: "While the attuned pearl is on your person, use an action to recover one expended spell slot. A level 4+ slot becomes a level 3 slot. Once until the next dawn.",
+			}],
+		},
+		{
+			names: ["Pearl of Power"],
+			sources: ["XDMG"],
+			powers: [{
+				id: "ability:pearl-of-power:daily",
+				name: "Recover Spell Slot",
+				kind: "ability",
+				actionType: "action",
+				actionLabel: "Magic action",
+				effectType: "slotRecovery",
+				slotRecovery: {maxLevel: 3},
+				requiresEquipped: false,
+				usesMax: 1,
+				usesKey: "daily:derived:pearl-of-power:xdmg",
+				usageType: "dawn",
+				invokeLabel: "Recover slot",
+				isReferenceOnly: false,
+				replacesPowerIds: ["reference:pearl-of-power:other", "reference:pearl-of-power:action"],
+				description: "While the attuned pearl is on your person, take a Magic action to recover one expended spell slot of level 3 or lower. Once until the next dawn.",
+			}],
+		},
+		{
+			names: ["Winged Boots"],
+			sources: ["DMG"],
+			powers: [{
+				id: "flight:winged-boots",
+				name: "Winged Flight",
+				kind: "toggle",
+				actionType: "other",
+				isToggle: true,
+				effectType: "modifySpeed",
+				modifySpeed: {equal: {fly: "walk"}},
+				timeBank: {maxMinutes: 240, minimumMinutes: 1, recoveryMinutes: 120, recoveryIntervalMinutes: 720},
+				isReferenceOnly: false,
+				description: "Fly at your walking speed from a 240-minute bank. Each flight costs at least 1 minute. Regain 120 minutes for every 720 minutes unused, up to 240. If airborne when flight expires, descend 30 feet per round until landing (resolve position manually).",
+			}],
+		},
+		{
+			names: ["Winged Boots"],
+			sources: ["XDMG"],
+			powers: [{
+				id: "flight:winged-boots",
+				name: "Winged Flight",
+				kind: "ability",
+				actionType: "action",
+				actionLabel: "Magic action",
+				effectType: "modifySpeed",
+				modifySpeed: {static: {fly: 30}},
+				durationMinutes: 60,
+				chargesCost: 1,
+				rechargeOnRest: false,
+				isReferenceOnly: false,
+				invokeLabel: "Activate flight",
+				replacesPowerIds: ["reference:winged-boots:other", "reference:winged-boots:action"],
+				description: "Take a Magic action and spend 1 charge to gain a 30-foot Fly Speed for 60 minutes. Regain 1d4 charges at declared dawn, not merely on a rest. If airborne when flight expires, descend 30 feet per round until landing (resolve position manually).",
+			}],
+		},
 		{
 			names: ["Goggles of Night"],
 			sources: ["DMG", "XDMG"],
@@ -44363,6 +44669,26 @@ class CharacterSheetState {
 			sources: ["XDMG"],
 			effects: [{template: "skillBonus", skill: "sleightofhand", value: 5, name: "Thievery"}],
 		},
+		{
+			names: ["Eyes of the Eagle"],
+			sources: ["DMG", "XDMG"],
+			effects: [{template: "skillAdvantage", skill: "perception", name: "Eagle Sight", conditional: "when relying on sight"}],
+		},
+		{
+			names: ["Weapon of Warning"],
+			weaponNameSuffix: " of Warning",
+			sources: ["DMG"],
+			effects: [
+				{template: "initiativeAdvantage", name: "Warning"},
+				{template: "conditionImmunity", condition: "surprised", name: "Warning", unlessIncapacitated: true},
+			],
+		},
+		{
+			names: ["Weapon of Warning"],
+			weaponNameSuffix: " of Warning",
+			sources: ["XDMG"],
+			effects: [{template: "initiativeAdvantage", name: "Supernatural Readiness", conditional: "while this weapon is within your reach"}],
+		},
 	]);
 
 	/**
@@ -44376,7 +44702,11 @@ class CharacterSheetState {
 		const name = String(item.name).toLowerCase();
 		const source = String(item.source).toLowerCase();
 		for (const definition of CharacterSheetState.ITEM_MECHANIC_REGISTRY) {
-			if (!definition.names.some(it => it.toLowerCase() === name)) continue;
+			const identity = String(item._variantName || name).toLowerCase();
+			const isNamedMatch = definition.names.some(it => it.toLowerCase() === identity);
+			const isWeaponFamilyMatch = !item._variantName && definition.weaponNameSuffix
+				&& CharacterSheetItemUtils.isWeapon(item) && name.endsWith(definition.weaponNameSuffix.toLowerCase());
+			if (!isNamedMatch && !isWeaponFamilyMatch) continue;
 			if (definition.sources?.length && !definition.sources.some(it => it.toLowerCase() === source)) continue;
 			for (const effect of definition.effects || []) {
 				const factory = CharacterSheetState.ITEM_MECHANIC_TEMPLATES[effect.template];
@@ -44940,6 +45270,7 @@ class CharacterSheetState {
 	 */
 	_normalizeItemPowers (item) {
 		if (!item) return [];
+		const curatedPowers = CharacterSheetState.getItemCuratedMechanics(item).powers;
 		const powers = [];
 		const addPower = power => {
 			if (!power?.name) return;
@@ -45212,7 +45543,7 @@ class CharacterSheetState {
 
 		const explicit = [
 			...(Array.isArray(item.itemPowers) ? item.itemPowers : []),
-			...CharacterSheetState.getItemCuratedMechanics(item).powers,
+			...curatedPowers,
 		];
 		for (const [ix, light] of (item.light || []).entries()) {
 			addPower({
@@ -45232,7 +45563,9 @@ class CharacterSheetState {
 			});
 		}
 		const explicitReferenceIds = new Set();
+		const replacedPowerIds = new Set(curatedPowers.flatMap(power => power.replacesPowerIds || []));
 		for (const power of explicit) {
+			if (replacedPowerIds.has(power.id)) continue;
 			const id = addPower(power);
 			if (power.isReferenceOnly === true && id) explicitReferenceIds.add(id);
 		}
@@ -45242,7 +45575,7 @@ class CharacterSheetState {
 		for (const power of nonSpell) {
 			if ((power.chargesCost || power.usesMax || power.isDestructive) && !explicitReferenceIds.has(power.id)) power.isReferenceOnly = false;
 		}
-		return powers;
+		return powers.filter(power => !replacedPowerIds.has(power.id));
 	}
 
 	/**
@@ -45440,30 +45773,37 @@ class CharacterSheetState {
 				if (power.activationFingerprint && usableFingerprints.has(`${item.id}|${power.activationFingerprint}`)) continue;
 				const requiresEquipped = power.requiresEquipped !== false;
 				const isActive = (!requiresEquipped || !!item.equipped) && (!item.requiresAttunement || !!item.attuned);
-				const isTogglingOff = !!power.isToggle && !!item.itemPowerStates?.[power.id]?.active;
+				const timing = power.timeBank || power.durationMinutes ? this._getItemPowerTiming(item, power) : null;
+				const isPowerActive = timing ? timing.isActive : !!item.itemPowerStates?.[power.id]?.active;
+				const isTogglingOff = !!power.isToggle && isPowerActive;
 				if (activeOnly && !isActive) continue;
 				const chargesCurrent = item.chargesCurrent ?? item.charges ?? 0;
 				const usesCurrent = power.usesMax
 					? item.itemPowerUses?.[power.usesKey] ?? power.usesMax
 					: null;
 				const resource = power.resourceName ? this.getResource(power.resourceName) : null;
+				const recoveryOptions = power.slotRecovery ? this._getItemSlotRecoveryOptions(power) : null;
 				const unavailableReason = power.isReferenceOnly
 					? "Rules reference only; resolve this effect manually."
 					: requiresEquipped && !item.equipped
 						? "Equip this item to use its powers."
 						: item.requiresAttunement && !item.attuned
 							? "Attune to this item to use its powers."
-							: !isTogglingOff && power.chargesCost > chargesCurrent
-								? `Requires ${power.chargesCost} charge${power.chargesCost === 1 ? "" : "s"}; ${chargesCurrent} remaining.`
-								: !isTogglingOff && power.usesMax && usesCurrent <= 0
-									? `${power.name} has no uses remaining.`
-									: !isTogglingOff && power.usageType === "resource" && !power.resourceName
-										? "This power has no resource name configured."
-										: !isTogglingOff && power.resourceName && !resource
-											? `Resource "${power.resourceName}" is unavailable.`
-											: !isTogglingOff && resource && resource.current < (power.resourceCost ?? 1)
-												? `Requires ${power.resourceCost ?? 1} ${power.resourceName}; ${resource.current} remaining.`
-												: null;
+							: !isTogglingOff && power.timeBank && timing.minutesRemaining <= 0
+								? "No flight time remaining. Declare unused game time to restore the bank."
+								: recoveryOptions && !recoveryOptions.length
+									? "No eligible expended spell slot can be recovered."
+									: !isTogglingOff && power.chargesCost > chargesCurrent
+										? `Requires ${power.chargesCost} charge${power.chargesCost === 1 ? "" : "s"}; ${chargesCurrent} remaining.`
+										: !isTogglingOff && power.usesMax && usesCurrent <= 0
+											? `${power.name} has no uses remaining.`
+											: !isTogglingOff && power.usageType === "resource" && !power.resourceName
+												? "This power has no resource name configured."
+												: !isTogglingOff && power.resourceName && !resource
+													? `Resource "${power.resourceName}" is unavailable.`
+													: !isTogglingOff && resource && resource.current < (power.resourceCost ?? 1)
+														? `Requires ${power.resourceCost ?? 1} ${power.resourceName}; ${resource.current} remaining.`
+														: null;
 				out.push({
 					...power,
 					itemId: item.id,
@@ -45475,7 +45815,9 @@ class CharacterSheetState {
 					usesCurrent,
 					resourceCurrent: resource?.current ?? null,
 					resourceMax: resource?.max ?? null,
-					isActive: isTogglingOff,
+					isActive: isPowerActive,
+					...(timing ? {minutesRemaining: timing.minutesRemaining, flightMinutesRemaining: timing.flightMinutesRemaining} : {}),
+					...(recoveryOptions ? {recoveryOptions} : {}),
 					recharge: item.recharge || null,
 					isAvailable: !unavailableReason,
 					unavailableReason,
@@ -45632,6 +45974,90 @@ class CharacterSheetState {
 		return this.getItemPowers().find(power => power.itemId === itemId && power.id === powerId) || null;
 	}
 
+	_getItemSlotRecoveryOptions (power) {
+		if (!power.slotRecovery || this._isCompanionSlotRecoveryBlocked()) return [];
+		const {maxLevel, convertHigher} = power.slotRecovery;
+		const options = Object.entries(this.getSpellSlots()).map(([level, slot]) => ({pool: "ordinary", level: Number(level), ...slot}));
+		const pact = this.getPactSlots();
+		if (pact.max > 0) options.push({pool: "pact", ...pact});
+		return options.filter(slot => slot.level >= 1 && slot.level <= 9 && slot.current + (slot.recoveredAsLower || 0) < slot.max
+			&& (slot.level <= maxLevel || convertHigher))
+			.map(slot => ({
+				...slot,
+				recoveredLevel: Math.min(slot.level, maxLevel),
+				recoveredPool: slot.level > maxLevel ? "ordinary" : slot.pool,
+			}));
+	}
+
+	_getItemPowerTiming (item, power, {stop = false} = {}) {
+		const minute = this.getGameTimeMinutes();
+		const saved = item.itemPowerStates?.[power.id] || {};
+		if (!power.timeBank) {
+			const expiresMinute = Number.isSafeInteger(saved.expiresMinute) ? saved.expiresMinute : 0;
+			const isActive = !!saved.active && expiresMinute > minute && !stop;
+			const minutesRemaining = isActive ? expiresMinute - minute : 0;
+			return {isActive, minutesRemaining, flightMinutesRemaining: minutesRemaining, state: {...saved, active: isActive}};
+		}
+		const bank = power.timeBank;
+		const storedMinutes = saved.minutesRemaining ?? bank.maxMinutes;
+		let remaining = Number.isSafeInteger(storedMinutes) ? Math.max(0, Math.min(bank.maxMinutes, storedMinutes)) : 0;
+		let unusedSinceMinute = saved.unusedSinceMinute;
+		const startedMinute = saved.startedMinute;
+		const elapsed = Number.isSafeInteger(startedMinute) && startedMinute <= minute ? minute - startedMinute : null;
+		if (saved.active && elapsed != null) {
+			const flightMinutesRemaining = Math.max(0, remaining - elapsed);
+			if (!stop && flightMinutesRemaining > 0) {
+				return {
+					isActive: true,
+					minutesRemaining: Math.max(0, remaining - Math.max(bank.minimumMinutes, elapsed)),
+					flightMinutesRemaining,
+					state: {...saved},
+				};
+			}
+			unusedSinceMinute = stop && flightMinutesRemaining > 0 ? minute : startedMinute + remaining;
+			remaining = Math.max(0, remaining - Math.max(bank.minimumMinutes, elapsed));
+		}
+		if (Number.isSafeInteger(unusedSinceMinute) && unusedSinceMinute <= minute) {
+			const intervals = Math.floor((minute - unusedSinceMinute) / bank.recoveryIntervalMinutes);
+			remaining = Math.min(bank.maxMinutes, remaining + intervals * bank.recoveryMinutes);
+			unusedSinceMinute += intervals * bank.recoveryIntervalMinutes;
+		}
+		return {
+			isActive: false,
+			minutesRemaining: remaining,
+			flightMinutesRemaining: 0,
+			state: {active: false, minutesRemaining: remaining, unusedSinceMinute: unusedSinceMinute ?? minute},
+		};
+	}
+
+	isItemSpeedPowerActive (item, power) {
+		if (!item.equipped || (item.requiresAttunement && !item.attuned) || power.isReferenceOnly) return false;
+		if (power.timeBank || power.durationMinutes) return this._getItemPowerTiming(item, power).isActive;
+		return !!item.itemPowerStates?.[power.id]?.active;
+	}
+
+	static mergeItemSpeedModifications (target, modifiers) {
+		for (const [type, value] of Object.entries(modifiers?.bonus || {})) target.bonus[type] = (target.bonus[type] || 0) + value;
+		for (const [type, value] of Object.entries(modifiers?.static || {})) target.static[type] = Math.max(target.static[type] || 0, value);
+		Object.assign(target.equal, modifiers?.equal);
+		for (const [type, value] of Object.entries(modifiers?.multiply || {})) target.multiply[type] = Math.max(target.multiply[type] || 1, value);
+	}
+
+	_advanceItemPowerTime () {
+		const updated = [];
+		for (const row of this._data.inventory || []) {
+			for (const power of row.item?.itemPowers || []) {
+				const saved = row.item.itemPowerStates?.[power.id];
+				if (!saved || (!power.timeBank && !power.durationMinutes)) continue;
+				const timing = this._getItemPowerTiming(row.item, power);
+				if (JSON.stringify(saved) === JSON.stringify(timing.state)) continue;
+				row.item.itemPowerStates[power.id] = timing.state;
+				updated.push({itemId: row.id, powerId: power.id, expired: !!saved.active && !timing.isActive});
+			}
+		}
+		return updated;
+	}
+
 	/**
 	 * Display-only projection of active item speed powers. Speed applies the first
 	 * speed power on an equipped, attuned-if-required item; the status must follow
@@ -45639,9 +46065,9 @@ class CharacterSheetState {
 	 */
 	getActiveSpeedItemPowers () {
 		return this.getItems().flatMap(item => {
-			if (!item.equipped || (item.requiresAttunement && !item.attuned) || !item.modifySpeed) return [];
 			const power = item.itemPowers?.find(it => it.effectType === "modifySpeed");
-			if (!power?.id || !power.isToggle || power.isReferenceOnly || !item.itemPowerStates?.[power.id]?.active) return [];
+			if (!item.equipped || (item.requiresAttunement && !item.attuned) || !(item.modifySpeed || power?.modifySpeed)) return [];
+			if (!power?.id || !this.isItemSpeedPowerActive(item, power)) return [];
 			return [{
 				itemId: item.id,
 				itemName: item.name,
@@ -45656,7 +46082,7 @@ class CharacterSheetState {
 	 * Atomically validate and consume an item power's resource.
 	 * Spell/result resolution remains with the calling UI, but charge mutation has one owner.
 	 */
-	invokeItemPower (itemId, powerId, {confirmed = false, chargesCost = null, efaArmorer = null} = {}) {
+	invokeItemPower (itemId, powerId, {confirmed = false, chargesCost = null, efaArmorer = null, slotRecovery = null} = {}) {
 		const power = this.getItemPower(itemId, powerId);
 		if (!power) return {ok: false, reason: "Item power not found."};
 		if (!power.isAvailable) return {ok: false, reason: power.unavailableReason};
@@ -45685,6 +46111,13 @@ class CharacterSheetState {
 		if (power.isDestructive && !confirmed && !isDeactivating) return {ok: false, needsConfirmation: true, power};
 		const entry = this._findInventoryRow(itemId);
 		if (!entry?.item) return {ok: false, reason: "Item not found."};
+		let recoveredSlot = null;
+		if (power.slotRecovery) {
+			recoveredSlot = power.recoveryOptions.find(slot => slot.pool === slotRecovery?.pool && slot.level === slotRecovery?.level);
+			if (!recoveredSlot || slotRecovery?.onPerson !== true) {
+				return {ok: false, reason: "Choose an eligible expended spell slot and confirm the pearl is on your person."};
+			}
+		}
 		const selectedChargesCost = isDeactivating ? 0 : chargesCost == null ? power.chargesCost : Number(chargesCost);
 		if (!isDeactivating && chargesCost != null && (!Number.isInteger(selectedChargesCost) || selectedChargesCost < (power.chargesCost || 0))) {
 			return {ok: false, reason: `Choose at least ${power.chargesCost || 0} charges for ${power.name}.`};
@@ -45701,12 +46134,37 @@ class CharacterSheetState {
 		if (!isDeactivating && power.resourceName && !this.useResourceCharge(power.resourceName, power.resourceCost ?? 1)) {
 			return {ok: false, reason: `Not enough ${power.resourceName} for ${power.name}.`};
 		}
+		if (recoveredSlot) {
+			const {recoveredPool, recoveredLevel} = recoveredSlot;
+			if (recoveredSlot.level > recoveredLevel) {
+				const sourceSlot = recoveredSlot.pool === "pact"
+					? this._data.spellcasting.pactSlots
+					: this._data.spellcasting.spellSlots[recoveredSlot.level];
+				sourceSlot.recoveredAsLower = (sourceSlot.recoveredAsLower || 0) + 1;
+			}
+			if (recoveredPool === "pact") this.setPactSlotsCurrent(this.getPactSlots().current + 1);
+			else {
+				this._data.spellcasting.spellSlots[recoveredLevel] ||= {current: 0, max: 0};
+				this.setSpellSlotCurrent(recoveredLevel, this.getSpellSlotsCurrent(recoveredLevel) + 1, {isAllowAboveMax: true});
+			}
+		}
 		if (selectedChargesCost) entry.item.chargesCurrent = currentCharges - selectedChargesCost;
 		if (!isDeactivating && power.usesMax) {
 			entry.item.itemPowerUses ||= {};
 			entry.item.itemPowerUses[power.usesKey] = usesCurrent - 1;
 		}
-		if (power.isToggle) {
+		if (power.timeBank || power.durationMinutes) {
+			entry.item.itemPowerStates ||= {};
+			const timing = this._getItemPowerTiming(entry.item, power, {stop: isDeactivating});
+			entry.item.itemPowerStates[power.id] = isDeactivating
+				? timing.state
+				: {
+					active: true,
+					...(power.timeBank
+						? {minutesRemaining: timing.minutesRemaining, startedMinute: this.getGameTimeMinutes()}
+						: {expiresMinute: this.getGameTimeMinutes() + power.durationMinutes}),
+				};
+		} else if (power.isToggle) {
 			entry.item.itemPowerStates ||= {};
 			entry.item.itemPowerStates[power.id] = {active: !isDeactivating};
 		}
@@ -45718,7 +46176,11 @@ class CharacterSheetState {
 			usesCurrent: power.usesMax ? entry.item.itemPowerUses?.[power.usesKey] ?? power.usesMax : null,
 			resourceCurrent: power.resourceName ? this.getResource(power.resourceName)?.current ?? null : null,
 			chargesCost: selectedChargesCost,
-			isActive: power.isToggle ? !isDeactivating : power.isActive,
+			isActive: power.isToggle || power.durationMinutes ? !isDeactivating : power.isActive,
+			...(recoveredSlot ? {
+				recoveredSlot,
+				message: `Recovered one level ${recoveredSlot.recoveredLevel} ${recoveredSlot.recoveredPool === "pact" ? "Pact " : ""}spell slot${recoveredSlot.level > recoveredSlot.recoveredLevel ? ` from an expended level ${recoveredSlot.level} slot` : ""}.`,
+			} : {}),
 			destroyed: !!power.isDestructive && !isDeactivating,
 		};
 		if (power.isDestructive && !isDeactivating) this.removeItem(itemId);
@@ -45732,8 +46194,9 @@ class CharacterSheetState {
 			if (!item?.itemPowers?.length) continue;
 			for (const power of item.itemPowers) {
 				if (!power.usesMax || !power.usesKey) continue;
-				const shouldRestore = power.usageType === "rest"
-					|| (power.usageType === "daily" && restType === "long");
+				const shouldRestore = (power.usageType === "rest" && ["short", "long"].includes(restType))
+					|| (power.usageType === "daily" && restType === "long")
+					|| (power.usageType === "dawn" && restType === "dawn");
 				if (!shouldRestore) continue;
 				if (!item.itemPowerUses) item.itemPowerUses = {};
 				if ((item.itemPowerUses[power.usesKey] ?? power.usesMax) < power.usesMax) restored++;
@@ -46536,11 +46999,9 @@ class CharacterSheetState {
 			// waiver immediately; a new stone can start a waiver for a host already held.
 			this.reconcileIounHosts();
 
-			// Register any custom-item effects (Bug #8) if the item is active on add
+			// Reconcile both equipped and explicitly carried item effects.
 			const _addedWrapper = this._data.inventory[this._data.inventory.length - 1];
-			if (this._isItemEffectsActive(_addedWrapper)) {
-				this._registerItemEffects(_addedWrapper);
-			}
+			this._registerItemEffects(_addedWrapper);
 
 			if (equipped) this.syncEquippedAcState();
 
@@ -47225,7 +47686,7 @@ class CharacterSheetState {
 		// id / quantity / equipped / starred / note are intentionally left untouched on the wrapper
 
 		// Re-register the NEW payload's effects if the item is currently active.
-		if (this._isItemEffectsActive(wrapper)) this._registerItemEffects(wrapper);
+		this._registerItemEffects(wrapper);
 
 		this._recalculateItemBonuses();
 		if (wrapper.equipped) this.syncEquippedAcState();
@@ -47252,8 +47713,9 @@ class CharacterSheetState {
 		const states = inventoryRow?.item?.itemPowerStates;
 		if (!states) return;
 		for (const power of inventoryRow.item.itemPowers || []) {
-			if (power.isToggle && power.effectType === "modifySpeed" && states[power.id]?.active) {
-				states[power.id].active = false;
+			if (power.effectType === "modifySpeed" && states[power.id]?.active) {
+				if (power.timeBank || power.durationMinutes) states[power.id] = this._getItemPowerTiming(inventoryRow.item, power, {stop: true}).state;
+				else if (power.isToggle) states[power.id].active = false;
 			}
 		}
 	}
@@ -47267,14 +47729,13 @@ class CharacterSheetState {
 			if (!equipped && item.item?._summonedSpell?.status === "held") item.item._summonedSpell.status = "released";
 			if (!equipped) this._deactivateItemSpeedPowers(item);
 			const isActive = this._isItemProficienciesActive(item);
-			// Apply or remove proficiencies + item effects if activation state changed
+			// Proficiencies are equipped-only; each effect checks its own activation gate.
 			if (!wasActive && isActive) {
 				this._applyItemProficiencies(itemId);
-				this._registerItemEffects(item);
 			} else if (wasActive && !isActive) {
 				this._removeItemProficiencies(itemId);
-				this._unregisterItemEffects(itemId);
 			}
+			this._registerItemEffects(item);
 			// Refresh derived armor/shield-upgrade conditional modifiers (equip state changed).
 			this.syncEquippedAcState();
 			this._recalculateEquipmentModifiers();
@@ -47307,7 +47768,7 @@ class CharacterSheetState {
 			invItem.equipped = true;
 
 			// Apply item effects now that it is equipped (if attunement gate also satisfied)
-			if (this._isItemEffectsActive(invItem)) this._registerItemEffects(invItem);
+			this._registerItemEffects(invItem);
 			// Refresh derived armor/shield-upgrade conditional modifiers.
 			this.syncEquippedAcState();
 			this._recalculateEquipmentModifiers();
@@ -47340,8 +47801,8 @@ class CharacterSheetState {
 			// it out of its setting — otherwise the host keeps its +1 for a dormant stone.
 			const host = this.getIounHostOfStone(itemId);
 			if (host) this.unsetIounStone(host.id, itemId);
-			// Remove any effects the item was contributing while equipped
-			this._unregisterItemEffects(itemId);
+			// Remove equipped-only effects while retaining explicit carried effects.
+			this._registerItemEffects(item);
 			// Refresh derived armor/shield-upgrade conditional modifiers (now unequipped).
 			this.syncEquippedAcState();
 			this._recalculateEquipmentModifiers();
@@ -47361,11 +47822,10 @@ class CharacterSheetState {
 			// Apply or remove proficiencies + item effects if activation state changed
 			if (!wasActive && isActive) {
 				this._applyItemProficiencies(itemId);
-				this._registerItemEffects(item);
 			} else if (wasActive && !isActive) {
 				this._removeItemProficiencies(itemId);
-				this._unregisterItemEffects(itemId);
 			}
+			this._registerItemEffects(item);
 			this._data.hp.current = Math.min(this._data.hp.current, this.getMaxHp());
 			this._recalculateItemBonuses();
 			// Bonding or unbonding a stone can start or end a host's attunement waiver, and an
@@ -47515,18 +47975,30 @@ class CharacterSheetState {
 	 */
 	static itemRechargesOnRest (item, restType) {
 		if (!item?.charges || !item?.recharge) return false;
+		if ([...(item.itemPowers || []), ...CharacterSheetState.getItemCuratedMechanics(item).powers].some(power => power.rechargeOnRest === false)) return false;
 		if (restType === "long") return ["restLong", "dawn", "dusk", "midnight"].includes(item.recharge);
 		if (restType === "short") return item.recharge === "restShort";
 		return false;
 	}
 
 	/**
+	 * Declare dawn explicitly; a rest or elapsed duration does not imply sunrise.
+	 */
+	onDawn () {
+		return {
+			itemRecharges: this._rechargeItems("dawn"),
+			itemPowerUsesRestored: this.restoreItemPowerUses("dawn"),
+		};
+	}
+
+	/**
 	 * Classify + roll a recharge amount for an item WITHOUT mutating it.
 	 * @param {object} itemData - Normalized item (has `charges`, `rechargeAmount`).
 	 * @param {number} previous - Current charges before recharge.
-	 * @returns {{amount:number, isDice:boolean, formula:string, rolls:number[], parsed:boolean}}
+	 * @param {{roll?:boolean}} [opts] With roll disabled, valid dice have a pending (null) amount.
+	 * @returns {{amount:?number, isDice:boolean, formula:string, rolls:number[], parsed:boolean}}
 	 */
-	static _computeItemRechargeAmount (itemData, previous) {
+	static _computeItemRechargeAmount (itemData, previous, {roll = true} = {}) {
 		const maxCharges = itemData.charges;
 		const formula = CharacterSheetState.getItemRechargeFormula(itemData);
 		const raw = itemData.rechargeAmount;
@@ -47545,11 +48017,12 @@ class CharacterSheetState {
 		}
 		// Numeric string (no dice) → fixed amount.
 		if (!/d/i.test(trimmed)) {
+			if (!roll && !/^[+-]?\d+$/.test(trimmed)) return {amount: 0, isDice: false, formula, rolls: [], parsed: false};
 			const n = parseInt(trimmed, 10);
 			if (!Number.isNaN(n)) return {amount: Math.max(0, n), isDice: false, formula, rolls: [], parsed: true};
 			return {amount: 0, isDice: false, formula, rolls: [], parsed: false};
 		}
-		const rolled = CharacterSheetState._rollItemDiceFormula(trimmed);
+		const rolled = CharacterSheetState._rollItemDiceFormula(trimmed, {roll});
 		if (!rolled.parsed) return {amount: 0, isDice: false, formula, rolls: [], parsed: false};
 		return {amount: rolled.total, isDice: true, formula, rolls: rolled.rolls, parsed: true};
 	}
@@ -47559,6 +48032,7 @@ class CharacterSheetState {
 		const diceStr = formula.replace(/\{@dice\s*([^}]+)\}/i, "$1").trim();
 		const match = diceStr.match(/^(\d*)d(\d+)\s*(?:([+-])\s*(\d+))?$/i);
 		if (!match) return {total: 0, rolls: [], parsed: false};
+		if (!roll) return {total: null, rolls: [], parsed: true};
 		const numDice = parseInt(match[1] || "1", 10);
 		const dieSize = parseInt(match[2], 10);
 		const sign = match[3] === "-" ? -1 : 1;
@@ -47566,14 +48040,13 @@ class CharacterSheetState {
 		const rolls = [];
 		let total = modifier;
 		for (let i = 0; i < numDice; i++) {
-			if (!roll) continue;
 			const r = (typeof RollerUtil !== "undefined" && RollerUtil.randomise)
 				? RollerUtil.randomise(dieSize)
 				: Math.floor(Math.random() * dieSize) + 1;
 			rolls.push(r);
 			total += r;
 		}
-		return {total: roll ? Math.max(0, total) : null, rolls, parsed: true};
+		return {total: Math.max(0, total), rolls, parsed: true};
 	}
 
 	resolveItemChargeMaximum (raw, {roll = true} = {}) {
@@ -51711,17 +52184,18 @@ class CharacterSheetState {
 		};
 	}
 
+	_matchesCondition (condition, {name, source}) {
+		const normalized = this._normalizeCondition(condition);
+		return normalized.name.toLowerCase() === name.toLowerCase() && normalized.source === source;
+	}
+
 	/**
 	 * Remove a condition and its effects
 	 * @param {string|object} condition - The condition name or {name, source} object
 	 */
 	removeCondition (condition) {
 		const condObj = this._normalizeCondition(condition);
-		this._data.conditions = this._data.conditions.filter(c => {
-			const cObj = this._normalizeCondition(c);
-			return !(cObj.name.toLowerCase() === condObj.name.toLowerCase()
-				&& cObj.source === condObj.source);
-		});
+		this._data.conditions = this._data.conditions.filter(c => !this._matchesCondition(c, condObj));
 		this._removeConditionEffects(condObj.name, condObj.source);
 	}
 
@@ -51740,9 +52214,7 @@ class CharacterSheetState {
 		// Remove old condition effects
 		for (const condition of this._data.conditions) {
 			const oldObj = this._normalizeCondition(condition);
-			const stillExists = newConditions.some(nc =>
-				nc.name.toLowerCase() === oldObj.name.toLowerCase() && nc.source === oldObj.source,
-			);
+			const stillExists = newConditions.some(nc => this._matchesCondition(nc, oldObj));
 			if (!stillExists) {
 				this._removeConditionEffects(oldObj.name, oldObj.source);
 			}
@@ -51750,10 +52222,7 @@ class CharacterSheetState {
 		// Add new condition effects
 		const addedConditions = [];
 		for (const condObj of newConditions) {
-			const wasPresent = this._data.conditions.some(c => {
-				const cObj = this._normalizeCondition(c);
-				return cObj.name.toLowerCase() === condObj.name.toLowerCase() && cObj.source === condObj.source;
-			});
+			const wasPresent = this.hasConditionExact(condObj.name, condObj.source);
 			if (!wasPresent) {
 				this._applyConditionEffects(condObj.name, condObj.source);
 				addedConditions.push(condObj);
@@ -51789,10 +52258,7 @@ class CharacterSheetState {
 	 * @returns {boolean}
 	 */
 	hasConditionExact (conditionName, source) {
-		return this._data.conditions.some(c => {
-			const cObj = this._normalizeCondition(c);
-			return cObj.name.toLowerCase() === conditionName.toLowerCase() && cObj.source === source;
-		});
+		return this._data.conditions.some(c => this._matchesCondition(c, {name: conditionName, source}));
 	}
 
 	/**
@@ -51871,6 +52337,14 @@ class CharacterSheetState {
 	 * @param {string} source - The condition source
 	 */
 	_removeConditionEffects (conditionName, source) {
+		// Removing the chip (including Clear/Set) ends the old grants' claim.
+		// A later manual addition of the same name and source is independent.
+		for (const state of this._data.activeStates) {
+			const managed = this._getManagedConditions(state);
+			if (!managed.length) continue;
+			const retained = managed.filter(c => !this._matchesCondition(c, {name: conditionName, source}));
+			if (retained.length !== managed.length) state._managedConditions = retained;
+		}
 		// Find and remove the active state for this condition (match both name and source)
 		const condKey = conditionName.toLowerCase().replace(/\s+/g, "_");
 		const sourceKey = source?.toLowerCase() || "";
@@ -55187,14 +55661,108 @@ class CharacterSheetState {
 		});
 	}
 
-	restoreEfaFlashOfGeniusOnShortRest () {
+	_canFullyRestoreEfaFlashOnShortRest () {
 		const cls = this._getEfaArtificerClass();
-		if ((Number(cls?.level) || 0) < 20 || this.getAttunedMagicItems().length < 1) return 0;
+		return Number(cls?.level) >= 20 && this.getAttunedMagicItems().length > 0;
+	}
+
+	restoreEfaFlashOfGeniusOnShortRest () {
+		if (!this._canFullyRestoreEfaFlashOnShortRest()) return 0;
 		const resource = this._ensureEfaFlashOfGeniusResource();
 		if (!resource) return 0;
 		const restored = Math.max(0, resource.max - resource.current);
 		this.setResourceCurrent(resource.id, resource.max);
 		return restored;
+	}
+
+	/**
+	 * Inspect stored pools without running getResources()'s grant repairs. A snapshot
+	 * describes the recorded balances, not eligibility to spend or recover them.
+	 */
+	getResourcePoolSnapshot () {
+		return CharacterSheetState.projectResourcePools(this._data);
+	}
+
+	/**
+	 * One detached row per stored resource, including unresolved rows. A feature
+	 * can own a pool without tracking uses; conversely setResourceCurrent mirrors
+	 * a linked uses counter even when mirrorsFeatureUses was never stamped.
+	 */
+	static projectResourcePools ({resources, features = [], spellcasting}) {
+		const spells = spellcasting?.innateSpells ?? [];
+		if (![resources, features, spells].every(Array.isArray)) throw new TypeError("Expected stored resource, feature and innate spell arrays.");
+		const text = value => typeof value === "string" && value.trim() ? value : null;
+		const number = value => Number.isFinite(value) ? value : null;
+		// Missing keys are undefined; a repeated ID maps to null, never the first match.
+		const index = (rows, key) => {
+			const byId = new Map();
+			for (const row of rows) {
+				const id = text(row?.[key]);
+				if (id) byId.set(id, byId.has(id) ? null : row);
+			}
+			return byId;
+		};
+		const poolsById = index(resources, "id");
+		const poolsBySpell = index(resources, "linkedInnateSpellId");
+		const featuresById = index(features, "id");
+		const poolsByFeature = index(resources.filter(row => CharacterSheetState._isFeatureUsePool(row, featuresById.get(row?.featureId))), "featureId");
+		const spellsById = index(spells, "id");
+		const spellsByPool = index(spells, "linkedResourceId");
+
+		return resources.map(resource => {
+			const id = text(resource?.id);
+			const featureId = text(resource?.featureId);
+			const linkedInnateSpellId = text(resource?.linkedInnateSpellId);
+			const pool = {
+				id,
+				name: text(resource?.name),
+				featureId,
+				linkedInnateSpellId,
+				current: number(resource?.current),
+				max: number(resource?.max),
+				recharge: text(resource?.recharge),
+				shortRestRecovery: number(resource?.shortRestRecovery),
+			};
+			const issues = [];
+			if (!id) issues.push({code: "missing-resource-id"});
+			else if (poolsById.get(id) === null) issues.push({code: "duplicate-resource-id"});
+			if (!Number.isSafeInteger(pool.current) || !Number.isSafeInteger(pool.max) || pool.current < 0 || pool.current > pool.max) {
+				issues.push({code: "invalid-balance"});
+			}
+			if (!pool.recharge || (resource?.shortRestRecovery != null && (!Number.isSafeInteger(pool.shortRestRecovery) || pool.shortRestRecovery < 0))) {
+				issues.push({code: "invalid-recharge"});
+			}
+			if (resource?.featId != null) issues.push({code: "feat-link-unchecked"});
+
+			const compareUses = (link, uses, recharge) => {
+				for (const field of ["current", "max", "recharge", "shortRestRecovery"]) {
+					const value = field === "recharge" ? recharge : uses[field];
+					if ((value ?? null) === pool[field]) continue;
+					issues.push({code: `${link}-mismatch`, field, actual: number(value) ?? text(value)});
+				}
+			};
+			const feature = featuresById.get(featureId);
+			const mirrorsUses = CharacterSheetState._isFeatureUsePool(resource, feature);
+			if (resource?.featureId != null) {
+				if (!featureId || feature === undefined) issues.push({code: "missing-feature"});
+				else if (!feature || (mirrorsUses && feature.uses != null && poolsByFeature.get(featureId) === null)) issues.push({code: "ambiguous-feature"});
+				else if (mirrorsUses && feature.uses != null) compareUses("feature", feature.uses, feature.uses.recharge);
+				else if (resource.mirrorsFeatureUses) issues.push({code: "missing-feature-uses"});
+			}
+
+			const spell = spellsById.get(linkedInnateSpellId);
+			const reverse = spellsByPool.get(id);
+			if (resource?.linkedInnateSpellId != null || reverse !== undefined) {
+				if (!linkedInnateSpellId || spell === undefined) issues.push({code: "missing-innate-link"});
+				else if (!spell || reverse === null || poolsBySpell.get(linkedInnateSpellId) === null) issues.push({code: "ambiguous-innate-link"});
+				else if (reverse !== spell) issues.push({code: "innate-link-mismatch"});
+				else if (!spell.uses) issues.push({code: "missing-innate-uses"});
+				else compareUses("innate", spell.uses, spell.recharge);
+			}
+			const mirrored = (mirrorsUses && feature?.uses) || spell?.uses;
+			const kind = issues.length ? "unresolved" : mirrored ? "mirrored" : "independent";
+			return {...pool, kind, issues};
+		});
 	}
 
 	getResources () {
@@ -55578,6 +56146,18 @@ class CharacterSheetState {
 		return 0;
 	}
 
+	static _getChannelDivinityRecovery (classes) {
+		let desiredMax = 0;
+		let shortRestRecovery = null;
+		for (const cls of classes) {
+			const max = CharacterSheetState._getChannelDivinityUsesForClass(cls);
+			if (!max) continue;
+			desiredMax = Math.max(desiredMax, max);
+			if (cls.source === "XPHB" || cls.source === "TGTT") shortRestRecovery = 1;
+		}
+		return {desiredMax, shortRestRecovery};
+	}
+
 	/**
 	 * Re-scale the player-facing "Channel Divinity" pool to the character's current level.
 	 *
@@ -55599,17 +56179,8 @@ class CharacterSheetState {
 	 * @private
 	 */
 	_ensureChannelDivinityUses () {
-		const desiredMax = (this._data.classes || [])
-			.reduce((max, cls) => Math.max(max, CharacterSheetState._getChannelDivinityUsesForClass(cls)), 0);
+		const {desiredMax, shortRestRecovery} = CharacterSheetState._getChannelDivinityRecovery(this._data.classes || []);
 		if (desiredMax <= 0) return;
-		const has2024Grant = (this._data.classes || []).some(cls => {
-			const source = cls?.source;
-			const name = (cls?.name || "").toLowerCase();
-			return (source === "XPHB" || source === "TGTT")
-				&& CharacterSheetState._getChannelDivinityUsesForClass(cls) > 0
-				&& (name === "cleric" || name === "paladin");
-		});
-		const shortRestRecovery = has2024Grant ? 1 : null;
 
 		let resource = (this._data.resources || []).find(r => r.name === "Channel Divinity");
 		const feature = (resource && this._data.features?.find(f => f.id === resource.featureId))
@@ -55663,7 +56234,7 @@ class CharacterSheetState {
 			resource.max = desiredMax;
 			resource.current = wasFull
 				? desiredMax
-				: has2024Grant
+				: shortRestRecovery
 					? Math.max(0, desiredMax - spent)
 					: Math.min(resource.current ?? 0, desiredMax);
 		}
@@ -56472,8 +57043,7 @@ class CharacterSheetState {
 	 * Eagle Eye (10): toggle the sight-based Wisdom (Perception) doubling. Modelled as
 	 * an active state rather than a numeric conditional modifier because
 	 * `getSkillBonusFromStates` is consumed by BOTH the displayed skill modifier and
-	 * the roll total, whereas an opted-in numeric conditional currently moves neither
-	 * (see CS-BUG-065's "genuine follow-up left open").
+	 * the roll total, whereas an opted-in numeric conditional changes only one roll.
 	 * @param {boolean} on
 	 * @returns {boolean} True when the toggle was applied.
 	 */
@@ -58989,6 +59559,7 @@ class CharacterSheetState {
 	 * @returns {Array<{type: string, amount?: number, source: string}>} the effects applied, for UI feedback
 	 */
 	applyTurnStartEffects () {
+		this.resetItemCombatEffectsAtTurnStart();
 		const effects = this.getTurnStartEffects();
 		const applied = [];
 		// An armed-but-unspent bonus lapses once its "before the end of your next
@@ -59101,6 +59672,7 @@ class CharacterSheetState {
 				? this._data.resources.find(existingResource => existingResource.grantId === resource.grantId)
 				: this._data.resources.find(existingResource =>
 					existingResource.name === resource.name
+						&& (!resource.featureId || !existingResource.featureId || existingResource.featureId === resource.featureId)
 						&& (sourceDecisionKey
 							? existingResource.sourceDecisionKey === sourceDecisionKey
 							: !existingResource.sourceDecisionKey),
@@ -59562,13 +60134,30 @@ class CharacterSheetState {
 
 	restoreFeatureUseWithSpellSlot (featureId, slotLevel) {
 		const feature = this._data.features.find(it => it.id === featureId);
-		const resource = this._data.resources.find(it => it.featureId === featureId || it.name === feature?.name);
+		const resource = this._data.resources.find(it => it.featureId === featureId)
+			|| this._data.resources.find(it => it.name === feature?.name);
 		if (!feature || !resource || resource.current >= resource.max) return false;
 		const currentSlots = this.getSpellSlotsCurrent(slotLevel);
 		if (currentSlots < 1) return false;
 		if (!this.useSpellSlot(slotLevel)) return false;
 		this.setResourceCurrent(resource.id, resource.current + 1);
 		return true;
+	}
+
+	// addFeat creates one pool for the feat's own uses. Other grants (including
+	// triggered dice) can have the same featId but are independent balances.
+	static isFeatUsePool (resource, feat) {
+		return !!feat?.id && !!feat.uses && resource?.featId === feat.id && resource.name === feat.name
+			&& !resource.triggeredDiePool && !resource.registryManaged;
+	}
+
+	// Creation can grant both a free activation and separate servings. Only the
+	// activation mirrors uses. Preserve older non-curated links with custom names.
+	static _isFeatureUsePool (resource, feature) {
+		if (!feature?.id || resource?.featureId !== feature.id) return false;
+		if (!CharacterSheetState._getSingleUseRecharge(feature) && !CharacterSheetState._isPassiveClassGrant(feature)) return true;
+		return (resource.name === feature.name || resource.mirrorsFeatureUses === true)
+			&& !resource.featId && !resource.linkedInnateSpellId && !resource.triggeredDiePool && !resource.registryManaged;
 	}
 
 	setResourceCurrent (resourceId, current) {
@@ -59608,9 +60197,13 @@ class CharacterSheetState {
 			// Sync back to the linked feature if one exists
 			if (resource.featureId) {
 				const feature = this._data.features.find(f => f.id === resource.featureId);
-				if (feature?.uses) {
+				if (feature?.uses && CharacterSheetState._isFeatureUsePool(resource, feature)) {
 					feature.uses.current = resource.current;
 				}
+			}
+			if (resource.featId) {
+				const feat = this._data.feats.find(f => CharacterSheetState.isFeatUsePool(resource, f));
+				if (feat) feat.uses.current = resource.current;
 			}
 			// (Bug 4) Divine-favor limited casts are mirrored by a linked innate spell —
 			// keep its uses in lockstep so the Spells tab, Resources tab and Combat panel
@@ -59681,16 +60274,201 @@ class CharacterSheetState {
 		return out;
 	}
 
-	recoverResources (rechargeType) {
+	static _getRecoveryTarget ({current, max, recharge, shortRestRecovery}, trigger) {
+		if (trigger === "short" && shortRestRecovery) return Math.min(max, current + shortRestRecovery);
+		if (recharge === trigger || (trigger === "long" && recharge === "short")) return max;
+		return null;
+	}
+
+	static _projectRestCounter (row, restType) {
+		const {current, max, recharge, shortRestRecovery} = row;
+		const recognized = recharge === "short" || recharge === "long" || (row.kind === "resource" && recharge === "dawn");
+		if (row.issues?.length || !row.id || !Number.isSafeInteger(current) || !Number.isSafeInteger(max)
+			|| current < 0 || current > max || !recognized
+			|| (shortRestRecovery != null && (!Number.isSafeInteger(shortRestRecovery) || shortRestRecovery < 0))) {
+			return {...row, status: "unresolved", reason: "check-rule", change: null, next: null};
+		}
+		const target = CharacterSheetState._getRecoveryTarget(row, restType) ??
+			(restType === "long" && row.kind === "resource" ? CharacterSheetState._getRecoveryTarget(row, "dawn") : null);
+		if (current === max) return {...row, status: "full", reason: "at-cap", change: 0, next: current};
+		if (target == null) return {...row, status: "unchanged", reason: recharge, change: 0, next: current};
+		const reason = restType === "short" && shortRestRecovery ? "partial" : recharge;
+		return {...row, status: "fixed", reason, change: target - current, next: target};
+	}
+
+	_getRestSlotRecovery (restType) {
+		const {spellSlots, pactSlots} = this._data.spellcasting;
+		const slots = Object.entries(spellSlots).filter(([, slot]) => slot.max > 0 || slot.current > 0).map(([level, slot]) => ({
+			kind: "slot",
+			id: level,
+			level: Number(level),
+			current: slot.current,
+			max: slot.max,
+			recharge: "long",
+		}));
+		if (pactSlots?.max > 0) {
+			slots.push({
+				kind: "pact",
+				id: "pact",
+				level: pactSlots.level,
+				current: pactSlots.current,
+				max: pactSlots.max,
+				recharge: "short",
+			});
+		}
+		return slots.map(slot => {
+			if (this._isCompanionSlotRecoveryBlocked()) return {...slot, status: "unchanged", reason: "no-slot-recovery", change: 0, next: slot.current};
+			if (slot.current > slot.max && restType === "long") {
+				return {...slot, status: "expires", reason: "above-cap", change: slot.max - slot.current, next: slot.max};
+			}
+			return CharacterSheetState._projectRestCounter(slot, restType);
+		});
+	}
+
+	recoverRestSlots (restType) {
+		if (this._companionActorPolicy?.recovery === "no-rests") return;
+		for (const row of this._getRestSlotRecovery(restType)) {
+			if (row.status !== "fixed" && row.status !== "expires") continue;
+			if (row.kind === "pact") this.setPactSlotsCurrent(row.next);
+			else this.setSpellSlots(row.level, row.max, row.next);
+		}
+	}
+
+	_getRestItemRecovery (restType) {
+		const rows = [];
+		const ids = new Set();
+		const duplicates = new Set();
+		for (const {id} of this._data.inventory) {
+			if (ids.has(id)) duplicates.add(id);
+			ids.add(id);
+		}
+		for (const entry of this._data.inventory) {
+			const item = entry.item || entry;
+			if (!item.charges) continue;
+			const current = item.chargesCurrent ?? item.charges;
+			const row = {
+				kind: "item",
+				id: entry.id,
+				name: item.name,
+				current,
+				max: item.charges,
+				recharge: item.recharge,
+				formula: CharacterSheetState.getItemRechargeFormula(item),
+			};
+			if (!row.id || duplicates.has(row.id) || !Number.isSafeInteger(current) || !Number.isSafeInteger(row.max) || current < 0 || row.max < 1) {
+				rows.push({...row, status: "unresolved", reason: "invalid-item", change: null, next: null});
+			} else if (current >= item.charges) {
+				rows.push({...row, status: "full", reason: "at-cap", change: 0, next: current});
+			} else if (!CharacterSheetState.itemRechargesOnRest(item, restType)) {
+				rows.push({...row, status: "unchanged", reason: item.recharge || "manual", change: 0, next: current});
+			} else {
+				const {amount, parsed, isDice} = CharacterSheetState._computeItemRechargeAmount(item, current, {roll: false});
+				if (!parsed || (!isDice && !Number.isSafeInteger(amount))) rows.push({...row, status: "unresolved", reason: "unsupported-formula", change: null, next: null});
+				else if (isDice) rows.push({...row, status: "roll", reason: item.recharge, change: null, next: null});
+				else {
+					const change = Math.min(item.charges - current, amount);
+					rows.push({...row, status: "fixed", reason: item.recharge, change, next: current + change});
+				}
+			}
+		}
+		return rows;
+	}
+
+	/** The dialog recovers by die type. Direct State rests allocate a total across types instead. */
+	static projectDialogHitDice (hitDice, restType) {
+		return hitDice.map(({type, className, current, max}) => {
+			const row = {kind: "hitDie", id: type, name: className, current, max};
+			if (restType === "short") {
+				return current > 0
+					? {...row, status: "choice", reason: "spend-to-heal", change: null, next: null}
+					: {...row, status: "unchanged", reason: "no-dice", change: 0, next: current};
+			}
+			const next = Math.min(max, current + Math.max(1, Math.floor(max / 2)));
+			return {...row, status: current === max ? "full" : "fixed", reason: "half-per-type", change: next - current, next};
+		});
+	}
+
+	/** Passive, detached evidence only. Never run grant reconciliation or draw item dice here. */
+	getRestRecovery (restType) {
+		if (!["short", "long"].includes(restType)) throw new TypeError("Expected a short or long rest.");
+		const policy = this._companionActorPolicy;
+		if (policy && (policy.lifecycle !== "active" || policy.recovery === "no-rests")) {
+			return {restType, available: false, reason: "actor-rest-forbidden", rows: []};
+		}
+		const rows = this._getRestSlotRecovery(restType);
+		const {resources, features, feats, spellcasting} = this._data;
+		const drainLevel = this._data.efaArtificerTinker?.drainSlotLevel;
+		if (restType === "long" && drainLevel) {
+			const slot = rows.find(row => row.kind === "slot" && row.level === Number(drainLevel));
+			if (slot) Object.assign(slot, {status: "unresolved", reason: "drain-expires", change: null, next: null});
+		}
+		const featureIds = new Set();
+		const featIds = new Set();
+		const spellIds = new Set();
+		const fighter = this._data.classes.find(cls => cls.name === "Fighter");
+		const fighterUses = new Map();
+		if (fighter) {
+			const limits = CharacterSheetState._getFighterUseLimits(fighter);
+			for (const [name, max, partial] of [["second wind", limits.secondWindUses, limits.shortRestRecovery], ["action surge", limits.actionSurgeUses, null]]) {
+				const feature = features.find(f => f.name?.toLowerCase() === name);
+				if (feature?.id && max) fighterUses.set(feature.id, CharacterSheetState._getScaledFighterUses(feature.uses, max, partial));
+			}
+		}
+		const add = row => {
+			const id = row.kind === "feature" ? row.id : row.featureId;
+			rows.push(CharacterSheetState._projectRestCounter({...row, ...fighterUses.get(id)}, restType));
+		};
+		this.getResourcePoolSnapshot().forEach((pool, index) => {
+			const resource = resources[index];
+			if (resource?.gemstoneResource) return;
+			if (pool.featureId && pool.kind !== "independent") featureIds.add(pool.featureId);
+			if (pool.linkedInnateSpellId) spellIds.add(pool.linkedInnateSpellId);
+			const issues = pool.issues.filter(issue => issue.code !== "feat-link-unchecked");
+			let featId = null;
+			if (resource?.featId != null) {
+				const owners = feats.filter(feat => feat.id === resource.featId);
+				if (owners.length !== 1) issues.push({code: "missing-or-ambiguous-feat"});
+				else if (CharacterSheetState.isFeatUsePool(resource, owners[0])) {
+					const feat = owners[0];
+					featId = feat.id;
+					featIds.add(feat.id);
+					if (resources.filter(r => CharacterSheetState.isFeatUsePool(r, feat)).length !== 1
+						|| ["current", "max", "recharge"].some(key => feat.uses[key] !== pool[key])) {
+						issues.push({code: "feat-mismatch"});
+					}
+				}
+			}
+			if (pool.name === "Channel Divinity" && pool.featureId) {
+				const {desiredMax, shortRestRecovery} = CharacterSheetState._getChannelDivinityRecovery(this._data.classes);
+				if (desiredMax && (pool.max !== desiredMax || pool.shortRestRecovery !== shortRestRecovery)) {
+					issues.push({code: "grant-needs-reconciliation"});
+				}
+			}
+			const fullFlash = restType === "short" && resource?.featureUid === CharacterSheetState.EFA_FLASH_OF_GENIUS_UID
+				&& this._canFullyRestoreEfaFlashOnShortRest();
+			add({...pool, kind: "resource", featId, issues, ...(fullFlash ? {recharge: "short", shortRestRecovery: null} : {})});
+		});
+		for (const [kind, owners, linked] of [["feature", features, featureIds], ["feat", feats, featIds], ["innate", spellcasting.innateSpells || [], spellIds]]) {
+			for (const owner of owners) {
+				if (!owner.uses || linked.has(owner.id)) continue;
+				const {current, max, shortRestRecovery} = owner.uses;
+				const recharge = kind === "innate" ? owner.recharge : owner.uses.recharge;
+				const issues = kind === "innate" && owner.linkedResourceId ? [{code: "missing-innate-link"}] : [];
+				add({kind, id: owner.id, name: owner.name, current, max, recharge, shortRestRecovery, issues});
+			}
+		}
+		rows.push(...this._getRestItemRecovery(restType));
+		return {restType, available: true, duration: this.getRestRequirements(restType).duration, rows};
+	}
+
+	recoverResources (rechargeType, {isDialog = false} = {}) {
 		this.ensureFighterFeatureUses();
 		const recoveredFeatureIds = new Set();
 		this._data.resources.forEach(r => {
-			let current = null;
-			if (rechargeType === "short" && r.shortRestRecovery) {
-				current = Math.min(r.max, r.current + r.shortRestRecovery);
-			} else if (r.recharge === rechargeType || (rechargeType === "long" && r.recharge === "short")) {
-				current = r.max;
-			}
+			if (r.gemstoneResource) return;
+			// Retain the dialog's historical long-rest fallback for nonstandard triggers.
+			const current = CharacterSheetState._getRecoveryTarget(r, rechargeType) ??
+				(isDialog && rechargeType === "long" ? r.max : null);
 			if (current == null) return;
 			if (r.id) this.setResourceCurrent(r.id, current);
 			else r.current = current;
@@ -59717,32 +60495,27 @@ class CharacterSheetState {
 				r.spentUses = 0;
 				this._syncEfaArcaneJoltFeatureUses(r);
 			}
-			if (r.featureId) recoveredFeatureIds.add(r.featureId);
+			if (r.featureId && CharacterSheetState._isFeatureUsePool(r, this._data.features.find(f => f.id === r.featureId))) recoveredFeatureIds.add(r.featureId);
 		});
 		return recoveredFeatureIds;
 	}
 
-	recoverFeatureUses (rechargeType, {recoveredFeatureIds = null} = {}) {
+	recoverFeatureUses (rechargeType, {recoveredFeatureIds = null, isDialog = false} = {}) {
 		(this._data.features || []).forEach(feature => {
 			if (!feature.uses) return;
 			if (recoveredFeatureIds?.has(feature.id)) return;
-			if (rechargeType === "short" && feature.uses.shortRestRecovery) {
-				feature.uses.current = Math.min(feature.uses.max, feature.uses.current + feature.uses.shortRestRecovery);
-			} else if (
-				feature.uses.recharge === rechargeType
-				|| (rechargeType === "long" && feature.uses.recharge === "short")
-			) {
-				feature.uses.current = feature.uses.max;
-			}
+			const current = CharacterSheetState._getRecoveryTarget(feature.uses, rechargeType) ??
+				(isDialog && rechargeType === "long" ? feature.uses.max : null);
+			if (current == null) return;
+			if (isDialog && feature.id) this.setFeatureUses(feature.id, current);
+			else feature.uses.current = current;
 		});
 
-		// Feat use pools are not mirrored by class resources.
-		this._data.feats?.forEach(f => {
-			if (f.uses) {
-				if (f.uses.recharge === rechargeType || (rechargeType === "long" && f.uses.recharge === "short")) {
-					f.uses.current = f.uses.max;
-				}
-			}
+		this._data.feats?.forEach(feat => {
+			if (!feat.uses) return;
+			if (recoveredFeatureIds && this._data.resources.some(r => CharacterSheetState.isFeatUsePool(r, feat))) return;
+			const current = CharacterSheetState._getRecoveryTarget(feat.uses, rechargeType);
+			if (current != null) feat.uses.current = current;
 		});
 	}
 
@@ -59751,11 +60524,9 @@ class CharacterSheetState {
 	 * Called when ability scores change or on level up
 	 */
 	recalculateResourceMaximums () {
-		const features = this.getFeatures();
-		const feats = this.getFeats();
-
-		// Recalculate for each feature with uses
-		[...features, ...feats].forEach(item => {
+		[...this._data.features, ...this._data.feats].forEach(item => {
+			if (item.uses && CharacterSheetState._isManualUseGrant(item)) return;
+			if (CharacterSheetState._isPassiveClassGrant(item) || this._reconcileSingleUseFeature(item)) return;
 			if (!item.description) return;
 
 			const getAbilityMod = (ability) => this.getAbilityMod(ability);
@@ -59768,28 +60539,27 @@ class CharacterSheetState {
 				|| FeatureUsesParser.parseUses(item.description, getAbilityMod, getProfBonus);
 
 			if (newUses) {
+				if (item.id && this._data.features.some(other => other !== item && other.id === item.id)) return;
 				// Update feature/feat uses
-				const dataItem = this._data.features.find(f => f.id === item.id)
-					|| this._data.feats.find(f => f.id === item.id);
-
-				if (dataItem?.uses) {
-					if (dataItem.uses.max !== newUses.max) {
-						const diff = newUses.max - dataItem.uses.max;
-						dataItem.uses.max = newUses.max;
+				if (item.uses) {
+					if (item.uses.max !== newUses.max) {
+						const diff = newUses.max - item.uses.max;
+						item.uses.max = newUses.max;
 						// Increase current if max increased (don't decrease)
 						if (diff > 0) {
-							dataItem.uses.current = Math.min(dataItem.uses.current + diff, newUses.max);
+							item.uses.current = Math.min(item.uses.current + diff, newUses.max);
 						}
 					}
 					if (curatedUses) {
-						dataItem.uses.recharge = newUses.recharge;
-						if (newUses.shortRestRecovery != null) dataItem.uses.shortRestRecovery = newUses.shortRestRecovery;
-						else delete dataItem.uses.shortRestRecovery;
+						item.uses.recharge = newUses.recharge;
+						if (newUses.shortRestRecovery != null) item.uses.shortRestRecovery = newUses.shortRestRecovery;
+						else delete item.uses.shortRestRecovery;
 					}
 				}
 
 				// Update associated resource
-				const resource = this._data.resources.find(r => r.name === item.name);
+				const resource = (item.id && this._data.resources.find(r => r.name === item.name && (r.featureId === item.id || r.featId === item.id)))
+					|| this._data.resources.find(r => !r.featureId && !r.featId && r.name === item.name);
 				if (resource) {
 					if (resource.max !== newUses.max) {
 						const diff = newUses.max - resource.max;
@@ -59884,7 +60654,7 @@ class CharacterSheetState {
 
 	static _getTrueNameWeaponTier (item) {
 		if (String(item?.source || "").toLowerCase() !== "illriggerrevised") return null;
-		if (!["M", "R", "weapon"].includes(item.type) && !item.weaponCategory) return null;
+		if (!["M", "R", "weapon"].includes(item.type?.split("|")[0]) && !item.weaponCategory) return null;
 		const match = item._variantName
 			? /^(?:\+([123]) )?True Name$/i.exec(item._variantName)
 			: /^(?:\+([123]) )?True Name(?: |$)/i.exec(item.name || "");
@@ -61279,7 +62049,7 @@ class CharacterSheetState {
 	_remintFeatureUsesFromText (feature) {
 		const text = feature?.description || CharacterSheetState._featureTextFromEntries(feature);
 		if (!feature || feature.uses || !text) return;
-		if (CharacterSheetState.isRelentlessRageFeature(feature)) return;
+		if (CharacterSheetState.isRelentlessRageFeature(feature) || CharacterSheetState._isPassiveClassGrant(feature)) return;
 		if (this._isResourceSystemFeature(feature)) return;
 
 		let uses = this._getCuratedFeatureUses(feature);
@@ -61300,9 +62070,11 @@ class CharacterSheetState {
 		if (uses.max > 0) {
 			const isRedundantRider = CharacterSheetState.isRedundantImprovementFeature?.(feature, this._data.features);
 			const isSyntheticTracked = CharacterSheetState.isSyntheticTrackedResourceFeature?.(feature.name);
-			const existingResource = (this._data.resources || []).find(r => r.name === feature.name || r.featureId === feature.id);
+			const singleUse = CharacterSheetState._getSingleUseRecharge(feature);
+			const existingResource = (this._data.resources || []).find(r => CharacterSheetState._isFeatureUsePool(r, feature) || (!singleUse && r.name === feature.name));
 			if (!existingResource && !isRedundantRider && !isSyntheticTracked) {
 				this.addResource({
+					...(singleUse ? {id: CryptUtil.uid()} : {}),
 					name: feature.name,
 					max: uses.max,
 					current: uses.current !== undefined ? uses.current : uses.max,
@@ -61315,7 +62087,17 @@ class CharacterSheetState {
 	}
 
 	_migrateFeatureUsesFromEntries () {
-		(this._data.features || []).forEach(feature => this._remintFeatureUsesFromText(feature));
+		(this._data.features || []).forEach(feature => {
+			if (CharacterSheetState._isPassiveClassGrant(feature)) {
+				const mirror = this._getUnambiguousUseMirror(feature);
+				if (mirror === false) return;
+				delete feature.uses;
+				if (mirror) this._data.resources.splice(this._data.resources.indexOf(mirror), 1);
+				return;
+			}
+			this._remintFeatureUsesFromText(feature);
+			this._reconcileSingleUseFeature(feature);
+		});
 	}
 
 	/**
@@ -61654,9 +62436,9 @@ class CharacterSheetState {
 		// Auto-extract uses from feature description if not already provided
 		// Skip use detection for meta-features that describe resource systems rather than having their own uses
 		const isMetaFeature = this._isResourceSystemFeature(feature);
-		const isRelentlessRage = CharacterSheetState.isRelentlessRageFeature(feature);
-		let uses = isRelentlessRage ? null : feature.uses;
-		if (!uses && !isRelentlessRage) {
+		const skipUses = CharacterSheetState.isRelentlessRageFeature(feature) || CharacterSheetState._isPassiveClassGrant(feature);
+		let uses = skipUses ? null : feature.uses;
+		if (!uses && !skipUses) {
 			// Curated TGTT overrides win over the generic parser (e.g. Healing Salves'
 			// once/long-rest creation vs. its 1+WIS doses; Ephemeral Insight's untracked count).
 			const curated = this._getCuratedFeatureUses(feature);
@@ -61685,7 +62467,7 @@ class CharacterSheetState {
 				: {}),
 			...(conditionalToolGrant ? {_conditionalToolGrant: conditionalToolGrant} : {}),
 		};
-		if (CharacterSheetState.isRelentlessRageFeature(featureData)) delete featureData.uses;
+		if (skipUses) delete featureData.uses;
 		const fixedProficiencyFallback = this._beginFixedProficiencyFallbackTransaction(featureData);
 
 		// Add uses if detected or passed in
@@ -61701,6 +62483,9 @@ class CharacterSheetState {
 			featureData.choices = {...(featureData.choices || {}), tools: []};
 		}
 		this._data.features.push(featureData);
+		if (feature.uses && this._reconcileSingleUseFeature(featureData)) {
+			uses = featureData.uses;
+		}
 		if (conditionalToolGrant) {
 			const source = `feature:${featureData.id}`;
 			conditionalToolGrant.fixedTools.forEach(tool => {
@@ -61749,14 +62534,16 @@ class CharacterSheetState {
 			// Check identity before display name. Two unrelated decisions can grant
 			// same-named pools (notably feat/feature resources); transferring the
 			// old current value by name would leak spent uses across replacement.
+			const singleUse = CharacterSheetState._getSingleUseRecharge(featureData);
 			const existingResource = this._data.resources.find(r =>
 				featureData.sourceDecisionKey
 					? r.sourceDecisionKey === featureData.sourceDecisionKey
 					: (r.featureId === featureData.id
-						|| (!r.sourceDecisionKey && !r.featureId && r.name === feature.name)),
+						|| (!singleUse && !r.sourceDecisionKey && !r.featureId && r.name === feature.name)),
 			);
 			if (!existingResource && !isRedundantRider && !isSyntheticTracked) {
 				this.addResource({
+					...(singleUse ? {id: CryptUtil.uid()} : {}),
 					name: feature.name,
 					max: uses.max,
 					current: uses.current !== undefined ? uses.current : uses.max,
@@ -63316,16 +64103,78 @@ class CharacterSheetState {
 		return this.getPrimalFocusMode() !== method.requiresFocus;
 	}
 
+	static _isManualUseGrant (feature) {
+		return feature.isCustom || feature._isCustom || feature._manualGranted || feature.featureType === "Custom";
+	}
+
+	static _isPassiveClassGrant (feature) {
+		if (CharacterSheetState._isManualUseGrant(feature) || feature.isSubclassFeature || feature.parentFeature) return false;
+		const {name, source, className, level} = feature;
+		// Prepared spell counts and the lifetime of an infusion are not charges.
+		if (Number(level) !== (className === "Paladin" || name === "Infuse Item" ? 2 : 1)) return false;
+		return (source === "PHB" && name === "Spellcasting" && ["Cleric", "Druid", "Paladin", "Wizard"].includes(className))
+			|| (source === "TCE" && className === "Artificer" && ["Spellcasting", "Infuse Item"].includes(name));
+	}
+
+	static _getSingleUseRecharge (feature) {
+		// Match the definition book, not the acquiring class: TGTT Glamour borrows XGE.
+		// Only the free activation/creation is counted, not its yield or paid repeats.
+		if (feature.consumes?.name || CharacterSheetState._isManualUseGrant(feature)) return null;
+		const name = String(feature.name || "").toLowerCase();
+		switch (feature.source || feature.classSource) {
+			case "TGTT":
+				if (["sacred protection", "unstable poison"].includes(name)) return "short";
+				if ([
+					"aerial surveyor", "thrill of the hunt", "prestissimo", "eternal bastion", "eternal hero",
+					"expert foraging", "healing salves", "poisons and antidotes", "see the unseen", "master tracker", "ephemeral insight",
+				].includes(name)) return "long";
+				break;
+			case "XGE":
+				if (name === "enthralling performance") return "short";
+				if (name === "accursed specter") return "long";
+				break;
+			case "TCE":
+				if (["universal speech", "eyes of night", "bottled respite", "bulwark of force", "psychic whispers"].includes(name)) return "long";
+				if (name === "performance of creation" && feature.subclassShortName === "Creation") return "long";
+				break;
+			case "VGM":
+				if (name === "hungry jaws") return "short";
+				break;
+		}
+		if (name === "healing hands" && ["DMG", "VGM", "XPHB", "MPMM", "TGTT"].includes(feature.source)) return "long";
+		if (name === "celestial revelation" && ["XPHB", "MPMM", "TGTT"].includes(feature.source)) return "long";
+		return null;
+	}
+
+	// null means feature-only; false means ownership is ambiguous, so leave both sides alone.
+	_getUnambiguousUseMirror (feature) {
+		if (!feature.id) return null;
+		if (this._data.features.filter(f => f.id === feature.id).length !== 1) return false;
+		const matches = this._data.resources.filter(row => CharacterSheetState._isFeatureUsePool(row, feature));
+		if (!matches.length) return null;
+		const [mirror] = matches;
+		if (matches.length !== 1 || !mirror.id || this._data.resources.some(row => row !== mirror && row.id === mirror.id)) return false;
+		return mirror;
+	}
+
+	_reconcileSingleUseFeature (feature) {
+		const recharge = CharacterSheetState._getSingleUseRecharge(feature);
+		if (!recharge) return false;
+		if (!feature.uses) return true;
+		const mirror = this._getUnambiguousUseMirror(feature);
+		if (mirror === false) return true;
+		const counters = mirror ? [feature.uses, mirror] : [feature.uses];
+		// Any expenditure on either legacy counter consumed the one free activation.
+		const current = counters.some(row => row.current === 0 || row.current < row.max) ? 0 : 1;
+		for (const row of counters) {
+			Object.assign(row, {max: 1, recharge, current});
+			delete row.shortRestRecovery;
+		}
+		return true;
+	}
+
 	/**
-	 * Curated use-tracking for TGTT Ranger features whose limited-use cadence the
-	 * generic uses-parser reads incorrectly (or not at all). The parser, for example,
-	 * reads Healing Salves' "uses equal to 1 + your Wisdom modifier" as the feature's
-	 * own uses — but that number is the produced *doses*; the feature itself is a
-	 * once-per-long-rest *creation*. Ephemeral Insight has no numeric count the parser
-	 * can latch onto. Rather than trusting auto-detection for these, we encode the
-	 * intended tracking explicitly here. Gated to TGTT-sourced features so it never
-	 * touches same-named features from other sources.
-	 *
+	 * Explicit use limits for features whose effect magnitude can be mistaken for a use count.
 	 * @param {object} feature
 	 * @returns {{max: number, recharge: string, shortRestRecovery?: number}|null}
 	 */
@@ -63361,12 +64210,8 @@ class CharacterSheetState {
 			if (name === "eternal war eruption") return {max: 1, recharge: "long"};
 		}
 
-		// Aasimar "Healing Hands" (DMG/VGM/MPMM/XPHB) is a single action, once per
-		// long rest. The generic parser mis-reads "roll a number of d4s equal to
-		// your Proficiency Bonus" (the heal amount) as the use COUNT, so it would
-		// size uses to PB. Curate it to the correct single use. Source-agnostic:
-		// "Healing Hands" is the Aasimar trait across every edition.
-		if (name === "healing hands") return {max: 1, recharge: "long"};
+		const recharge = CharacterSheetState._getSingleUseRecharge(feature);
+		if (recharge) return {max: 1, recharge};
 
 		// Illrigger "Baleful Interdict" (IllriggerRevised) — the generic parser reads
 		// "Once on your turn you place a magical seal..." as a single use (max 1), which
@@ -63393,19 +64238,7 @@ class CharacterSheetState {
 			if (nameNorm === "quid pro quo") return {max: 1, recharge: "long"};
 		}
 
-		const src = feature.classSource || feature.source;
-		if (src !== "TGTT") return null;
-		// Each entry tracks the once-per-long-rest *creation/activation* of the feature,
-		// NOT the consumable doses/servings it can produce.
-		const curated = {
-			"healing salves": {max: 1, recharge: "long"}, // 1 creation/long rest (doses are separate)
-			"expert foraging": {max: 1, recharge: "long"}, // 1 creation/long rest (food = PB is the yield, not uses)
-			"poisons and antidotes": {max: 1, recharge: "long"}, // 1 creation/long rest
-			"see the unseen": {max: 1, recharge: "long"}, // 1 activation/long rest
-			"master tracker": {max: 1, recharge: "long"}, // explicit once/long rest
-			"ephemeral insight": {max: 1, recharge: "long"}, // one active insight/long rest
-		};
-		return curated[name] || null;
+		return null;
 	}
 
 	/**
@@ -63481,6 +64314,10 @@ class CharacterSheetState {
 				&& /(?:recover|regain|refresh).*stamina.*(?:short|long)\s*rest/i.test(desc)) {
 				return true;
 			}
+
+			// A subclass reaction triggered by casting can have its own use limit.
+			// "Cast ... (minimum of once)" isn't a once-per-rest spell grant.
+			if (feature.isSubclassFeature && /\byou can use (?:this reaction|these reactions) a number of times equal to your \w+ modifier\b/.test(desc)) return false;
 
 			// Features that grant spells at multiple character levels (like Elven Lineage, Infernal Legacy)
 			// Pattern: "When you reach character level X" or "at Xth level, you learn/gain"
@@ -63809,7 +64646,7 @@ class CharacterSheetState {
 			return;
 		}
 
-		const modifiers = FeatureModifierParser.parseModifiers(featureText, feature.name);
+		const modifiers = FeatureModifierParser.parseModifiers(featureText, feature.name, {isSubclassFeature: feature.isSubclassFeature});
 		if (!modifiers.length) return;
 
 		// Determine feature type for special handling
@@ -64570,7 +65407,7 @@ class CharacterSheetState {
 			feature.uses.current = current;
 		}
 		// Sync the mirrored resource (addFeature creates a resource copy)
-		const resource = this._data.resources.find(r => r.featureId === featureId);
+		const resource = this._data.resources.find(r => CharacterSheetState._isFeatureUsePool(r, feature));
 		if (resource) {
 			resource.current = Math.max(0, Math.min(current, resource.max));
 		}
@@ -67145,7 +67982,11 @@ class CharacterSheetState {
 	 * @returns {{ok:boolean, error?:string, resourceRemaining?:number, augmentUsesRemaining?:number|null}}
 	 */
 	spendResourceUse (resourceId, {augmentFeatureId = null} = {}) {
-		const resource = (this.getResources() || []).find(it => it.id === resourceId);
+		const matches = this.getResources().filter(it => it.id === resourceId);
+		const [resource] = matches;
+		if (matches.length > 1 || (resource?.featureId && this.getResourcePoolSnapshot().find(r => r.id === resourceId)?.issues.some(issue => issue.code === "ambiguous-feature"))) {
+			return {ok: false, error: "The resource or its feature link is ambiguous."};
+		}
 		if (!resource || resource.current <= 0) return {ok: false, error: `${resource?.name || "Resource"} has no uses remaining.`};
 
 		const augment = augmentFeatureId
@@ -67610,6 +68451,26 @@ class CharacterSheetState {
 		return this.getClassLevel("Fighter") > 0 || this.hasBattleTactics();
 	}
 
+	static _getFighterUseLimits ({level, source}) {
+		const modern = source === "XPHB" || source === "TGTT";
+		const wind = modern ? 2 + Number(level >= 4) + Number(level >= 10) + Number(level >= 16) : 1;
+		return {
+			secondWindUses: level >= 1 ? wind : 0,
+			actionSurgeUses: level >= 17 ? 2 : level >= 2 ? 1 : 0,
+			shortRestRecovery: modern ? 1 : null,
+		};
+	}
+
+	static _getScaledFighterUses (uses, max, shortRestRecovery) {
+		const wasFull = (uses?.current ?? 0) >= (uses?.max ?? 0);
+		return {
+			current: wasFull ? max : Math.min(uses?.current ?? 0, max),
+			max,
+			recharge: shortRestRecovery ? "long" : "short",
+			shortRestRecovery,
+		};
+	}
+
 	/**
 	 * Re-derive the per-rest `max` for a Fighter action feature from the live feature
 	 * calculations and write it back to BOTH `feature.uses` and its mirrored resource.
@@ -67629,16 +68490,9 @@ class CharacterSheetState {
 		const feature = this._data.features.find(f => f.name?.toLowerCase() === featureName.toLowerCase());
 		if (!feature) return;
 
-		if (!feature.uses) {
-			feature.uses = {current: desiredMax, max: desiredMax, recharge: "short"};
-		} else {
-			const wasFull = (feature.uses.current ?? 0) >= (feature.uses.max ?? 0);
-			feature.uses.max = desiredMax;
-			feature.uses.current = wasFull ? desiredMax : Math.min(feature.uses.current ?? 0, desiredMax);
-		}
-		feature.uses.recharge = shortRestRecovery ? "long" : "short";
-		if (shortRestRecovery) feature.uses.shortRestRecovery = shortRestRecovery;
-		else delete feature.uses.shortRestRecovery;
+		const scaled = CharacterSheetState._getScaledFighterUses(feature.uses, desiredMax, shortRestRecovery);
+		Object.assign(feature.uses ||= {}, scaled);
+		if (!shortRestRecovery) delete feature.uses.shortRestRecovery;
 
 		// Sync the mirrored resource that addFeature creates (Combat Resources pips read it).
 		const resource = this._data.resources.find(r => r.featureId === feature.id)
@@ -68600,8 +69454,16 @@ class CharacterSheetState {
 		const base = [...this._data.conditionImmunities];
 		const stateConditionImmunities = this._getConditionImmunitiesFromStates();
 		const itemConditionImmunities = (this._data.itemDefenses?.conditionImmune || []).map(d => d.type);
-		const combined = new Set([...base, ...stateConditionImmunities, ...itemConditionImmunities]);
+		const combined = new Set([...base, ...stateConditionImmunities, ...itemConditionImmunities, ...this._getConditionalItemConditionImmunities()]);
 		return [...combined];
+	}
+
+	_getConditionalItemConditionImmunities () {
+		if (this.isIncapacitated() || this._isGenuinelyUnconscious()) return [];
+		return (this._data.inventory || []).flatMap(row => (row.item?.effects || [])
+			.filter(effect => effect.type?.startsWith("conditionImmunity:")
+				&& effect.unlessIncapacitated && this._isItemEffectsActive(row, effect))
+			.map(effect => effect.type.slice("conditionImmunity:".length)));
 	}
 
 	/**
@@ -68957,7 +69819,8 @@ class CharacterSheetState {
 		// gating (e.g. Intransigent: charmed immunity only while you are conscious).
 		const hasBaseImmunity = this._isStaticConditionImmunityActive(condName);
 
-		return hasBaseImmunity || this.hasConditionImmunityFromStates(condName);
+		return hasBaseImmunity || this.hasConditionImmunityFromStates(condName)
+			|| this._getConditionalItemConditionImmunities().includes(condName);
 	}
 
 	/**
@@ -69681,7 +70544,7 @@ class CharacterSheetState {
 			} else {
 				const resource = this._data.resources.find(r => r.id === resourceId);
 				if (!resource || resource.current < cost) return null; // Can't afford
-				resource.current = Math.max(0, resource.current - cost);
+				this.setResourceCurrent(resource.id, resource.current - cost);
 			}
 		}
 
@@ -69773,7 +70636,7 @@ class CharacterSheetState {
 			// Find and deduct from the linked resource
 			const resource = this._data.resources.find(r => r.id === ability.resourceSource.resourceId);
 			if (!resource || resource.current < cost) return false;
-			resource.current = Math.max(0, resource.current - cost);
+			this.setResourceCurrent(resource.id, resource.current - cost);
 			return true;
 		}
 
@@ -69887,7 +70750,7 @@ class CharacterSheetState {
 			// Find and restore to the linked resource
 			const resource = this._data.resources.find(r => r.id === ability.resourceSource.resourceId);
 			if (!resource || resource.current >= resource.max) return false;
-			resource.current = Math.min(resource.max, resource.current + 1);
+			this.setResourceCurrent(resource.id, resource.current + 1);
 			return true;
 		}
 
@@ -70031,6 +70894,8 @@ class CharacterSheetState {
 			return true;
 		}
 		if (effectType.startsWith("conditionImmunity:")) {
+			// Live conditional immunities must not become permanent defensive-array grants.
+			if (effect.unlessIncapacitated) return true;
 			const condition = effectType.replace("conditionImmunity:", "");
 			this.addConditionImmunity(condition);
 			this._trackGrantedDefensiveTrait("conditionImmunities", condition, ctx.sourceFeatureId);
@@ -70423,11 +71288,11 @@ class CharacterSheetState {
 	 * @private
 	 */
 	_isItemProficienciesActive (item) {
-		if (!item?.equipped) return false;
+		if (!item?.equipped || Number(item.quantity ?? 1) <= 0) return false;
 		const efaWeaponId = item?._efaArmorerWeaponId || item?.item?._efaArmorerWeaponId;
 		if (efaWeaponId && !this._isEfaArmorerModelWeaponActive(item)) return false;
 		// requiresAttunement can be on item wrapper or nested item data
-		const requiresAttunement = item.requiresAttunement || item.item?.requiresAttunement;
+		const requiresAttunement = item.requiresAttunement ?? item.item?.requiresAttunement ?? item.item?.reqAttune;
 		if (requiresAttunement && !item.attuned) return false;
 		return true;
 	}
@@ -70565,12 +71430,19 @@ class CharacterSheetState {
 
 	/**
 	 * Whether an item's `effects[]` should currently be applied.
-	 * Equipped AND (does not require attunement OR is attuned) — same gate as item proficiencies.
+	 * Equipped by default; explicitly carried effects do not require wielding.
+	 * Both gates honor quantity and raw or normalized attunement metadata.
 	 * @param {object} invItem - The inventory wrapper (has `.item`, `.equipped`, `.attuned`).
+	 * @param {object|null} effect - Optional per-effect activation metadata.
 	 * @returns {boolean}
 	 * @private
 	 */
-	_isItemEffectsActive (invItem) {
+	_isItemEffectsActive (invItem, effect = null) {
+		if (effect?.activation === "carried") {
+			if (!invItem?.item || Number(invItem.quantity ?? 1) <= 0) return false;
+			const requiresAttunement = invItem.requiresAttunement ?? invItem.item.requiresAttunement ?? invItem.item.reqAttune;
+			return !requiresAttunement || !!invItem.attuned;
+		}
 		return this._isItemProficienciesActive(invItem);
 	}
 
@@ -70916,16 +71788,17 @@ class CharacterSheetState {
 	 * @private
 	 */
 	_registerItemEffects (invItem) {
-		const effects = invItem?.item?.effects;
-		if (!Array.isArray(effects) || !effects.length) return;
+		if (!invItem?.item) return;
 		const itemName = invItem.item?.name || "Item";
 		const sourceId = `item:${invItem.id}`;
 		// Idempotent: clear any prior contribution from THIS item first, so callers that
 		// don't gate on an activation transition (e.g. the equip() alias, or a re-register
 		// after replaceItem) can never double-apply the same item's modifiers.
 		this._unregisterItemEffects(invItem.id);
+		const effects = invItem.item.effects = this._normalizeItemEffects(invItem.item);
 		const hasNote = !!(invItem.item?.entries || invItem.item?.description);
 		for (const effect of effects) {
+			if (!this._isItemEffectsActive(invItem, effect)) continue;
 			// Items support only the source-agnostic catalog families (numeric named-modifiers,
 			// reach, senses, resistances/immunities/etc.). Active-state effect types return false
 			// and are silently skipped (the item modal does not offer them).
@@ -70974,9 +71847,7 @@ class CharacterSheetState {
 			this._unregisterItemEffects(inv.id);
 		}
 		for (const inv of this._data.inventory) {
-			if (this._isItemEffectsActive(inv)) {
-				this._registerItemEffects(inv);
-			}
+			this._registerItemEffects(inv);
 		}
 	}
 
@@ -72076,7 +72947,7 @@ class CharacterSheetState {
 	_getSkillNamedModifierComponents (normalizedSkill, {includeAll = true} = {}) {
 		const out = [];
 		(this._data.namedModifiers || []).forEach(mod => {
-			if (!mod.enabled) return;
+			if (!mod.enabled || mod.conditional) return;
 			if (mod.type !== `skill:${normalizedSkill}` && (mod.type !== "skill:all" || !includeAll)) return;
 			if (mod.derivedSkill) return;
 			const value = this._getNamedModifierEffectiveValue(mod);
@@ -72107,6 +72978,13 @@ class CharacterSheetState {
 			out.push({name: mod.name || "Custom Modifier", value});
 		});
 		return out;
+	}
+
+	// A third segment is a qualifier synthesized by getModifiersForType, or a
+	// mode sentinel. Neither belongs in a standing skill, check or save total.
+	static _isRollOnlyFlat (mod) {
+		if (mod.type === "initiative" || mod.type === "d20:all") return !!mod.conditional;
+		return /^(check|save|skill):/.test(mod.type) && (!!mod.conditional || mod.type.split(":").length > 2);
 	}
 
 	/**
@@ -72179,6 +73057,10 @@ class CharacterSheetState {
 			const {advantage: _advFromType, disadvantage: _disFromType} = this._parseModifierType(mod.type);
 			if (_advFromType || _disFromType) value = 0;
 
+			// The legacy attack channel has separate consumers from checks and saves.
+			if (mod.type === "d20:all") cm.attackBonus += value;
+			if (CharacterSheetState._isRollOnlyFlat(mod)) return;
+
 			switch (mod.type) {
 				case "ac": cm.ac += value; break;
 				case "initiative": cm.initiative += value; break;
@@ -72232,7 +73114,6 @@ class CharacterSheetState {
 					// writing to both buckets double-counted a single d20:all custom mod
 					// as +2N on every skill roll (CharacterSheet bug 6.4). The
 					// `abilityChecks[abl]` write below already covers skill reads.
-					cm.attackBonus += value;
 					cm.initiative += value;
 					Parser.ABIL_ABVS.forEach(abl => {
 						cm.savingThrows[abl] = (cm.savingThrows[abl] || 0) + value;
@@ -72242,7 +73123,6 @@ class CharacterSheetState {
 				default:
 					// Handle save:str, save:dex, etc.
 					if (mod.type.startsWith("save:")) {
-						if (mod.type === "save:con:concentration") break;
 						const abl = mod.type.split(":")[1];
 						if (abl !== "all") {
 							cm.savingThrows[abl] = (cm.savingThrows[abl] || 0) + value;
@@ -72827,7 +73707,7 @@ class CharacterSheetState {
 		}
 	}
 
-	getModifiersForType (type) {
+	getModifiersForType (type, {overrideAbility = null, isWeaponAttack = false} = {}) {
 		if (!type) return [];
 		const parts = type.split(":");
 		const category = parts[0];
@@ -72856,6 +73736,13 @@ class CharacterSheetState {
 
 			let matches = false;
 
+			// A weapon picker asks for the resolved ability, e.g. attack:melee:int.
+			// Include its parent once, but never interpret another ability as a circumstance.
+			if (isWeaponAttack && category === "attack" && modCategory === "attack") {
+				if (Parser.ABIL_ABVS.includes(modParts[2]) && modParts[2] !== parts[2]) return;
+				if (modSpecific === specific && !modExtra && mod.conditional) matches = true;
+			}
+
 			// Exact match (with or without advantage/disadvantage in original)
 			if (baseType === type || mod.type === type) matches = true;
 
@@ -72874,7 +73761,7 @@ class CharacterSheetState {
 			// Skill checks also get ability check modifiers
 			if (category === "skill" && modCategory === "check") {
 				// Get the skill's ability
-				const skillAbility = this._getSkillAbility(specific);
+				const skillAbility = overrideAbility || this._getSkillAbility(specific);
 				if (modSpecific === "all" || modSpecific === skillAbility) matches = true;
 				// A `check:<skill>` modifier names the skill directly rather than its
 				// ability (Keen Senses' "check:advantage:perception", Synchronized
@@ -72988,13 +73875,15 @@ class CharacterSheetState {
 	 *   explicitly opted-in to for this roll.
 	 * @param {string[]} [opts.additionalTypes] - Optional queries to union without
 	 *   counting the same source twice.
+	 * @param {?string} [opts.overrideAbility] - Ability chosen for this skill roll only.
+	 * @param {boolean} [opts.isWeaponAttack] - Match scoped conditional rows on a standard weapon roll.
 	 * @returns {Object} Aggregated result with {bonus, advantage, disadvantage,
 	 *   minimum, maximum, bonusDice, conditionalsAvailable, …}.
 	 */
-	aggregateModifiers (/** @type {string} */ type, /** @type {*} */ {appliedConditionalIds, additionalTypes = []} = {}) {
+	aggregateModifiers (/** @type {string} */ type, /** @type {*} */ {appliedConditionalIds, additionalTypes = [], overrideAbility = null, isWeaponAttack = false} = {}) {
 		const seenModifiers = new Set();
 		const modifiers = [type, ...additionalTypes].flatMap(query => [
-			...this.getModifiersForType(query),
+			...this.getModifiersForType(query, {overrideAbility, isWeaponAttack}),
 			...this._getConditionalActiveStateModifiersForType(query),
 		]).filter(mod => {
 			// A union query must not add the same save/d20 source through two channels.
@@ -73008,6 +73897,8 @@ class CharacterSheetState {
 
 		const result = {
 			bonus: 0,
+			standingBonusContributions: [], // Raw checks use the aggregate itself, not the display cache.
+			conditionalBonusContributions: [], // Selected flats, separate from already cached grants.
 			advantage: false,
 			disadvantage: false,
 			removeAdvantage: false,
@@ -73026,6 +73917,7 @@ class CharacterSheetState {
 			halfOnSave: false,
 			noneOnSave: false,
 			sources: [], // Names of modifier sources for display
+			modeSources: [], // Keep direction separate from numeric bonuses and floors.
 			conditionals: [], // Conditional text for display (legacy)
 			conditionalsAvailable: [], // Structured entries for the opt-in picker
 		};
@@ -73049,12 +73941,7 @@ class CharacterSheetState {
 							conditional: mod.conditional,
 							advantage: !!mod.advantage,
 							disadvantage: !!mod.disadvantage,
-							// Advantage/disadvantage modifiers whose effect is encoded in the
-							// modType string carry value:1 as a *presence sentinel* (the effect
-							// lives in the ":advantage"/":disadvantage" modType), so the picker
-							// must NOT show a phantom "+1" chip for them. Modifiers that carry an
-							// explicit numeric `value` alongside an `advantage` field still show it.
-							bonus: mod._advFromType ? 0 : (typeof mod.value === "number" ? mod.value : 0),
+							bonus: this._resolveNamedModifierNumericValue(mod),
 							bonusDie: mod.bonusDie || null,
 							target: mod._baseType || mod.type || "",
 						});
@@ -73086,12 +73973,21 @@ class CharacterSheetState {
 			const value = this._resolveNamedModifierNumericValue(mod);
 
 			result.bonus += value;
+			if (!mod.conditional && value) result.standingBonusContributions.push({name: sourceName || mod.note || "Modifier", value});
+			if (mod.conditional && value) {
+				result.conditionalBonusContributions.push({
+					id: mod.id || CharacterSheetState._buildConditionalModId(mod),
+					name: sourceName,
+					value,
+				});
+			}
 
 			// Advantage/Disadvantage
-			if (mod.advantage) result.advantage = true;
-			if (mod.disadvantage) result.disadvantage = true;
-			if (mod.removeAdvantage) result.removeAdvantage = true;
-			if (mod.removeDisadvantage) result.removeDisadvantage = true;
+			for (const effect of ["advantage", "disadvantage", "removeAdvantage", "removeDisadvantage"]) {
+				if (!mod[effect]) continue;
+				result[effect] = true;
+				result.modeSources.push({effect, source: sourceName || mod.note || "Modifier"});
+			}
 
 			// Minimum/Maximum values (take the best minimum, worst maximum)
 			if (mod.setMinimum != null) {
@@ -73152,6 +74048,7 @@ class CharacterSheetState {
 		// net-advantage rules, exactly like any other modType disadvantage.
 		if (this._armorPenaltyAppliesToRollType(type)) {
 			result.disadvantage = true;
+			result.modeSources.push({effect: "disadvantage", source: "Non-Proficient Armor"});
 			if (!result.sources.includes("Non-Proficient Armor")) {
 				result.sources.push("Non-Proficient Armor");
 			}
@@ -73238,13 +74135,13 @@ class CharacterSheetState {
 		const effectModifiers = this.getActiveStateEffects()
 			.filter(effect => effect.conditional && ["advantage", "disadvantage"].includes(effect.type))
 			.filter(effect => effect.target === type
-				|| (effect.target === "save" && type.startsWith("save:"))
-				|| (effect.target === "check" && type.startsWith("check:"))
-				|| (effect.target === "attack" && type.startsWith("attack")))
+				|| (type.startsWith("skill:") && ["skill", "skill:all", "check:all"].includes(effect.target))
+				|| (/^(check|save|attack)(:|$)/.test(type) && this._effectMatchesType(effect.target, type)))
 			.map(effect => ({
 				id: `active-state-${effect.stateId}-${effect.type}-${effect.target}`,
 				name: effect.stateName || "Active State",
-				type,
+				// One broad effect can appear in both the skill and ability pools.
+				type: effect.target,
 				value: 0,
 				advantage: effect.type === "advantage",
 				disadvantage: effect.type === "disadvantage",
@@ -73320,12 +74217,18 @@ class CharacterSheetState {
 	/**
 	 * Check if a roll type has advantage from modifiers
 	 * @param {string} type - The roll type
-	 * @returns {{advantage: boolean, disadvantage: boolean, sources: string[]}}
+	 * @returns {{advantage: boolean, disadvantage: boolean, cancelled: boolean, sources: string[], modeSources: Array<{effect: string, source: string}>}}
 	 */
 	getAdvantageState (type, /** @type {*} */ {appliedConditionalIds, overrideAbility = null} = {}) {
-		const agg = this.aggregateModifiers(type, {appliedConditionalIds});
+		const agg = this.aggregateModifiers(type, {appliedConditionalIds, overrideAbility});
 		let hasAdvantage = agg.advantage;
 		let hasDisadvantage = agg.disadvantage;
+		const addSource = (effect, source) => {
+			if (effect === "advantage") hasAdvantage = true;
+			else hasDisadvantage = true;
+			agg.modeSources.push({effect, source});
+			if (!agg.sources.includes(source)) agg.sources.push(source);
+		};
 
 		// Also check active states for advantage/disadvantage
 		const activeStates = this.getActiveStates() || [];
@@ -73359,13 +74262,10 @@ class CharacterSheetState {
 
 			const stateName = state.name || stateType?.name || state.stateTypeId;
 			allEffects.forEach(effect => {
-				if (effect.type === "advantage" && this._effectMatchesType(effect.target, type, {overrideAbility})) {
-					hasAdvantage = true;
-					if (!agg.sources.includes(stateName)) agg.sources.push(stateName);
-				}
-				if (effect.type === "disadvantage" && this._effectMatchesType(effect.target, type, {overrideAbility})) {
-					hasDisadvantage = true;
-					if (!agg.sources.includes(stateName)) agg.sources.push(stateName);
+				// The skill and ability pools already gate these through the per-roll picker.
+				if (effect.conditional && appliedConditionalIds && type.startsWith("skill:")) return;
+				if ((effect.type === "advantage" || effect.type === "disadvantage") && this._effectMatchesType(effect.target, type, {overrideAbility})) {
+					addSource(effect.type, stateName);
 				}
 			});
 		});
@@ -73374,13 +74274,11 @@ class CharacterSheetState {
 		// check and save families; soul strain 3+ hits death saves. Folded in before
 		// the removal pass so "you can't have disadvantage" effects still cancel it.
 		if (this.hasStrainDisadvantage(type) || (type === "deathSave" && this.hasStrainDeathSaveDisadvantage())) {
-			hasDisadvantage = true;
-			if (!agg.sources.includes("Psionic Strain")) agg.sources.push("Psionic Strain");
+			addSource("disadvantage", "Psionic Strain");
 		}
 
 		if (type === "skill:stealth" && this.hasArmorStealthDisadvantage()) {
-			hasDisadvantage = true;
-			if (!agg.sources.includes("Armor")) agg.sources.push("Armor");
+			addSource("disadvantage", "Armor");
 		}
 
 		// Apply removals
@@ -73392,6 +74290,7 @@ class CharacterSheetState {
 			disadvantage: hasDisadvantage && !hasAdvantage,
 			cancelled: hasAdvantage && hasDisadvantage,
 			sources: agg.sources,
+			modeSources: agg.modeSources,
 		});
 	}
 
@@ -79811,7 +80710,10 @@ class CharacterSheetState {
 
 			// ===== RESOURCE DETECTION =====
 			// Check for explicit resource info from data-driven detection
-			if (activationInfo.isDataDriven && activationInfo.resourceName) {
+			const ownPool = feature.uses && feature.id && resources.find(r => CharacterSheetState._isFeatureUsePool(r, feature));
+			if (ownPool && activationInfo.resourceName === feature.name) {
+				resource = {...ownPool, cost: activationInfo.resourceCost || 1};
+			} else if (activationInfo.isDataDriven && activationInfo.resourceName) {
 				resource = this._findResource(resources, activationInfo.resourceName, activationInfo.resourceCost);
 			} else if (activationInfo.staminaCost) {
 				// Check for stamina cost from description (e.g., "1 Stamina Point", "2 Stamina Points")
@@ -79876,7 +80778,7 @@ class CharacterSheetState {
 			}
 			// Also check if feature has its own resource (uses)
 			if (!resource && feature.uses) {
-				resource = resources.find(r => r.featureId === feature.id || r.name === feature.name);
+				resource = ownPool || resources.find(r => r.name === feature.name);
 			}
 			// (R42/B4) DF narrative boons carry no `feature.uses` (their 1/day pool lives on a
 			// tagged resource); link that resource so BOTH activate surfaces show "n/max" and
@@ -80680,6 +81582,7 @@ class CharacterSheetState {
 			// For concentration
 			spellName: options.spellName || null,
 			spellLevel: options.spellLevel || null,
+			...(options.spellSource ? {spellSource: options.spellSource} : {}),
 			concentration: options.concentration || false,
 			// For spell effects
 			isSpellEffect: options.isSpellEffect || false,
@@ -81017,78 +81920,43 @@ class CharacterSheetState {
 		return [...out];
 	}
 
-	/**
-	 * Apply any conditions an active state grants on activation (e.g. Shell
-	 * Defense → Prone). Only conditions this activation ACTUALLY added (i.e.
-	 * `addCondition` returned true — the condition wasn't already present) are
-	 * recorded on the state instance's `_managedConditions`, so deactivation
-	 * never strips a condition the character already had by other means (e.g.
-	 * being knocked prone). `_managedConditions` rides on the active-state object
-	 * and therefore round-trips through `toJson`/`loadFromJson`.
-	 * @param {object} stateInstance - The active-state instance being activated.
-	 * @param {object} stateType - The ACTIVE_STATE_TYPES definition (may carry addsConditions).
-	 * @private
-	 */
-	_applyStateAddedConditions (stateInstance, stateType) {
-		if (!stateInstance) return;
-		// GENERIC (self-imposed drawbacks): a CUSTOM state — one detected by the generic
-		// toggle analysis rather than curated in ACTIVE_STATE_TYPES — has no stateType and
-		// therefore could never carry `addsConditions`. Homebrew toggles routinely impose a
-		// condition on their OWN user for the duration ("While using this ability, you are
-		// under the blinded condition" — Time Domain's Eyes of the Future Past). Let the
-		// state instance carry its own `addsConditions` (parsed from the feature text by
-		// `parseSelfImposedConditions`) so every such toggle applies — and, via
-		// `_managedConditions`, cleanly removes — its drawback with no per-feature wiring.
-		const declared = (Array.isArray(stateType?.addsConditions) && stateType.addsConditions.length)
-			? stateType.addsConditions
-			: stateInstance.addsConditions;
-		if (!Array.isArray(declared) || !declared.length) return;
-		if (!Array.isArray(stateInstance._managedConditions)) stateInstance._managedConditions = [];
-		for (const cond of declared) {
-			const condObj = this._normalizeCondition(cond);
-			// Don't double-track a condition this state already owns (re-activation).
-			const alreadyManaged = stateInstance._managedConditions.some(c =>
-				c.name?.toLowerCase() === condObj.name.toLowerCase() && c.source === condObj.source,
-			);
-			if (alreadyManaged) continue;
-			const added = this.addCondition(condObj);
-			if (added) stateInstance._managedConditions.push(condObj);
+	_getDeclaredConditions (state, stateType = CharacterSheetState.ACTIVE_STATE_TYPES[state.stateTypeId]) {
+		if (stateType?.addsConditions?.length) return stateType.addsConditions;
+		if (Array.isArray(state.addsConditions) && state.addsConditions.length) return state.addsConditions;
+		return Array.isArray(state.grantsConditions) ? state.grantsConditions : [];
+	}
+
+	_getManagedConditions (state) {
+		// Only legacy states lack receipts. An explicit [] means the condition
+		// was already manual, was refused, or was removed by the player.
+		return Array.isArray(state._managedConditions) ? state._managedConditions : this._getDeclaredConditions(state);
+	}
+
+	_hasOtherConditionGrant (state, condition) {
+		return this._data.activeStates.some(other => other !== state && other.active
+			&& this._getManagedConditions(other).some(c => this._matchesCondition(c, condition)));
+	}
+
+	_applyStateAddedConditions (state, stateType) {
+		const declared = this._getDeclaredConditions(state, stateType);
+		if (!declared.length) return;
+		if (!Array.isArray(state._managedConditions)) state._managedConditions = [];
+		for (const grant of declared) {
+			const condition = this._normalizeCondition(grant);
+			if (state._managedConditions.some(c => this._matchesCondition(c, condition))) continue;
+			// Share one mechanical row only with other grants, never claim a manual row.
+			if (this.addCondition(condition) || (this._hasOtherConditionGrant(state, condition) && !this.isImmuneToCondition(condition))) {
+				state._managedConditions.push(condition);
+			}
 		}
 	}
 
-	/**
-	 * Remove the conditions an active state added (see `_applyStateAddedConditions`).
-	 * Removes ONLY the conditions tracked on `_managedConditions`, leaving any
-	 * pre-existing/independently-applied conditions intact, then clears the list.
-	 * @param {object} stateInstance - The active-state instance being deactivated/removed.
-	 * @private
-	 */
-	_removeStateAddedConditions (stateInstance) {
-		if (!stateInstance) return;
-		// Current-version states carry a `_managedConditions` backref recording exactly
-		// which conditions THIS state added (so we never strip a condition the player
-		// applied independently). Remove those and clear the list.
-		if (Array.isArray(stateInstance._managedConditions)) {
-			for (const condObj of stateInstance._managedConditions) {
-				this.removeCondition(condObj);
-			}
-			stateInstance._managedConditions = [];
-			return;
-		}
-		// (R27 #2) Legacy/untracked fallback. A state saved BEFORE managed-condition
-		// tracking existed (e.g. an active Veil of Lies → Invisible grant from an older
-		// build) has NO `_managedConditions` backref, so the block above removed nothing
-		// and the granted condition (Invisible) stayed stuck on the sheet after ending the
-		// state. When no backref was ever recorded, fall back to clearing the conditions
-		// the state TYPE declares it adds (resolved to their active variant by
-		// removeCondition's normalization, so "Invisible" → the TGTT variant when present).
-		const stateType = CharacterSheetState.ACTIVE_STATE_TYPES[stateInstance.stateTypeId];
-		const declared = (Array.isArray(stateType?.addsConditions) && stateType.addsConditions.length)
-			? stateType.addsConditions
-			: stateInstance.addsConditions;
-		if (!Array.isArray(declared) || !declared.length) return;
-		for (const cond of declared) {
-			this.removeCondition(cond);
+	_removeStateAddedConditions (state) {
+		const managed = this._getManagedConditions(state);
+		if (!managed.length) return;
+		state._managedConditions = [];
+		for (const condition of managed) {
+			if (!this._hasOtherConditionGrant(state, this._normalizeCondition(condition))) this.removeCondition(condition);
 		}
 	}
 
@@ -81145,18 +82013,18 @@ class CharacterSheetState {
 		state.roundsRemaining = state.roundsRemaining == null ? null : Math.max(0, state.roundsRemaining);
 		this._removeStateAddedConditions(state);
 
-		if (state.grantsConditions?.length > 0) {
-			for (const condName of state.grantsConditions) this.removeCondition?.(condName);
-		}
-
-		if (state.isSpellEffect && this.getConcentrations().some(c => c.name === state.name || c.spellName === state.name)) {
+		// A lingering effect has already lost concentration. Its last round can
+		// overlap a new cast with the same name, which it must not end.
+		const matchesSpell = c => (c.name === state.name || c.spellName === state.name)
+			&& (!state.grantsConditions?.length || (c.effectOwnerId || null) === (state.effectOwnerId || null));
+		if (state.isSpellEffect && state.concentration !== false && this.getConcentrations().some(matchesSpell)) {
 			const summonedConcentration = this.getConcentrations().find(c =>
 				c.summonedWeapon
 				&& c.spellName === state.name
 				&& c.summonedWeapon.castId === state.metadata?.summonedSpellCastId,
 			);
 			if (summonedConcentration) this._removeSummonedSpellWeapon(summonedConcentration);
-			this._dropConcentrationsWhere(c => c.name === state.name || c.spellName === state.name);
+			this._dropConcentrationsWhere(matchesSpell);
 			this.dismissConcentrationCompanions();
 			if (!this.getConcentrationCount()) {
 				const concState = this._data.activeStates.find(s => s.stateTypeId === "concentration");
@@ -81265,9 +82133,9 @@ class CharacterSheetState {
 			const oldMax = this._data.hp.max || 0;
 			const target = this._data.activeStates[index];
 			const involvesHpMaxIncrease = this._stateContributesHpMaxIncrease(target);
-			// Remove any conditions this state added (e.g. Shell Defense → Prone).
-			this._removeStateAddedConditions(target);
+			// Releasing a grant may splice a condition row earlier in this list.
 			this._data.activeStates.splice(index, 1);
+			if (target.active) this._removeStateAddedConditions(target);
 			// Recompute max in case the removed state contributed hpMaxIncrease.
 			if (involvesHpMaxIncrease) this._syncCurrentHpToMaxDelta(oldMax);
 		}
@@ -81385,11 +82253,12 @@ class CharacterSheetState {
 		this.clearTargetEffects("efa-armorer-thunder-pulse");
 		this.clearTargetEffects("efa-armorer-lightning-launcher-glimmer");
 
-		for (const state of this._data.activeStates) {
+		for (const state of [...this._data.activeStates]) {
 			// Fully deactivate transient "consume on attack" states (e.g. Steady Aim)
 			const typeDef = CharacterSheetState.ACTIVE_STATE_TYPES[state.stateTypeId];
 			if (state.active && (state.consumeOnAttack || typeDef?.consumeOnAttack)) {
 				state.active = false;
+				this._removeStateAddedConditions(state);
 				delete state.customEffects;
 			}
 			if (!state.durationTracking?.preserveRoundsAcrossCombat) state.roundsRemaining = null;
@@ -81432,7 +82301,8 @@ class CharacterSheetState {
 			condition.roundsRemaining == null || condition.roundsRemaining > 0,
 		);
 
-		for (const state of this._data.activeStates) {
+		// Expiry can remove a condition row; don't skip the next state's turn.
+		for (const state of [...this._data.activeStates]) {
 			if (!state.active) continue;
 			if (state.roundsRemaining == null) continue;
 
@@ -83745,20 +84615,18 @@ class CharacterSheetState {
 		return true;
 	}
 
-	/**
-	 * Check if character has advantage on a specific roll type from active states
-	 * @param {string} rollType - The roll type (e.g., "check:str", "save:dex", "attack", "attack:melee:str")
-	 * @returns {boolean} True if advantage applies
-	 */
-	hasAdvantageFromStates (rollType) {
+	// A receipt needs every matching source, not just the first one that set the flag.
+	_hasRollModeFromStates (rollType, effect, modeSources, phbUnarmed = false) {
 		const effects = this.getActiveStateEffects();
-		return effects.some(e => {
-			if (e.type !== "advantage") return false;
+		const matches = e => {
+			if (e.type !== effect) return false;
 			if (e.conditional) return false;
 			// Skip "attacksAgainst" effects - those are for enemies attacking YOU, not your rolls
 			if (e.target?.includes("Against")) return false;
+			if (phbUnarmed) return e.stateTypeId !== "recklessAttack" && this._effectMatchesType(e.target, rollType);
 			// Exact match
 			if (e.target === rollType) return true;
+			if (e.target === `${rollType.split(":")[0]}:all`) return true;
 			// Generic "check" applies to all ability checks (check:str, check:dex, etc.)
 			if (e.target === "check" && rollType.startsWith("check:")) return true;
 			// Generic "save" applies to all saving throws
@@ -83773,46 +84641,25 @@ class CharacterSheetState {
 				if (e.target.startsWith(rollType)) return true;
 			}
 			return false;
-		});
+		};
+		if (!modeSources) return effects.some(matches);
+		const matching = effects.filter(matches);
+		for (const e of matching) modeSources.push({effect, source: e.stateName || e.source});
+		return matching.length > 0;
 	}
 
-	hasAdvantageFromStatesForAttack (attack, rollType) {
+	hasAdvantageFromStates (rollType, modeSources = null) {
+		return this._hasRollModeFromStates(rollType, "advantage", modeSources);
+	}
+
+	hasAdvantageFromStatesForAttack (attack, rollType, modeSources = null) {
 		const phbBarbarian = this._data.classes.some(cls => cls.name === "Barbarian" && cls.source === "PHB");
-		if (!phbBarbarian || !attack?.isUnarmedStrike) return this.hasAdvantageFromStates(rollType);
-		return this.getActiveStateEffects().some(effect =>
-			effect.type === "advantage"
-			&& effect.stateTypeId !== "recklessAttack"
-			&& !effect.conditional
-			&& !effect.target?.includes("Against")
-			&& this._effectMatchesType(effect.target, rollType),
-		);
+		if (!phbBarbarian || !attack?.isUnarmedStrike) return this.hasAdvantageFromStates(rollType, modeSources);
+		return this._hasRollModeFromStates(rollType, "advantage", modeSources, true);
 	}
 
-	/**
-	 * Check if character has disadvantage on a specific roll type from active states
-	 * @param {string} rollType - The roll type
-	 * @returns {boolean} True if disadvantage applies
-	 */
-	hasDisadvantageFromStates (rollType) {
-		const effects = this.getActiveStateEffects();
-		return effects.some(e => {
-			if (e.type !== "disadvantage") return false;
-			if (e.conditional) return false;
-			// Skip "attacksAgainst" effects - those are for enemies attacking YOU, not your rolls
-			if (e.target?.includes("Against")) return false;
-			// Exact match
-			if (e.target === rollType) return true;
-			// Generic "check" applies to all ability checks
-			if (e.target === "check" && rollType.startsWith("check:")) return true;
-			// Generic "save" applies to all saving throws
-			if (e.target === "save" && rollType.startsWith("save:")) return true;
-			// Hierarchical attack matching (same logic as advantage)
-			if (e.target.startsWith("attack") && rollType.startsWith("attack")) {
-				if (rollType.startsWith(e.target)) return true;
-				if (e.target.startsWith(rollType)) return true;
-			}
-			return false;
-		});
+	hasDisadvantageFromStates (rollType, modeSources = null) {
+		return this._hasRollModeFromStates(rollType, "disadvantage", modeSources);
 	}
 
 	/**
@@ -83820,26 +84667,30 @@ class CharacterSheetState {
 	 * @param {string} target - The target (e.g., "ac", "attack", "damage")
 	 * @param {object} [context]
 	 * @param {string} [context.weaponId] - Scope weapon-bound effects to the rolled weapon.
+	 * @param {(effect: {stateId?: string, stateName?: string, source?: string}, value: number) => void} [context.onBonus] Collect the exact contributions for display.
 	 * @returns {number} The total bonus
 	 */
-	getBonusFromStates (target, {weaponId = null} = {}) {
+	getBonusFromStates (target, {weaponId = null, onBonus = null} = {}) {
 		const effects = this.getActiveStateEffects();
 		let bonus = 0;
 		effects
 			.filter(e => e.type === "bonus" && e.target === target)
 			.filter(e => !e.weaponId || e.weaponId === weaponId)
 			.forEach(e => {
+				let value;
 				if (e.abilityMod) {
 					// Add ability modifier (e.g., Bladesong adds INT to AC)
 					const minimum = e.stateTypeId === "bladesong" && target === "concentration" && !this._isBladesong2024()
 						? 1
 						: (e.minimum ?? -Infinity);
-					bonus += Math.max(minimum, this.getAbilityMod(e.abilityMod));
+					value = Math.max(minimum, this.getAbilityMod(e.abilityMod));
 				} else if (e.useProficiency) {
-					bonus += this.getProficiencyBonus();
+					value = this.getProficiencyBonus();
 				} else {
-					bonus += e.value || 0;
+					value = e.value || 0;
 				}
+				bonus += value;
+				onBonus?.(e, value);
 			});
 		return bonus;
 	}
@@ -86056,12 +86907,11 @@ class CharacterSheetState {
 			this.removeTemporaryAttacksBySpell(concSpellName, {effectOwnerId});
 		}
 
-		// Remove any spell-effect active states that require concentration.
-		// Match by EITHER the concentration flag OR by name (fallback for states
-		// where the concentration flag wasn't set correctly). A power tears down only
-		// its OWN state, since other powers may still be running.
+		// A same-name grant may belong to a companion or to the last round
+		// of a Lingering Spell. Neither belongs to the ending concentration.
 		const concSpellStates = this._data.activeStates.filter(s =>
 			s.isSpellEffect
+			&& (!s.grantsConditions?.length || (s.concentration !== false && (s.effectOwnerId || null) === effectOwnerId))
 			&& (concentration.kind === "power"
 				? s.name === concentration.name
 				: effectOwnerId
@@ -86078,12 +86928,6 @@ class CharacterSheetState {
 				continue;
 			}
 
-			// If the state granted conditions, also remove those conditions
-			if (state.grantsConditions?.length > 0) {
-				for (const condName of state.grantsConditions) {
-					this.removeCondition?.(condName);
-				}
-			}
 			this.removeActiveState(state.id);
 		}
 	}
@@ -86136,9 +86980,8 @@ class CharacterSheetState {
 		const concState = this._data.activeStates.find(s => s.stateTypeId === "concentration");
 		if (concState) this.removeActiveState(concState.id);
 		for (const state of this._data.activeStates.filter(s => s.isSpellEffect && s.concentration)) {
-			if (state.grantsConditions?.length > 0) {
-				for (const condName of state.grantsConditions) this.removeCondition?.(condName);
-			}
+			// A companion's grant on this target ends with its caster, not the target's sweep.
+			if (state.grantsConditions?.length && state.effectOwnerId) continue;
 			this.removeActiveState(state.id);
 		}
 	}
@@ -86206,9 +87049,8 @@ class CharacterSheetState {
 		// Replace only the named portion genuinely cached by getSaveMod. Manual,
 		// item and active-state bonuses remain intact; contextual names are opt-in.
 		const cachedNamedBonus = this._data.namedModifiers.reduce((total, mod) => {
-			if (!mod.enabled || mod.type === "save:con:concentration" || !(["save:all", "d20:all"].includes(mod.type) || (mod.type?.startsWith("save:") && mod.type.split(":")[1] === "con"))) return total;
-			const {advantage, disadvantage} = this._parseModifierType(mod.type);
-			return total + (advantage || disadvantage ? 0 : this._getNamedModifierEffectiveValue(mod));
+			if (!mod.enabled || mod.conditional || !["save:con", "save:all", "d20:all"].includes(mod.type)) return total;
+			return total + this._getNamedModifierEffectiveValue(mod);
 		}, 0);
 		bonus += modifiers.bonus - cachedNamedBonus;
 
@@ -86232,7 +87074,7 @@ class CharacterSheetState {
 		return {advantage, disadvantage, sources};
 	}
 
-	_getConcentrationModifiers ({appliedConditionalIds} = {}) {
+	_getConcentrationModifiers ({appliedConditionalIds, exhaustionDisadvantage = false} = {}) {
 		const types = ["save:con:concentration", "save:con", "concentration"];
 		const modifiers = this.aggregateModifiers(types[0], {appliedConditionalIds, additionalTypes: types.slice(1)});
 		for (const effect of this.getActiveStateEffects()) {
@@ -86245,6 +87087,10 @@ class CharacterSheetState {
 		if (this.hasStrainDisadvantage("save:con")) {
 			modifiers.disadvantage = true;
 			if (!modifiers.sources.includes("Psionic Strain")) modifiers.sources.push("Psionic Strain");
+		}
+		if (exhaustionDisadvantage && !modifiers.removeDisadvantage) {
+			modifiers.disadvantage = true;
+			modifiers.sources.push("Exhaustion");
 		}
 		if (modifiers.removeAdvantage) modifiers.advantage = false;
 		if (modifiers.removeDisadvantage) modifiers.disadvantage = false;
@@ -92350,11 +93196,8 @@ class CharacterSheetState {
 				if (!Number.isInteger(natural) || natural < 1 || natural > 20) {
 					return {ok: false, committed: false, reason: "invalidRoll", requestIndex: index};
 				}
-				attack = {
-					natural,
-					bonus: summon.calculations.attackBonus,
-					total: natural + summon.calculations.attackBonus,
-				};
+				const bonus = summon.calculations.attackBonus - this._getExhaustionD20Penalty();
+				attack = {natural, bonus, total: natural + bonus};
 			}
 			prepared.push({...current, effect, attack});
 		}
@@ -95049,7 +95892,7 @@ class CharacterSheetState {
 		]) {
 			const feature = (this._data.features || []).find(f => f.name === name);
 			if (!feature?.uses) continue;
-			const resource = (this._data.resources || []).find(r => r.featureId === feature.id || r.name === name);
+			const resource = (this._data.resources || []).find(r => r.featureId === feature.id);
 			const featureOk = feature.uses.max === 1 && feature.uses.recharge === "long";
 			const resourceOk = !resource || (resource.max === 1 && resource.recharge === "long");
 			if (featureOk && resourceOk) continue;
@@ -95388,10 +96231,10 @@ class CharacterSheetState {
 		this.recoverGemstoneResources("short");
 
 		// Warlock pact slots
-		this.setPactSlotsCurrent(this._data.spellcasting.pactSlots.max);
+		this.recoverRestSlots("short");
 
 		// Recover short rest innate spells
-		this.restoreInnateSpells("short");
+		this.restoreInnateSpells("short", {fromRest: true});
 		this.restoreSignatureSpells();
 
 		// Recover stamina (Thelemar: recovers on short rest)
@@ -95401,7 +96244,7 @@ class CharacterSheetState {
 		this.applySorcerousRestoration();
 
 		// Recharge magic items that recharge on short rest
-		this._rechargeItems("restShort");
+		this._rechargeItemsOnRest("short");
 
 		// Undying Protector's escalating ferocity cost resets on either rest, and a rest
 		// means the encounter is over, so the companion's ferocity settles too.
@@ -95438,11 +96281,7 @@ class CharacterSheetState {
 		// Recover hit dice (half, minimum 1)
 		this.recoverHitDice();
 
-		// Recover all spell slots
-		this.recoverSpellSlots();
-
-		// Recover pact slots (Warlock)
-		this.setPactSlotsCurrent(this._data.spellcasting.pactSlots.max);
+		this.recoverRestSlots("long");
 
 		// Recover all resources and source feature use pools
 		const recoveredFeatureIds = new Set([
@@ -95466,7 +96305,7 @@ class CharacterSheetState {
 		this.resetMysticArcanum();
 
 		// Recover all innate spells
-		this.restoreInnateSpells("long");
+		this.restoreInnateSpells("long", {fromRest: true});
 		this.restoreSignatureSpells();
 
 		// Reduce exhaustion by 1 level (if any) - applies to both 2014 and 2024 rules.
@@ -95562,14 +96401,17 @@ class CharacterSheetState {
 		return results;
 	}
 
-	_rechargeItemsOnRest (restType) {
-		const items = this._data.inventory || [];
+	_rechargeItemsOnRest (restType, {onError = null, includeRolls = false} = {}) {
 		const results = [];
-		for (const entry of items) {
-			const itemData = entry.item || entry;
-			if (!CharacterSheetState.itemRechargesOnRest(itemData, restType) || !entry.id) continue;
-			const result = this.rechargeItemCharges(entry.id);
-			if (result?.committed) results.push(result);
+		for (const row of this._getRestItemRecovery(restType)) {
+			if (row.status !== "roll" && row.status !== "fixed") continue;
+			try {
+				const result = this.rechargeItemCharges(row.id);
+				if (result?.committed || (includeRolls && result?.rolls.length)) results.push({...result, max: row.max});
+			} catch (error) {
+				if (!onError) throw error;
+				onError(row, error);
+			}
 		}
 		return results;
 	}

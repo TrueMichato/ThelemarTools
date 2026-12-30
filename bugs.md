@@ -458,6 +458,61 @@ artifacts; the combined full-repository gates are scheduled by the orchestrator.
 
 ## Closed Bugs
 
+### Round 74 - Sheet parity, encounter rules, and creature editing
+
+- **Spell rarity (S1, `d2377bef1`):** exact trimmed, case-insensitive
+  name/source matches in the loaded raw catalog now override stale saved rarity
+  metadata without mutating inputs or borrowing another source's same-name spell.
+  Native headers use the shared metadata helper. This closes confirmed stale-cache
+  and label-corruption defects; the original reported spell/save was not supplied.
+- **Lore and conditions (S2, `ba9515dc9`):** Lore uses canonical/effective
+  modifiers and the authoritative passive-score getter, without writing exhaustion
+  into the editable bonus. Optional Priority handlers, native footer/list-only
+  scrolling, visible-selection reconciliation, Apply-time validation, refusal
+  feedback and close cleanup make Apply reachable and reliable.
+- **Minion HP/damage (S3, `df36c4073`):** numeric special HP and native/converted
+  recognition are preserved. Adjusted attacks/failed saves defeat on positive
+  damage; passed saves/other causes use HPmax. Saves, source-trait rulings,
+  conditions and concentration commit atomically. Unknown HP has explicit recovery.
+- **Stack turns (S4, `f11e826fe`):** Individual, Shared and stable Subgroups
+  schedule through one canonical group model, with per-turn batch rolls and Jump.
+  Six bands of five remain six turns; per-member HP/resources/conditions stay
+  separate. Ambiguous mid-combat sharing cannot silently hide rolled turns.
+- **Lair/legendary groups (S5, `f449e9d22`):** source-qualified group selection,
+  preload/retry, explicit removal and native lair/regional rendering persist
+  independently of legendary-action entries/resources. The initiative-20 reminder
+  is a separate explicit action, not automatic lair execution.
+- **Entry library (S6, `b8627ce14`):** Actions, Bonus Actions, Reactions and Traits
+  can be copied from the indexed site/current processed brew/prerelease catalog.
+  Detached provenance, source search, paging, duplicate/cancel handling and JSON
+  validation preserve originals. Combined ordinary/group drafts save and undo
+  together; failed writes retain both without duplicate operations.
+- **Weapon overkill (S7, `e4896cd84`):** an explicit Dock workflow resolves ordered
+  extras using actual HPmax, sequential live defenses, confirmed defended carry
+  and bounded mixed allocations. Receipts expose adjusted/applied/carry amounts,
+  unreached targets and excess. One atomic Apply/Undo preserves rolls on retry.
+- **Minion group attacks (S8, `74b10a8b4`):** Group opens a retained-roll dialog
+  for 1-5 compatible canonical participants or confirmed simultaneous melee
+  opportunities. Accuracy, collective modifiers, static per-type damage and
+  no-critical rules feed the unchanged HP core. Tracked hits are atomic; misses
+  and external targets create guarded, nonundoable receipt-only logs.
+
+All eight reviewed tips are integrated with no-ff merges. Integration reconciles
+source-trait delays with outgoing member turns, defeat/recharge display,
+caster-timed effects and queued Next guards; Jump/Prev do not consume lifecycles.
+The combined gate at `51bff34130c73cbc2c6d774b1ced6d48ee6c1d17` passes full
+ESLint/Stylelint and **887 Jest suites / 22,393 tests**, with the existing two
+skipped suites / 208 skipped tests. **26 Chromium cases** cover the combined
+sheet/conditions, turns, library/lair, overkill and group-attack workflows.
+Real-call-site negative controls were restored before these natural runs.
+Private NPC-save corpora are absent and are not counted as covered.
+
+Geometry, action/reaction expenditure, contextual source rulings, external HP,
+source riders/retaliation, optional minion variants and automatic lair execution
+remain manual/out of scope. Printed source errata was not independently checked.
+This closes the confirmed core and standard attack workflows, not every optional
+Flee, Mortals! rule or named-creature script. Unrelated Round 72/70 bugs remain open.
+
 ### Round 73 - Resource synchronization and magical weapon channeling
 
 - **Resource synchronization** (`b0229bb25`): Overview, Features and Combat

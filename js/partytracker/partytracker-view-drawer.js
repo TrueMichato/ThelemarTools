@@ -208,11 +208,13 @@ function identityHtml (c, s) {
 function vitalsHtml (c, s) {
 	const maxExh = getMaxExhaustion(s);
 	const cap = getCarryCapacity(c, s);
+	const imported = c.characterSheetId || c.importStatus === "calculated" || c.importStatus === "estimated";
+	const acHint = imported ? `<span id="pt-dr-ac-hint" class="hint">Party copy. Edit AC here when sheet effects expire.</span>` : "";
 	return `<section class="dr__sec" data-key="sec:vitals"><h3>Vitals</h3><div class="fgrid fgrid--3">
 		${fld({label: "Current HP", f: "hp:current", value: c.hp?.current || 0, type: "number", attrs: `min="0"${c.hp?.max ? ` max="${c.hp.max}"` : ""}`})}
 		${fld({label: "Max HP", f: "hp:max", value: c.hp?.max || 0, type: "number", attrs: "min=\"0\""})}
 		${fld({label: "Temp HP", f: "hp:temp", value: c.hp?.temp || 0, type: "number", attrs: "min=\"0\""})}
-		${fld({label: "Armor Class", f: "ac", value: c.ac, type: "number", attrs: "min=\"0\" max=\"99\""})}
+		${fld({label: "Armor Class", f: "ac", value: c.ac, type: "number", attrs: `min="0" max="99"${imported ? ` aria-describedby="pt-dr-ac-hint"` : ""}`, hint: acHint})}
 		${fld({label: `Exhaustion (0–${maxExh})`, f: "exh", value: c.exhaustionLevel || 0, type: "number", attrs: `min="0" max="${maxExh}"`})}
 		${sel({label: "Journey activities", f: "ja", value: c.journeyActions ?? 1, options: [[1, "1"], [2, "2"], [3, "3"], [4, "4"]]})}
 		${fld({label: "Carried weight (lb)", f: "weight", value: c.currentWeight || 0, type: "number", attrs: "min=\"0\" step=\"any\"", hint: `<span class="hint fld__hint">Capacity ${cap} lb${c.powerfulBuild ? " (Powerful Build)" : ""}</span>`})}
@@ -280,19 +282,19 @@ const notesHtml = c => `<section class="dr__sec" data-key="sec:notes"><h3>Notes<
 const footHtml = () => `<section class="dr__sec" data-key="sec:foot"><div class="dr__foot"><button type="button" class="btn btn--danger" data-dr="remove" data-fk="dr-remove">${icon("trash")}Remove from party</button></div><p class="hint">You can undo this from the notification.</p></section>`;
 
 export function drawerHtml (c, s, {adjOpen = false} = {}) {
-	const sub = [classLine(c), c.race, c.player ? `played by ${c.player}` : ""].filter(Boolean).join(" · ");
+	const sub = [c.importStatus === "estimated" ? "Estimated" : "", classLine(c), c.race, c.player ? `played by ${c.player}` : ""].filter(Boolean).join(" · ");
 	return `<div class="dr__head" data-key="head"><div><h2 id="pt-dr-title" class="display" tabindex="-1" data-fk="dr-title">${esc(c.name || "Unnamed")}</h2>${sub ? `<span class="sub">${esc(sub)}</span>` : ""}</div>`
 		+ `<button type="button" class="btn btn--ghost btn--icon" data-dr="close" data-fk="dr-close" aria-label="Close panel (Esc)" title="Close (Esc)">${icon("x")}</button></div>`
-		+ `<div class="dr__body" data-key="body">${heroHtml(c, s)}${identityHtml(c, s)}${vitalsHtml(c, s)}${sensesHtml(c)}${abilitiesHtml(c)}${savesHtml(c)}${skillsHtml(c, s)}${langsHtml(c)}${tgttHtml(c, s)}${adjustmentsHtml(c, s, adjOpen)}${notesHtml(c)}${footHtml()}</div>`;
+		+ `<div class="dr__body" data-key="body"><section class="dr__sec" data-key="attendance"><h3>Attendance</h3><p>${c.isPresent === false ? "Absent" : "Present"} · <span class="hint">Temporary absence keeps all details and past history.</span></p><button type="button" class="btn btn--sm" data-dr="attendance" data-fk="dr-attendance">${c.isPresent === false ? "Mark present" : "Mark absent"}</button></section>${heroHtml(c, s)}${identityHtml(c, s)}${vitalsHtml(c, s)}${sensesHtml(c)}${abilitiesHtml(c)}${savesHtml(c)}${skillsHtml(c, s)}${langsHtml(c)}${tgttHtml(c, s)}${adjustmentsHtml(c, s, adjOpen)}${notesHtml(c)}${footHtml()}</div>`;
 }
 
 /* ---------- Mount ---------- */
 
 /**
- * @param {object} ctx The page context from `registerArea`: `{root, store, table, shell, mount}`.
- * @returns {{open(id: string, opts?: {isNew?: boolean}): boolean, close(opts?: {restoreFocus?: boolean}): void, isOpen(id?: string): boolean, getOpenId(): string|null, handleEscape(evt?: KeyboardEvent): boolean, destroy(): void}}
+ * @param {object} ctx The page context from `registerArea`: `{root, store, table, shell, mount, canEdit}`.
+ * @returns {{open(id: string, opts?: {isNew?: boolean}): boolean, close(opts?: {restoreFocus?: boolean}): void, isOpen(id?: string): boolean, getOpenId(): string|null, hasPendingInput(): boolean, render(): void, handleEscape(evt?: KeyboardEvent): boolean, destroy(): void}}
  */
-export function mountDrawer ({root, store, table, shell = null, mount}) {
+export function mountDrawer ({root, store, table, shell = null, mount, canEdit = () => store.canEdit}) {
 	const doc = mount.ownerDocument;
 	const stage = mount.closest(".stage") || doc.getElementById("pt-stage");
 	let openId = null;
@@ -311,11 +313,12 @@ export function mountDrawer ({root, store, table, shell = null, mount}) {
 		mount.querySelectorAll("select[data-val]").forEach((s) => {
 			if (doc.activeElement !== s && s.value !== s.dataset.val) s.value = s.dataset.val;
 		});
+		if (!canEdit()) mount.querySelectorAll("[data-f], [data-dr]:not([data-dr=close])").forEach(el => { el.disabled = true; });
 	};
 
 	/** Commit one field. Invalid input shows the stored value again. */
 	const commit = (el) => {
-		if (!openId || !el?.dataset?.f) return;
+		if (!openId || !el?.dataset?.f || !canEdit()) return;
 		const c = store.getCharacter(openId);
 		const field = getField(el.dataset.f);
 		if (!c || !field) return;
@@ -328,6 +331,11 @@ export function mountDrawer ({root, store, table, shell = null, mount}) {
 	const commitActive = () => {
 		const ae = doc.activeElement;
 		if (ae && mount.contains(ae) && ae.dataset?.f) commit(ae);
+	};
+	const hasPendingInput = () => {
+		const el = doc.activeElement;
+		if (!openId || !mount.contains(el) || !el.dataset.f) return false;
+		return el.validity?.badInput || String(getField(el.dataset.f).get(store.getCharacter(openId))) !== el.value;
 	};
 
 	const open = (id, {isNew = false} = {}) => {
@@ -394,8 +402,13 @@ export function mountDrawer ({root, store, table, shell = null, mount}) {
 	const onClick = (evt) => {
 		const btn = evt.target.closest?.("[data-dr]");
 		if (!btn || !mount.contains(btn) || !openId) return;
+		if (btn.dataset.dr !== "close" && !canEdit()) return;
 		const id = openId;
 		switch (btn.dataset.dr) {
+			case "attendance":
+				commitActive();
+				if (store.setAttendance(id, store.getCharacter(id).isPresent === false)) table?.offerUndo();
+				return;
 			case "close": close(); return;
 			case "remove": remove(); return;
 			case "save": store.updateCharacter(id, c => ({...c, saveProficiencies: {...c.saveProficiencies, [btn.dataset.ab]: !c.saveProficiencies?.[btn.dataset.ab]}})); return;
@@ -448,6 +461,7 @@ export function mountDrawer ({root, store, table, shell = null, mount}) {
 		close,
 		isOpen: id => (id == null ? !!openId : openId === id),
 		getOpenId: () => openId,
+		hasPendingInput,
 		render,
 		/** Esc closes the drawer — unless a popup above it (Settings, a dialog) has the focus. */
 		handleEscape: () => {

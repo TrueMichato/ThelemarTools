@@ -1,0 +1,14 @@
+{
+	"name": "@thelemar/content",
+	"version": "0.4.0",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./index.js",
+		"./browser": "./browser.js"
+	},
+	"scripts": {
+		"build:browser": "node build-browser.mjs",
+		"check:browser": "node build-browser.mjs --check"
+	}
+}

@@ -5,6 +5,7 @@ export class PartyTrackerCharacterSerializer {
 		return {
 			id: char.id,
 			n: char.name,
+			pr: char.isPresent !== false,
 			r: char.race,
 			cl: char.classes?.map(c => ({n: c.name, l: c.level, s: c.source})),
 			ab: char.abilities,
@@ -22,6 +23,8 @@ export class PartyTrackerCharacterSerializer {
 			ov: char.overrides,
 			bon: char.bonuses,
 			sb: char.sheetBonuses || undefined,
+			ist: char.importStatus,
+			ish: char.importStatus === "estimated" ? char.estimateHash : undefined,
 			ja: char.journeyActions,
 			nt: char.notes,
 			hp: char.hp ? {c: char.hp.current, m: char.hp.max, t: char.hp.temp} : undefined,
@@ -38,6 +41,7 @@ export class PartyTrackerCharacterSerializer {
 		return {
 			id: raw.id || CryptUtil.uid(),
 			name: raw.n || "",
+			isPresent: raw.pr !== false,
 			race: raw.r || "",
 			classes: raw.cl?.map(c => ({name: c.n || "", level: c.l || 1, source: c.s || null})) || [{name: "", level: 1, source: null}],
 			abilities: {
@@ -92,6 +96,9 @@ export class PartyTrackerCharacterSerializer {
 			 * re-import; the DM's `bonuses` are separate. `null` for a character never imported this way.
 			 */
 			sheetBonuses: PartyTrackerCharacterSerializer._deserializeSheetBonuses(raw.sb),
+			// Older imports used sheetBonuses for both paths, so it cannot prove calculation.
+			importStatus: ["calculated", "estimated"].includes(raw.ist) ? raw.ist : "unknown",
+			estimateHash: raw.ist === "estimated" && typeof raw.ish === "string" && /^[a-f0-9]{32}$/.test(raw.ish) ? raw.ish : null,
 			hp: {current: raw.hp?.c ?? 0, max: raw.hp?.m ?? 0, temp: raw.hp?.t ?? 0},
 			notes: raw.nt || "",
 			conditions: (raw.cnd || []).map(c => typeof c === "string" ? {name: c, source: null} : {name: c.n || c.name || "", source: c.s || c.source || null}),

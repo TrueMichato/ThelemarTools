@@ -113,7 +113,10 @@ export class RespecPartialRepairPage {
 		for (const issue of remaining) await expect(modal).toContainText(issue.message);
 		await modal.getByRole("button", {name: accept ? /Apply Changes and Keep Issues$/ : /Keep Reviewing$/}).click({timeout: 10_000});
 		await expect(modal).toBeHidden();
-		if (accept) await expect(this.page.locator("#charsheet-respec-draft-status")).toContainText("2 unchanged issues will remain");
+		if (accept) {
+			await expect(this.page.locator("#charsheet-respec-undo")).toBeEnabled();
+			await expect(this.page.locator("#charsheet-respec-draft-status")).toContainText("2 unchanged issues will remain");
+		}
 	}
 
 	async expectRemainingStatus () {

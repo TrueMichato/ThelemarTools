@@ -29,6 +29,30 @@ applies it after source filtering and subclass augmentation. The Spells module
 imports `tgtt-filter.js` for its metadata; the sheet is excluded from that file's
 site-wide toggle/observer initialization. Preserve unrelated subschools and
 normalize metadata-only tags for the sheet's exact-value filter predicates.
+With `thelemar_spellRarity` enabled, read-time projection resolves each spell's
+trimmed, case-insensitive `name|source` against the full raw `_allSpells` catalog,
+not the source-filtered picker pool. Stored metadata tags are a cache, not
+authority over an exact catalog match. Unresolved identities use the incoming
+spell's metadata; never borrow a same-name spell from another source. Projection
+does not mutate saved spells or the catalog, and disabling the setting leaves
+incoming tags untouched. Page `getSpellHoverLink()` projects before choosing
+custom hover rendering. Native site headers read the same metadata helper
+directly, keeping metadata tags separate from rendered school/ritual text.
+
+Page owns Lore presentation and the shared condition picker. Lore rows consume
+`getSkillBreakdown()` and `_formatModWithEffective(canonical ?? total, total)`;
+`getSkillMod()` is not an intrinsic-only display shortcut. Passives come from
+`getPassiveScore()`, not UI arithmetic. Keep temporary modifiers out of the
+stored Lore bonus.
+
+Page `_onAddCondition()` uses the native modal footer with list-only scrolling.
+Overview and Combat pass the launching button as `focusRestoreTarget` because
+touch activation may leave focus elsewhere. Calls without a button use the modal's fallback.
+Guard optional Priority controls, reconcile selected conditions immediately
+after filtering, and revalidate visibility/immunity at Apply. State refusal and
+failed application remain visible; a repeat guard admits only one mutation.
+Close cleanup belongs to the modal's close callback so Cancel, Escape and other
+close paths all remove listeners and restore focus.
 
 `CharacterSheetSimulacrum` owns the shared desktop/Play Mode actor card and
 manager. Its creation preview only stages data; the spell transaction owns
@@ -97,9 +121,8 @@ CharacterSheetPage (charactersheet.js, ~6,500 lines)
 │   NOTE: Active refactor — helpers being extracted to ClassUtils.
 │
 ├── CharacterSheetQuickBuild (charactersheet-quickbuild.js, ~3,000 lines)
-│   Multi-level build (1→N). Batch collects all decisions then applies
-│   them at once. Entry from Builder or header button.
-│   Uses: ClassUtils, SpellPicker
+│   Ordered multi-level advancement from Builder or the header.
+│   Uses: ClassUtils, SpellPicker, LevelUp, ProgressionReview, Page commit
 │
 ├── CharacterSheetCombat (charactersheet-combat.js, ~3,900 lines)
 │   Attacks, damage, initiative, death saves, conditions,
@@ -185,7 +208,7 @@ CharacterSheetPage (charactersheet.js, ~6,500 lines)
 │   These modules own plan decisions only and never mutate inventory.
 │
 ├── CharacterSheetRespecEngine (charactersheet-respec-engine.js)
-│   Isolated candidate transaction: validate, review, atomic Apply/rollback,
+│   Isolated candidate transaction: validate, review, guarded Apply,
 │   Cancel, and one-step Undo.
 │
 ├── CharacterSheetRespec (charactersheet-respec.js)
@@ -316,6 +339,41 @@ cannot be applied until that choice is complete.
    character-dependent tab visibility is finalized. Missing or hidden saved tabs
    fall back to Overview; tab preference is never serialized into character data.
 
+### Verified public books (standalone Sheet)
+
+`charactersheet.js` opts into `BrewPublicCache` **before** navigation calls
+both shared loaders' `pInit()`. Their preparation is shared. Keep the scoped
+`brewContext` through `DataUtil.pLoadByMeta` for dependencies, includes and
+other sources, including nested parents. Resolve site first, then existing
+prerelease, prerelease index, existing brew, brew index. Preserve installed
+before index order. Direct download counts alone never prove a working merge.
+
+`js/utils-brew/utils-brew-public-cache.js` owns the base-path-scoped IndexedDB,
+separate from `StorageUtil`. Only immutable, credential-free public response
+text and manifests go there. A compatibility digest covers ordered URLs and
+the actual local/installed inputs. The active and staged manifests share
+SHA-256-addressed bodies. Revision checks, pruning and publication share one
+transaction; clear advances the revision too. Keep save headroom and never
+evict other data. No service worker is required.
+
+The refresh only downloads/checks raw inputs (four requests at a time,
+15 seconds per file, 60 seconds overall). It must not run the live merge or
+extend blocklists. Verify updates on a fresh open. A failed staged projection
+restarts before UI or character activation, skipping the rejected revision
+so no mutated renderer state survives. Only `pAcceptSheetCatalog` authorizes
+publication; a failed merge can return independent books for this tab but
+still reports `processing: "failed"`.
+
+Inspect `BrewUtil2.getPublicBookCacheStatus()` after `window.charSheet`:
+`source` is pinned (`network` / `active` / `staged`); `phase` can progress
+through `loading`, `saving`, `checking` to `ready`, `staged`, `failed`,
+`cleared` or `disabled`. `recovered` is a successful cold retry probe, **not**
+a saved set. `files` counts active responses; `bytes` counts distinct stored
+response bytes across both sets. Check `reason`, `failedSource`, `failedFile`
+and both utilities' `getLocalBrewLoadStatus()` for failures. Regression:
+`test/e2e/specs/character-public-books.spec.ts` uses a fresh Chromium context,
+intercepted public responses, no HTTP cache and blocked service workers.
+
 ### Update Cycle
 ```
 User action → Module event handler → state.setX() → module.render() → page.saveCharacter()
@@ -323,12 +381,25 @@ User action → Module event handler → state.setX() → module.render() → pa
 
 No reactive system — renders are explicit. Related modules re-render together (e.g., adding a feature triggers combat + features re-render).
 
-Resource controls use `state` mutation → existing save boundary →
-`page._refreshResourceDisplays()`. This render-only helper synchronizes Overview,
+Page resource controls use `_pRunResourceAction` for per-load duplicate
+suppression. Check `owner.isCurrent()` and the original price after choices;
+mutate through the existing exact-ID writer, then await `_pFinishResourceAction`.
+It does the synchronous follow-up and guarded save, reporting the original
+balance change separately from persistence. A `handledByPage` result requires
+no second action charge, refresh or save in Combat. Detached companion roll
+hooks stage changes for the owning actor operation, never the player's save.
+
+`page._refreshResourceDisplays()` is render-only. It synchronizes Overview,
 Features, Combat resources/actions, stamina and dependent custom counters, plus
 active Play Mode. Do not substitute `_renderCharacter()` or `Combat.render()`:
 full Combat rendering clears an armed blade-cantrip rider and post-attack offer.
 Keep persistence outside the helper so existing transactions do not save twice.
+
+For inspection only, `state.getResourcePoolSnapshot()` delegates to
+`CharacterSheetState.projectResourcePools(rawActor)` without grant repairs.
+Count matching linked counters once, never join by name, and withhold
+`unresolved` rows. This is stored evidence only, not a substitute for
+`getResources()` in grant reconciliation or for spend/recovery eligibility.
 
 Blade-cantrip buttons and the Spells cast bridge share Combat's
 `_canChannelSpellThroughAttack()`. It accepts canonical melee mode even when the
@@ -336,7 +407,49 @@ weapon also lists a thrown range, while preserving legacy manual rows and
 excluding actual ranged/spell/unarmed/natural attacks. Doubleshot retains its
 separate existing `_isMeleeWeaponAttack()` interpretation.
 
+### Sheet interaction costs
+
+Class feature cards and Combat's action economy each resolve activatable
+entries once per synchronous list pass. Pass those entries to Page's
+`_getActivatableAbilityForFeature`; never retain them for the next render
+or a click. Resource ownership and availability can change between events.
+
+`_initDicePicker` warms Web Audio on the first gesture only if animated
+dice and their sound are enabled, matching `pAnimateDiceSpec`. Enabling
+them later warms audio on the settings change. Avoid allocating an audio
+context on an unrelated tab or keyboard gesture for silent rolls.
+
+Add Item and Add Spell bind search and popover listeners through
+`FilterPickerHelpers.bindPickerEvents` with a modal-local `AbortSignal`.
+Abort on close; queued frames must not redraw a detached or reopened picker.
+Measure the resulting view **and** independent persistence where applicable
+with `scripts/perf/measure-sheet-actions.mjs` (see `scripts/perf/README.md`).
+
 ### Page-owned character lifecycle
+
+Page alone remembers the last successful saved activation. Plain startup
+uses `_pLoadCharacter()` with the original navigation generation and checks
+the remembered ID again before publication. A present `id`, `spawn` or
+`spawnJson` parameter (including an empty one) suppresses automatic selection.
+`_guardPendingReopen()` yields to manual input; never create a predecessor
+draft just to load a saved character. Keep `charsheet-reopen-last-character`
+(`"false"` opts out) and `charsheet-last-character-id` (raw ID) outside
+`StorageUtil`, exports and State. Only an active draft/copy's **first**
+accepted save counts as activation; a failed write invalidates its pristine
+signature, not its draft identity. Later autosaves never move the pointer.
+Committed deletion and confirmed absence retire only a matching pointer.
+
+`CharacterSheetLibrary.pShow()` renders the Page's `_getCharacterLibraryView()`
+without loading State per row. The device toggle calls `_setReopenPreference()`,
+shared with start and Settings. Rendering reads `_savedCharacters`, live identity,
+and winning mirrors (including tracked mirror-only first saves); search only
+filters DOM rows. `_pRunCharacterLibraryCommand()` rechecks the displayed ID,
+source and snapshot. Inactive export/duplicate use locked raw data, **not**
+`_pLoadCharacter()` or `addCharacter()`; those would activate, migrate or
+consume queued transfers. The copy gets a fresh ID and save revision. Both
+delete flows compare the canonical and mirror snapshots inside the lock after
+confirmation, before staging any marker. Keep the header trigger outside the
+mobile-collapsed icon group and the Sheet's relative import map in sync.
 
 New/no-character initialization and unresolved URL IDs open a pristine,
 ID-bearing draft. Page tracks its normalized reset/render snapshot in memory;
@@ -373,6 +486,18 @@ under the roster lock before publication; changed records are reread with a
 bounded retry. Never hold this lock across a modal or a nested save. Failed
 saves keep the sheet/selection and block navigation. Export/Import callers check
 Page's false result before closing a dialog or announcing success.
+
+Check `getMissingClassRules()` on the raw winning snapshot or import **before**
+`loadFromJson()` (even isolated transfer State migrates and recalculates).
+The dialog and Play Mode share `CharacterSheetExport._importCharacterData()`:
+unwrap flat, `character` or `version`/`data` input once, check the inner character
+and stage migrations off the live sheet. Use `getSubclassFromFeatures()` to
+predict missing-field repairs and `findSubclassForReconciliation()` for the same
+source-qualified catalog lookup as feature reconciliation. Only a unique alias
+on the matching parent edition counts, never a name-only picker fallback or a
+loader success flag. An exact full name and source on a homebrew parent can
+select the unique original among other-edition copies. A blocked load never becomes active. Recheck
+on each attempt, live transfer, save and unload; don't cache a failure by ID.
 
 The Spawner's pre-build preservation uses `_pSaveBeforeLeavingCharacter()` and
 aborts on failure; its Builder/final saves remain explicit. Failed duplicates
@@ -474,7 +599,11 @@ BEM-like naming: `.charsheet__element--modifier`
    debounced `MutationObserver` over `.charsheet-page` plus `input`/`change`
    listeners — `.value` writes mutate a property, which the observer cannot see.
    The strip is appended to `<body>`, outside the observed subtree, so it cannot
-   observe itself.
+   observe itself. A separate `ResizeObserver` measures the tab bar and strip
+   border boxes into `--cs-tabbar-height` and `--cs-status-height` (safe area
+   already included). Quick Actions clears both, without changing stacking.
+   Keep the fixed controls within `visualViewport`: at large text sizes the
+   layout viewport can be substantially larger. Teardown removes the offsets.
 6. **`max-height` is a transition device, never a resting state.**
    `_initCollapsibleSections()` wraps each section's content and animates it with
    `max-height`; an expanded wrapper must rest at `none`. Pinning it to a pixel
@@ -532,13 +661,14 @@ BEM-like naming: `.charsheet__element--modifier`
     listener eats whichever click arrives first within its 500ms window — on a
     phone that is usually the user's immediate tap on the menu the press just
     opened, so their first choice silently does nothing.
-11. **First run is a capability state, not level zero.**
-    `CharacterSheetPage.hasCurrentCharacter()` exposes whether
-    `_currentCharacterId` exists. Mobile uses that signal to replace populated
-    navigation and status chrome with Create Character and Import Character
-    actions that click the existing controls. A newly created level-zero
-    character is still a real character; an empty collection must not render
-    invented default AC or HP.
+11. **First run is a startup decision, not an ID or level check.**
+    Page `_initFirstRun()` checks the normalized draft after initial render and
+    tab restoration, not in the mobile mutation observer. `hasCurrentCharacter()`
+    still includes drafts. The shared header offers the Builder, Import, blank
+    Overview and the newest local `_savedAt` through guarded selection. Only
+    phones hide the empty sheet. Do not re-open the actions on resize, edits or
+    failed saves; cancelling Import leaves them open. Saved level-zero sheets
+    are not drafts, and starting blank does not admit a record to the roster.
 12. **The primary tab budget adapts by capability.** Four stable slots are
     Overview, Combat, Inventory, and Features. The fifth resolves through the
     currently available Spells, Powers, or Abilities surface; every other
@@ -565,6 +695,23 @@ Form controls on mobile take a 16px **floor**
 (`max(16px, calc(var(--cs-text-sm) * var(--cs-text-scale)))`) rather than a flat
 16px, so Safari's one-way auto-zoom is avoided without disabling the page's own
 text-size feature.
+
+**Header and Roll Log.** Page owns `charsheet__header-row--collapsed`. Read it
+on mobile entry as well as on mutations: More can already be open on desktop
+or restored from storage. The secondary row grows to its content. The closed
+Roll History wrapper is inert and clips its translated child locally. Opening
+focuses Close; closing returns focus to `#charsheet-btn-rolllog`, or to More
+if the phone layout has since folded the launcher away. The phone log
+uses the measured tab-bar height (including the safe area), not a fixed footer
+estimate. Only the entry list scrolls.
+
+For phone overflow, compare `document.documentElement.scrollWidth` with
+`clientWidth` and check `visualViewport.pageLeft` and real taps. Chromium can
+pan without changing `scrollX`, then retain magnification after a resize.
+Do not attribute overflow to the furthest offscreen rectangle: the fixed log
+can reflect a too-wide Overview. Check Jumps/Carry, Hit Dice, ability cells,
+section headings and the Bloodied badge after damage. `mobile-sheet-controls.spec.ts`
+exercises these paths and the desktop → phone transition at enlarged text.
 
 #### Design tokens & light mode (Day Mode)
 
@@ -967,9 +1114,81 @@ issues may carry forward through valid edits, but touched, changed, worsened
 or structural errors block Apply. Semantic source/selection/contract/lineage
 fingerprints, not error counts, establish unchanged problems. Review and the
 explicit Apply confirmation keep remaining issues visible; their ledger and
-pending choices survive saving. Failed candidate edits, save rollback and Undo
-preserve the exact raw snapshot alongside reload-compatible data; rejection
-must not silently deduplicate invalid evidence.
+pending choices survive saving. Failed candidate edits and Undo use raw data;
+`toJson()` both reconciles and omits fields. Never use it for a live guard.
+Page `getCharacterCommitContext()` binds State, raw data, generation and the
+activated row. Edit `createCharacterCandidate(context)` off-sheet, then await
+`pCommitCharacterCandidate({context, candidate, isCurrent})` with a synchronous
+draft guard. The Page compares both stores under its own lock and checks the
+written row before publication. Render only for `published && after.isCurrent()`.
+Do not retry an uncertain write or roll back on a display error. Detached
+Respec test adapters must acknowledge `saveCharacter(candidate)` with `true`.
+
+Level Up and Add Class pin this context **before** selecting the class. Never
+swap a Page, module or global State for preview or late picks. The wizard and
+its award worker use separate detached actors. Resolve subfeatures first
+because they can grant more choices. The late-pick API is
+`page.processPendingFeatureChoices({state, isCurrent})`, then
+`page._spells.processPendingSpellChoices({state, isCurrent})` (including
+scribing even without filter picks), and `page.reconcileFeatureCompanionGrants({state, isCurrent,
+allowPrompt: true, reason})`. Use `page.getFilteredSpellData({state})` for
+candidate subclass grants. Detached pickers stage only; recheck the guard
+after each await. Sync the ledger before `recalculateHp({syncCurrent: true})`
+for both paths; sync may fill missing rows. Preserve the bare die
+across retries. See `CharacterSheetLevelUpSafety.test.js` for the guarded
+Page flow, not the direct headless award fixtures.
+
+`CharacterSheetLevelUp.pResolveLevelChoices({page, state, isCurrent, stopOnCancel: true})`
+drains the above pickers in order on a detached candidate. `false` means
+stop: recheck the caller's guard to distinguish stale inputs from cancellation.
+Explicit **Decide later** leaves a queued pick; it is not Cancel. Do not
+interpret the feature processor's boolean as consent. Add Class opts in;
+ordinary Level Up retains its deferral policy. Both Add Class dialogs use
+`_bindLevelReview`, `_pSubmitLevel` and `_applyLevelUp` with named selections
+(`isMulticlass: true`). Keep the same context across the dialog handoff and
+the prepared candidate across an unchanged retry. The positional
+`_applyMulticlass` adapter is for direct callers, not a second save path.
+
+Class `featProgression` lists exact categories (`FS` alone, or e.g. `FS` and
+`FS:R`). Pass `isClassGrant` to `filterFeatsByCategory` for these slots only.
+Keep generic category searches subtype-aware. Quick Build passes the current
+level's `grantedFeatures` to prerequisite evaluation, not later awards.
+
+Quick Build pins the same context on entry (before Builder's delayed
+handoff). `_getBatch` gives the award worker a detached actor and copied
+selections; `_awardQuickBuild` records each acquisition in allocation order
+and compares adjacent states. `acquiresSubclass` identifies the class level
+that owns both the subclass and its named choice; `needsSubclass` only controls
+picker visibility and becomes false after selection. Compare **resolved**
+semantic keys after reload, not just the presence of decision slots.
+`_reviewBatch` compares the final actor with
+the starting sheet. Do not roll HP here: the Hit Points step owns the dice.
+`_applyQuickBuildInner` resolves pending choices on a copy of the preview
+through `pResolveLevelChoices({stopOnCancel: true, ...})`, then retains the
+prepared candidate for a refused write with the same inputs. Keep
+`_isApplying` around prompts and commit; close only after acceptance.
+
+Spawn passes `save: false` to Builder core even for a saved spawn. The
+Page's actor-scoped temporary draft blocks nested autosaves, switch saves
+and unload mirrors. `onBuilt` stamps the spec onto the candidate before
+the single Page commit (level 1 only: the spawner commits it directly).
+An explicitly temporary spawn publishes in memory only. Never replace
+the Page save methods or point the live actor at a preview.
+
+`CharacterSheetProgressionReview.compare({before, after, beforeManifest,
+afterManifest})` accepts two States and optional manifests. It reads detached
+data and `getResourcePoolSnapshot()`, not the repairing `getResources()`.
+`render({review})` builds a native disclosure; `pConfirm({review, issues,
+action, title})` combines losses with unchanged issues. The caller still
+owns validation, draft/actor guards and commit. Never pass blocking errors as
+acknowledgeable issues. Respec's `getDecisionChanges()` supplies the staged
+count; `getChangeReview()` compares the candidate prepared for commit.
+
+For uninitialized legacy skill ownership, the first manifest can use earlier
+resolved class skills when filtering Expertise. `adoptLegacyProgressionEvidence`
+checks the original `feat:<id>` claims **before** `initializeProgressionOwnership`
+rebuilds the index. Only a unique, source-qualified level and feat with both
+matching rank transitions can acquire a missing parent key in the draft.
 
 Subclass-change preview and mutation use the same exact old-subclass identity:
 legacy history may have only `name|source`, while stored features identify their
@@ -1033,6 +1252,37 @@ is introduced.
 Successful Spells-owned completion calls the existing guarded Page render API
 after effect/material commit; creation refresh follows guarded persistence.
 Headless adapters must remain actor-local and need not expose `renderCharacter`.
+Ordinary `_castSpell` uses `_pRunCast` to ignore overlapping submissions for
+the same actor and spell. `_assertCastChoice` rechecks the selected source;
+refund via the State expenditure receipt, never by restoring an actor snapshot.
+`_pFinishCast` keeps the payment on the result and its session roll, separate
+from hook publication. Only a successful guarded Page save proves storage;
+the companion adapter's in-operation save is staging, not persistence.
+The same completion path handles cantrips, both ritual entries, Pact,
+resource and innate grants, and Cartographer's own receipt. Variant rows
+use `commitSpellMaterialPayment` so all selected stacks succeed or none do.
+Keep Simulacrum creation in its guarded journal; a deferred item cast belongs
+to the Inventory transaction, not a second spell-slot payment.
+`_pInvokeItemPower` provides the item identity check, destructive confirmation
+and synchronous `invokeItemPower` callback to `pCastItemSpell`. Revalidate
+before payment; only then resolve effects and publish the pending receipt.
+Combat passes the original turn and its action consumer to Inventory. Pay
+before saving, not on return from the spell dialog. Respect action receipts
+owned by armor transactions and per-holder reservations on stored effects.
+Standalone `deferCommit` retains its caller-owned publication contract.
+
+Source-qualified registry powers also support `slotRecovery`, `timeBank`, and
+`durationMinutes`. State owns eligibility, atomic payment/recovery, and persisted
+`itemPowerStates` clock anchors; Inventory owns selection/confirmation and save
+feedback. Timed speed grants are excluded from Inventory's cached speed bonuses
+and merged live in `_getSpeedCalculation` through `mergeItemSpeedModifications`,
+so expiry never depends on a render refreshing the cache. Use
+`isItemSpeedPowerActive` for the active-power mirror, not a raw saved `active`.
+`advanceGameTimeMinutes` settles timed powers in the existing clock transaction;
+`onDawn` separately restores dawn uses and calls canonical charge recharge.
+Temporary converted slots stay in the ordinary pool even at `max:0`, survive
+recalculation, and use the normal casting/pip consumers. A source slot's optional
+`recoveredAsLower` count prevents reclaiming the same converted deficit.
 
 NPC exports default to Playable mechanics assembled from complete rules.
 Represented folds are reductions; unproven build-only instructions become

@@ -149,5 +149,7 @@ export class RespecBackgroundPage {
 
 	async undo () {
 		await this.page.locator("#charsheet-respec-undo").click();
+		await expect(this.page.locator("#charsheet-level-history")).toHaveAttribute("aria-busy", "false");
+		await expect(this.page.locator("#charsheet-respec-undo")).toBeDisabled();
 	}
 }

@@ -17,6 +17,8 @@ import {
 	withEncounterBattlefieldTick,
 } from "../encounterworkspace-battlefield.js";
 import {getEncounterTemplateContributors} from "../encounterworkspace-templates.js";
+import {getEncounterTurnParticipants} from "../encounterworkspace-state.js";
+import {withEncounterMinionTurnBoundary} from "../encounterworkspace-minion-rulings.js";
 import {getCockpitInstanceEffectItems} from "./model.js";
 
 const RULE_PROVIDERS = Object.freeze([getEncounterBattlefieldContributors, getEncounterTemplateContributors]);
@@ -103,11 +105,33 @@ export function getCockpitExtraDefensesGetter (state, settings = {}) {
 /**
  * Everything that happens because the turn moved forward, inside the same commit: timed conditions and effects
  * count down when the round wraps, and battlefield entries tick (on their caster's turn, or on the round wrap).
+ * Canonical member snapshots end outgoing minion delays and cue incoming ones. Publish transient notices after saving.
  * `draft` already holds the new turn; `previousTurn` is the turn before. Returns the next state.
  */
-export function withCockpitTurnAdvanced (draft, {previousTurn, log}) {
+export function withCockpitTurnAdvanced (draft, {
+	previousTurn,
+	previousMemberIds = getEncounterTurnParticipants(draft, previousTurn?.activeId).memberIds,
+	nextMemberIds = getEncounterTurnParticipants(draft, draft.turn?.activeId).memberIds,
+	transitionKind = "advance",
+	log = () => {},
+	notices,
+}) {
+	if (transitionKind !== "advance") return draft;
+	const isBoundary = !!draft.turn?.round && (draft.turn.round !== previousTurn?.round || draft.turn.activeId !== previousTurn?.activeId);
+	if (isBoundary && previousTurn?.round) {
+		const ended = withEncounterMinionTurnBoundary(draft, {phase: "end", memberIds: previousMemberIds, transitionKind, log});
+		draft = ended.state;
+		notices?.push(...ended.notices);
+	}
 	if ((draft.turn?.round || 0) > (previousTurn?.round || 0) && previousTurn?.round) tickEncounterDurations(draft, {log});
-	const {state, expired} = withEncounterBattlefieldTick(draft, {previousTurn, nextTurn: draft.turn});
+	const {state, expired} = withEncounterBattlefieldTick(draft, {previousTurn, nextTurn: draft.turn, nextMemberIds});
 	expired.forEach(entry => log?.("effect", `${getEncounterBattlefieldDisplayName(entry)} ended.`));
-	return state;
+	if (!isBoundary) return state;
+	const started = withEncounterMinionTurnBoundary(state, {phase: "start", memberIds: nextMemberIds, transitionKind, log});
+	started.notices.forEach(notice => {
+		const instance = state.instances.find(it => it.id === notice.instanceId);
+		log?.("effect", `${instance.label || instance.monster.name}: ${notice.traitName}. ${notice.text}`, {target: instance.id});
+	});
+	notices?.push(...started.notices);
+	return started.state;
 }

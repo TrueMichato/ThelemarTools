@@ -163,11 +163,13 @@ test.describe("Encounter cockpit flow (?ew=2)", () => {
 		await expect(page.locator(".ewc-chip", {hasText: "Cave goblins"})).toBeVisible();
 
 		await flow(page, "group-open").click();
-		await expect(dlg.locator(".ewc-grp__hint")).toContainText("drag");
+		await expect(dlg.getByText("Sets the same number for all turns in this group.")).toBeVisible();
+		await expect(flow(page, "group-turn-mode")).toHaveValue("individual");
+		await expect(flow(page, "group-turn-preview")).toContainText("Every member keeps its own initiative and turn.");
 		await dlg.locator('[data-ewc-flow="group-init"]').fill("15");
 		await dlg.locator('[data-ewc-flow="group-setinit"]').click();
 		await expect(dlg).toBeHidden();
-		await expect(row(page, "gob-2").locator(".ewc-row__init")).toContainText("15");
+		for (const id of ["gob-1", "gob-2"]) await expect(row(page, id).locator(".ewc-row__init")).toHaveText("15");
 
 		await flow(page, "group-open").click();
 		await dlg.locator('[data-ewc-flow="group-ungroup"]').click();
@@ -249,7 +251,7 @@ test.describe("Encounter cockpit flow (?ew=2)", () => {
 		await expect(end.locator(".ewc-end__tile").first()).toBeVisible();
 		await end.locator('[data-ewc-flow="end-award"]').click();
 		await expect(end.locator('[data-ewc-flow="end-next-choose"]')).toBeVisible();
-		await expect(end.locator('[data-ewc-flow="end-next-dm"]')).toBeVisible();
+		await expect(end.locator('[data-ewc-flow="end-next-dm"]')).toContainText(/Queue \d+ .*initiative snapshot.*Later edits stay separate/);
 		await expect(flow(page, "end-strip")).toBeVisible();
 		// Shortcuts stay quiet while the dialog is open.
 		await page.keyboard.press("l");

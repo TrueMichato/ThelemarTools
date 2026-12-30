@@ -36,7 +36,7 @@ Everything below lives in `data/crafting.json`, which is **generated**. Do not h
   "weight": 15,                           // pounds
   "rarity": "rare",                       // optional
 
-  "entries": [ /* description + Use:/Effect: block, preserved verbatim from the book */ ],
+  "entries": [ /* description + Use:/Effect: block, with projected references */ ],
 
   "hasUseEffect": false,                  // true when the entry has a `Use:` / `Effect:` sub-entry
   "hasMechanicalEffect": false,           // true when any effect tag is mechanical (not just "trade good")
@@ -51,18 +51,22 @@ Everything below lives in `data/crafting.json`, which is **generated**. Do not h
   "alsoIn": [{"name": "Alhoon Skin", "source": "COMCRAF"}],   // same name in another book
 
   "spells": [{"name": "legend lore", "source": "phb"}],       // spell components only
-  "variantComponent": { /* Arcadia 8's structured block, copied verbatim */ }
+  "variantComponent": { /* structured component effects, with projected references */ }
 }
 ```
 
 `isExternal` on a `usedInRecipes` entry means the craft target is a real item in another book
 (DMG, PHB, …) rather than a `craftingRecipe` we model, so it renders as an `{@item}` link.
+An optional `displayText` keeps the original wording when it names a specific example
+of the referenced item, such as “arrow of dragon slaying” for the DMG's Arrow of Slaying.
 
 ### `variantComponent`
 
-Copied unchanged from `data/items-variant-components-ar8.json`, which remains the **character
-sheet's** source of truth for spellcasting with monstrous components. The generator only ever
-reads that file.
+Derived from `data/items-variant-components-ar8.json` and Thelemar component items.
+The generator only reads the source files. In the catalog, a bare spell tag in the item
+description takes its book from a unique matching `spellEffects[].match.spell`; explicit
+sources and ambiguous matches are left alone. [Catalog references](03-generator.md#references-in-the-generated-catalog)
+also apply to effect text, not effect mechanics or spell UIDs.
 
 ```jsonc
 {
@@ -123,7 +127,7 @@ reads that file.
   "itemUid": "basilisk burgers|arcadia11",
   "itemType": "FD",                       // output item's existing 5etools item type
   "value": 5000,
-  "entries": [ /* the book's own text, verbatim */ ],
+  "entries": [ /* the book's own text, with projected references */ ],
   "effectTags": ["food", "petrified", "poison damage", "…"],
   "hasMechanicalEffect": true
 }

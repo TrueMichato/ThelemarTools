@@ -1,25 +1,62 @@
 import {expect, Page} from "@playwright/test";
 import {SimulacrumPage} from "./SimulacrumPage";
 
+type WardCharacter = {
+	id: string;
+	name: string;
+	hp: {current: number; temp: number};
+	ac: {armor: {name: string} | null; bonuses: {name: string; value: number}[]};
+	concentrations: {id: string; spellName: string; spellSource: string; holderUid: string; effectOwnerId?: string}[];
+	activeStates: {id: string; name: string; sourceFeatureId: string; isSpellEffect?: boolean; concentration?: boolean; effectOwnerId?: string}[];
+	spellcasting: {spellSlots: Record<number, {current: number}>};
+};
+
+function wardSnapshot (row: WardCharacter) {
+	return {
+		id: row.id, hp: row.hp.current, temp: row.hp.temp, armor: row.ac.armor, bonuses: row.ac.bonuses,
+		slots: row.spellcasting.spellSlots[1].current, concentrations: row.concentrations,
+		effects: row.activeStates.filter(s => s.isSpellEffect),
+	};
+}
+
 interface MaterialState {
+	_data: WardCharacter;
+	getId(): string;
 	getSpells(): {id: string; name: string; source: string; ritual?: boolean}[];
 	getInventory(): {id: string; quantity: number; item: {name: string; spellComponent?: {material: string}}}[];
 	getAc(): number;
 	getAcBreakdown(): {total: number};
+	getMaxHp(): number;
 	getSpellSlotsCurrent(level: number): number;
 	getSettings(): {ignoreSpellcastingRestrictions?: boolean};
 	getCurrency(): Record<string, number>;
 	getTotalGold(): number;
 	getCompanions(): {id: string; actorSnapshot?: {version: number; lifecycle: string}}[];
+	getSaveMod(ability: string): number;
+	setD20RollSource(source: {nextInt(max: number, context: string): number}): void;
+	addNamedModifier(modifier: object): void;
+	addItem(item: object, quantity: number, equipped: boolean): void;
 }
-type Scope = typeof globalThis & {charSheet: {
-	spawn?: unknown;
-	getState(): MaterialState;
-	_spellsData: {name: string; source: string; components?: {m?: string | {cost?: number; consume?: boolean | string}}}[];
-	_itemsData: {source: string; name: string; spellComponent?: {key: string; spells: string[]}}[];
-}};
+type Scope = typeof globalThis & {
+	wardDice: string[];
+	finishWardAnimation?: () => void;
+	localforage: {getItem(key: string): Promise<WardCharacter[]>};
+	StorageUtil: {pSet(key: string, value: unknown): Promise<void>};
+	charSheet: {
+		spawn?: unknown;
+		getState(): MaterialState;
+		renderCharacter(): void;
+		saveCharacter(): Promise<boolean>;
+		pAnimateD20(roll: {roll: number}): Promise<void>;
+		_combat: {_pendingSpellRider: {attackId: string} | null; _pendingBattleMasterDamage: {rollId: string} | null};
+		_readActiveCharacterMirror(id: string): WardCharacter | null;
+		_rollHistory: {_rolls: {title: string; total: number; breakdown: string; resultNote: string}[]};
+		_spellsData: {name: string; source: string; components?: {m?: string | {cost?: number; consume?: boolean | string}}}[];
+		_itemsData: {source: string; name: string; spellComponent?: {key: string; spells: string[]}}[];
+	};
+};
 
-/** Actual picker, permission, and visible-AC boundaries; no direct state mutations. */
+/** Seed synthetic actors, then drive actual picker, payment, damage and visible-AC controls. */
 export class SpellMaterialsPage {
 	readonly simulacrum: SimulacrumPage;
 
@@ -37,6 +74,223 @@ export class SpellMaterialsPage {
 		}), "Required material caster");
 		for (const name of ["Shield", "Continual Flame", "Simulacrum"]) await this.simulacrum.prepareSpell(name, "XPHB");
 		await this.simulacrum.prepareSpell("Identify", "TGTT");
+	}
+
+	async spawnCleric ({withTwin = false, conditional = false} = {}) {
+		await this.page.route(url => !["localhost", "127.0.0.1"].includes(url.hostname), route => route.abort());
+		await this.page.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: []}}));
+		const sheet = this.simulacrum.sheet;
+		await sheet.goto();
+		const spec = JSON.stringify({
+			classes: [{name: "Cleric", source: "XPHB", level: 1}],
+			race: "Human", background: "Acolyte", seed: "shield-of-faith",
+		});
+		const twinId = withTwin ? await sheet.spawnSavedCharacter(spec, "Ward keeper") : null;
+		const id = await sheet.spawnSavedCharacter(spec, "Ward keeper");
+		if (withTwin) {
+			expect(id).not.toBe(twinId);
+			const saved = await this.page.evaluate(usePicker => {
+				const sheet = (globalThis as Scope).charSheet;
+				const state = sheet.getState();
+				if (!state._data.ac.armor) state.addItem({name: "Chain Shirt", source: "PHB", type: "MA", armor: true, armorType: "medium", ac: 13}, 1, true);
+				state._data.ac.bonuses.push({name: "Cover drill", value: 1});
+				if (usePicker) state.addNamedModifier({name: "Ice drill", type: "concentration", value: 2, conditional: "in the cold", enabled: true});
+				sheet.renderCharacter();
+				return sheet.saveCharacter();
+			}, conditional);
+			expect(saved).toBe(true);
+		}
+		await this.simulacrum.prepareSpell("Shield of Faith", "XPHB");
+		return {id, twinId};
+	}
+
+	async castWard (slots: number): Promise<void> {
+		await this.cast("Shield of Faith");
+		const apply = this.page.getByRole("button", {name: /Apply Shield of Faith to Self/});
+		await expect(apply.or(this.permission())).toBeVisible();
+		if (await this.permission().isVisible()) await this.override();
+		await this.expectPayment("Shield of Faith", `Level 1 slots ${slots} → ${slots - 1}`);
+		await this.simulacrum.sheet.switchToTab(this.simulacrum.sheet.tabOverview);
+		await apply.click();
+		await expect(this.page.getByRole("button", {name: /Applied to Self/})).toBeDisabled();
+	}
+
+	async endWard (): Promise<void> {
+		const active = this.page.locator("#charsheet-active-states");
+		await expect(active).toContainText("Concentrating: Shield of Faith");
+		await active.locator(".charsheet__end-concentration-btn").click();
+		await expect(active).not.toContainText("Shield of Faith");
+	}
+
+	async ward () {
+		return wardSnapshot(await this.page.evaluate(() => (globalThis as Scope).charSheet.getState()._data));
+	}
+
+	/** Read canonical IndexedDB from a document with no Sheet, rescue loader or autosave. */
+	async wardReader () {
+		const reader = await this.page.context().newPage();
+		await reader.route("**/ward-reader", route => route.fulfill({contentType: "text/html", body: "<!doctype html>"}));
+		await reader.goto("/ward-reader");
+		await reader.addScriptTag({url: "/lib/localforage.js"});
+		return () => reader.evaluate(() => (globalThis as Scope).localforage.getItem("charsheet-characters"));
+	}
+
+	async expectSavedWard (active: boolean, slots: number, read: () => Promise<WardCharacter[]>) {
+		const live = await this.ward();
+		expect(live.slots).toBe(slots);
+		expect(live.concentrations).toMatchObject(active ? [{
+			id: "spell:Shield of Faith", spellName: "Shield of Faith", spellSource: "XPHB", holderUid: `character:${live.id}`,
+		}] : []);
+		expect(live.effects).toMatchObject(active ? [{
+			name: "Shield of Faith", sourceFeatureId: expect.stringMatching(/^spell_Shield of Faith_/), concentration: true, id: expect.any(String),
+			customEffects: [expect.objectContaining({type: "bonus", target: "ac", value: 2})],
+		}] : []);
+		if (active) expect(live.effects[0].effectOwnerId ?? null).toBe(live.concentrations[0].effectOwnerId ?? null);
+		await expect.poll(async () => {
+			const row = (await read()).find(it => it.id === live.id);
+			return row && wardSnapshot(row);
+		}).toEqual(live);
+		return live;
+	}
+
+	async hitWard (tab: "combat" | "overview", total: number | null, {conditional = false, dc = 10} = {}) {
+		const sheet = this.simulacrum.sheet;
+		if (tab === "combat") await sheet.switchToTab(sheet.tabCombat);
+		const bonus = await this.page.evaluate(expected => {
+			const scope = globalThis as Scope;
+			const state = scope.charSheet.getState();
+			const modifier = state.getSaveMod("con");
+			scope.charSheet._combat._pendingSpellRider = {attackId: "unfinished attack"};
+			scope.charSheet._combat._pendingBattleMasterDamage = {rollId: "pending damage"};
+			scope.wardDice = [];
+			state.setD20RollSource({nextInt: (max, context) => {
+				scope.wardDice.push(context);
+				return expected === null ? max : expected - modifier;
+			}});
+			return modifier;
+		}, total);
+		const intake = this.page.locator(`[data-charsheet-hp-intake-host="${tab}"]`);
+		await intake.getByRole("spinbutton").fill("7");
+		await intake.locator('[data-charsheet-dmg-role="damage"]').click();
+		if (conditional) {
+			const picker = this.page.getByRole("dialog").filter({hasText: "Ice drill"});
+			await picker.getByRole("button", {name: "Cancel roll"}).click();
+			await expect(picker).toBeHidden();
+		} else {
+			const modal = this.page.locator(".ve-ui-modal__inner:visible").filter({hasText: "Concentration Check"});
+			await expect(modal).toContainText("Shield of Faith and took 7 damage");
+			await expect(modal).toContainText(`Your bonus: +${bonus}`);
+			const input = modal.getByRole("spinbutton");
+			await expect(input).toHaveValue("10");
+			if (dc !== 10) {
+				await input.fill(String(dc));
+				await input.press("Tab");
+				await expect(modal).toContainText(`roll a ${dc - bonus} or higher`);
+			}
+		}
+		return bonus;
+	}
+
+	async resolveWard (action: "roll" | "interrupt" | "dismiss" | "skip" | "break" | "cancel", total: number | null, bonus: number, dc: number) {
+		const modal = this.page.locator(".ve-ui-modal__inner:visible").filter({hasText: "Concentration Check"});
+		if (action === "interrupt") {
+			await this.page.evaluate(() => {
+				const scope = globalThis as Scope;
+				scope.charSheet.pAnimateD20 = () => new Promise(resolve => { scope.finishWardAnimation = resolve; });
+			});
+			await modal.getByRole("button", {name: "Roll Check"}).click();
+			await this.page.waitForFunction(() => !!(globalThis as Scope).finishWardAnimation);
+			await this.page.keyboard.press("Escape");
+			await expect(modal).toBeHidden();
+			await this.page.evaluate(() => (globalThis as Scope).finishWardAnimation!());
+		} else if (action === "roll") {
+			if (total == null) throw new Error("A roll requires a deterministic total.");
+			await modal.getByRole("button", {name: "Roll Check"}).click();
+			await expect(modal).toContainText(`${total} vs DC ${dc}`);
+			await expect(modal).toContainText(total >= dc ? "Success!" : "Failed!");
+			await modal.getByRole("button", {name: "Close", exact: true}).last().click();
+		} else if (action === "dismiss") await this.page.keyboard.press("Escape");
+		else if (action === "break" || action === "skip") {
+			await modal.getByRole("button", {name: action === "skip" ? "Skip (Keep)" : "Break Concentration"}).click();
+		}
+		await expect(modal).toBeHidden();
+		await expect(this.page.locator('[data-charsheet-dmg-role="amount"]:visible')).toHaveValue("");
+		const {dice, rolls, rider, pending} = await this.page.evaluate(() => {
+			const scope = globalThis as Scope;
+			const combat = scope.charSheet._combat;
+			return {dice: scope.wardDice, rolls: scope.charSheet._rollHistory._rolls, rider: combat._pendingSpellRider, pending: combat._pendingBattleMasterDamage};
+		});
+		expect(rider).toEqual({attackId: "unfinished attack"});
+		expect(pending).toEqual({rollId: "pending damage"});
+		expect(dice).toEqual(total == null ? [] : ["d20:first"]);
+		expect(rolls.filter(r => r.title === "Damage")).toMatchObject([{total: 7}]);
+		expect(rolls.filter(r => r.title === "Concentration Check")).toMatchObject(total == null ? [] : [{
+			total, breakdown: `1d20 (${total - bonus}) + ${bonus} = ${total} vs DC ${dc}`,
+			resultNote: expect.stringContaining(total >= dc ? "Success!" : "Failed!"),
+		}]);
+	}
+
+	async expectWardDisplays (hp: number, ac: number, active: boolean) {
+		await expect(this.page.locator("#charsheet-ipt-hp-current")).toHaveValue(String(hp));
+		await expect(this.page.locator("[data-charsheet-combat-hp-current]")).toHaveText(String(hp));
+		const max = await this.page.evaluate(() => (globalThis as Scope).charSheet.getState().getMaxHp());
+		await expect(this.page.locator('#charsheet-combat-conditions [data-condition-name="bloodied" i]')).toHaveCount(hp > 0 && hp <= max / 2 ? 1 : 0);
+		await expect(this.page.locator("#charsheet-disp-ac")).toHaveText(String(ac));
+		const explanation = this.page.locator("#charsheet-ac-breakdown");
+		await expect(explanation).toContainText("Cover drill +1");
+		if (active) {
+			await expect(explanation).toContainText(/Shield of Faith \(Spell[^)]*\)\s+\+2/);
+			await expect(this.page.locator("#charsheet-active-states")).toContainText("Concentrating: Shield of Faith");
+			await expect(this.page.locator("#charsheet-combat-states")).toContainText("Shield of Faith");
+		} else {
+			await expect(explanation).not.toContainText("Shield of Faith");
+			await expect(this.page.locator("#charsheet-active-states")).not.toContainText("Shield of Faith");
+			await expect(this.page.locator("#charsheet-combat-states")).not.toContainText("Shield of Faith");
+		}
+		expect((await this.snapshot()).breakdown).toBe(ac);
+	}
+
+	async refuseNextWardWrite () {
+		await this.page.evaluate(() => {
+			const storage = (globalThis as Scope).StorageUtil;
+			const original = storage.pSet;
+			storage.pSet = async (key, value) => {
+				if (key !== "charsheet-characters") return original.call(storage, key, value);
+				storage.pSet = original;
+				throw new Error("Refused synthetic damage write");
+			};
+		});
+	}
+
+	async expectFailedWardWrite (expected: ReturnType<typeof wardSnapshot>) {
+		await expect(this.page.locator("#charsheet-save-indicator")).toHaveAttribute("aria-label", "Save failed");
+		const mirror = await this.page.evaluate(id => (globalThis as Scope).charSheet._readActiveCharacterMirror(id), expected.id);
+		expect(mirror && wardSnapshot(mirror)).toEqual(expected);
+	}
+
+	async retryWardSave () {
+		await this.page.locator("#charsheet-btn-characters").press("Enter");
+		const library = this.page.getByRole("dialog", {name: "Characters", exact: true});
+		await library.getByRole("button", {name: "Retry save"}).click();
+		await expect(this.page.locator("#charsheet-save-indicator")).toHaveAttribute("aria-label", "Saved in this browser");
+		await this.page.keyboard.press("Escape");
+		await expect(library).toBeHidden();
+	}
+
+	async undoWardHit () {
+		const undo = this.page.locator('[data-charsheet-hp-intake-host="overview"] [data-charsheet-dmg-role="undo"]');
+		await undo.click();
+		await expect(undo).toBeHidden();
+	}
+
+	async correctWardHp (hp: number) {
+		const input = this.page.locator("#charsheet-ipt-hp-current");
+		await input.fill(String(hp));
+		await input.press("Tab");
+		await expect(this.page.locator(".charsheet__concentration-result")).toHaveCount(0);
+		await expect(this.page.locator('[data-charsheet-dmg-role="undo"]:visible')).toHaveCount(0);
+		const rolls = await this.page.evaluate(() => (globalThis as Scope).charSheet._rollHistory._rolls);
+		expect(rolls.filter(row => ["Damage", "Concentration Check"].includes(row.title))).toEqual([]);
 	}
 
 	async snapshot () {
@@ -144,6 +398,21 @@ export class SpellMaterialsPage {
 		await expect(modal).toBeHidden();
 	}
 
+	async expectPayment (name: string, cost: string): Promise<void> {
+		const result = this.page.locator(".toast__wrp-content").filter({hasText: `Cast ${name}`}).filter({hasText: cost});
+		await expect(result).toContainText("Saved");
+	}
+
+	async expectShieldHistory (initial: number): Promise<void> {
+		await this.page.locator("#charsheet-btn-rolllog").press("Enter");
+		const rows = this.page.locator(".charsheet__roll-history-entry").filter({hasText: "Cast: Shield"});
+		await expect(rows).toHaveCount(2);
+		await expect(rows.first().locator(".charsheet__roll-history-entry-type")).toHaveText("Spell cast");
+		for (const [index, before] of [initial - 1, initial].entries()) {
+			await expect(rows.nth(index).locator(".charsheet__roll-history-entry-note")).toContainText(`Level 1 slots ${before} → ${before - 1} · Saved`);
+		}
+	}
+
 	permission () {
 		return this.page.getByRole("dialog").filter({hasText: "Missing Materials"}).last();
 	}
@@ -184,14 +453,41 @@ export class SpellMaterialsPage {
 		await modal.locator(".cs-modal__btn-close").click();
 	}
 
-	async expectVisibleAc (expected: number, {play = false} = {}): Promise<void> {
+	async expectVisibleAc (expected: number, {play = false, alreadyOnOverview = false} = {}): Promise<void> {
 		if (play) {
 			await expect(this.page.locator(".pm-status__vital").filter({has: this.page.locator(".pm-status__vital-label", {hasText: /^AC$/})}).locator(".pm-status__vital-value")).toHaveText(String(expected));
 		} else {
-			await this.simulacrum.sheet.switchToTab(this.simulacrum.sheet.tabOverview);
+			if (!alreadyOnOverview) await this.simulacrum.sheet.switchToTab(this.simulacrum.sheet.tabOverview);
+			await expect(this.page.locator("#charsheet-disp-ac")).toBeVisible();
 			await expect(this.page.locator("#charsheet-disp-ac")).toHaveText(String(expected));
 		}
 		expect((await this.snapshot()).breakdown).toBe(expected);
+	}
+
+	async expectShieldExplanation (standing: number, {active, play = false}: {active: boolean; play?: boolean}): Promise<void> {
+		const before = await this.snapshot();
+		if (play) {
+			await this.page.locator(".pm-status__vital").filter({hasText: "AC"}).press("Enter");
+			const toast = this.page.locator(".toast__wrp-content").filter({hasText: "Current AC:"});
+			await expect(toast).toContainText(`AC subtotal: ${standing}`);
+			await expect(toast).toContainText("Shield (Spell · 1 round left): +5");
+		} else {
+			await this.page.locator("#charsheet-box-ac").press("Enter");
+			const dialog = this.page.getByRole("dialog", {name: /Armor Class Breakdown/});
+			await expect(dialog.locator(".charsheet__ac-modal-total-value")).toHaveText(String(before.ac));
+			for (const list of [this.page.locator("#charsheet-ac-breakdown"), dialog.locator(".charsheet__ac-modal-breakdown")]) {
+				if (active) {
+					await expect(list).toContainText(`AC subtotal ${standing}`);
+					await expect(list).toContainText("Shield (Spell · 1 round left) +5");
+				} else {
+					await expect(list).not.toContainText("Shield (Spell");
+					await expect(list).not.toContainText("AC subtotal");
+				}
+			}
+			await this.page.keyboard.press("Escape");
+			await expect(dialog).toBeHidden();
+		}
+		expect(await this.snapshot()).toEqual(before);
 	}
 
 	async startCombat (): Promise<void> {

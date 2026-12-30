@@ -360,15 +360,18 @@ export function getEncounterBattlefieldTurnRows (state) {
 
 /**
  * Tick timed entries on a turn change. Entries with a `casterId` tick when that creature's turn starts; the rest tick
- * when a new round starts. Entries reaching 0 rounds are removed. Returns {state, ticked: ids, expired: entries}.
+ * when a new round starts. Shared turns supply canonical `nextMemberIds`. Entries reaching 0 rounds are removed.
+ * Returns {state, ticked: ids, expired: entries}.
  */
-export function withEncounterBattlefieldTick (state, {previousTurn, nextTurn = state.turn}) {
+export function withEncounterBattlefieldTick (state, {previousTurn, nextTurn = state.turn, nextMemberIds = nextTurn?.activeId ? [nextTurn.activeId] : []}) {
 	const isNewRound = (nextTurn?.round || 0) > (previousTurn?.round || 0);
+	const isBoundary = isNewRound || nextTurn?.activeId !== previousTurn?.activeId;
+	const members = new Set(nextMemberIds);
 	const ticked = [];
 	const expired = [];
 	const battlefield = state.battlefield.flatMap(entry => {
 		if (entry.rounds == null) return [entry];
-		const isDue = entry.casterId ? entry.casterId === nextTurn?.activeId && nextTurn !== previousTurn && nextTurn?.activeId !== previousTurn?.activeId : isNewRound;
+		const isDue = entry.casterId ? isBoundary && members.has(entry.casterId) : isNewRound;
 		if (!isDue) return [entry];
 		ticked.push(entry.id);
 		const rounds = entry.rounds - 1;

@@ -14,10 +14,10 @@ import {extractArcadiaRecipes, extractCompleteCrafterRecipes, extractHamundRecip
 import {extractCraftingRules} from "./generate-crafting-data/extract-rules.js";
 import {extractDraconicResonances, extractItemMaterials} from "./generate-crafting-data/extract-item-materials.js";
 import {buildCraftingGraph, markDuplicates} from "./generate-crafting-data/build-graph.js";
-import {getUid} from "./generate-crafting-data/crafting-utils.js";
+import {getCraftingReferenceReplacer, getUid} from "./generate-crafting-data/crafting-utils.js";
 
 /**
- * Generates `data/crafting.json` — the backing dataset for `crafting.html`.
+ * Generates `data/crafting.json` for `crafting.html` and the sheet's startup projection.
  *
  * Almost all crafting content across the six source books is prose-locked (harvestable materials
  * exist only as table rows, ingredients only as free text), so this generator lifts it into
@@ -25,6 +25,7 @@ import {getUid} from "./generate-crafting-data/crafting-utils.js";
  */
 
 const OUT_PATH = "./data/crafting.json";
+const MATERIALS_PATH = "./data/generated/gendata-item-materials.json";
 
 class GenCrafting {
 	constructor () {
@@ -108,6 +109,7 @@ class GenCrafting {
 
 		// Match committed reference-key ordering regardless of upstream book formatting.
 		MiscUtil.getWalker().walk(output, {
+			string: getCraftingReferenceReplacer({books, rules, materials, recipes}),
 			object: obj => obj.type === "statblock"
 				? {type: obj.type, tag: obj.tag, source: obj.source, name: obj.name, ...obj}
 				: obj,
@@ -115,6 +117,8 @@ class GenCrafting {
 
 		// Written via `CleanUtil` so `npm run clean-jsons` is a no-op on this file
 		fs.writeFileSync(OUT_PATH, CleanUtil.getCleanJson(output), "utf-8");
+		const {itemMaterial, draconicResonance} = output;
+		fs.writeFileSync(MATERIALS_PATH, CleanUtil.getCleanJson({itemMaterial, draconicResonance}, {isMinify: true}), "utf-8");
 
 		this._printReport({materials, recipes, rules, itemMaterials, draconicResonances});
 
@@ -178,7 +182,7 @@ class GenCrafting {
 
 		const log = console.log;
 
-		log(`\nGenerated ${OUT_PATH}`);
+		log(`\nGenerated ${OUT_PATH} and ${MATERIALS_PATH}`);
 		log(`  craftingMaterial  ${materials.length}`);
 		log(`  craftingRecipe    ${recipes.length}`);
 		log(`  craftingRule      ${rules.length}`);

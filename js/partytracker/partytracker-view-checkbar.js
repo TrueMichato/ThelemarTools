@@ -13,6 +13,7 @@
  * Mount with `registerArea(AREAS.checkbar, mountCheckbar)`.
  */
 
+import {explainSkillCheck} from "../shared/check-explanation.js";
 import {
 	ABILITIES,
 	ROLL_MODES,
@@ -21,15 +22,17 @@ import {
 	SKILL_TO_ABILITY,
 	getCharExhaustion,
 	getCombatMethodDc,
+	getRollBonusSources,
 	getRollOdds,
+	getRollStatus,
 	groupCheckDistribution,
 	isDowned,
 	isTgttCritsOn,
 	isTgttOn,
 	pD20Success,
 } from "./partytracker-engine.js";
-import {ABILITY_NAMES, ABILITY_SHORT, hpState, shortName, signed, skillName} from "./partytracker-view-columns.js";
-import {esc, iconHtml} from "./partytracker-dom.js";
+import {ABILITY_NAMES, ABILITY_SHORT, formatOdds, hpState, shortName, signed, skillName} from "./partytracker-view-columns.js";
+import {esc, h, iconHtml} from "./partytracker-dom.js";
 import {morphHtml} from "./partytracker-morph.js";
 
 export const CHECK_KINDS = Object.freeze([["skill", "Skill"], ["ability", "Ability"], ["save", "Save"], ["method", "Method"]]);
@@ -39,7 +42,6 @@ const DEFAULT_KEYS = Object.freeze({skill: "athletics", ability: "str", save: "d
 /** Value ranges for the stepper: a DC, or (Method) the target's save bonus. */
 const RANGE = Object.freeze({dc: [1, 40], method: [-5, 20]});
 
-const pct = p => (p == null ? "—" : `${Math.round(p * 100)}%`);
 const clamp = (v, [lo, hi]) => Math.max(lo, Math.min(hi, v));
 const byName = (a, b) => skillName(a).localeCompare(skillName(b));
 
@@ -67,6 +69,55 @@ export function evaluateRow (c, settings, check) {
 	}
 	const odds = getRollOdds(c, settings, check);
 	return {c, p: odds.p, bonus: odds.rollBonus, odds};
+}
+
+/** Explain the displayed odds, including both sides of a cancellation, without resolving a second roll. */
+export function explainRow ({c, odds, off}, check, settings) {
+	const context = {view: "party", skill: checkKeyLabel(check)};
+	if (!odds) {
+		const {blocked} = getRollStatus(c, settings, check);
+		return explainSkillCheck({...context, unavailable: off === "Dead" && blocked === "0 HP" ? off : blocked || off});
+	}
+	const {exhaustion, bonus, rollBonus, disadvantage, mode, p} = odds;
+	const sources = getRollBonusSources(c, settings, check);
+	return explainSkillCheck({
+		...context,
+		provenance: sources[0]?.override ? "override" : c.importStatus,
+		exhaustionRules: exhaustion.variant,
+		base: bonus,
+		sources,
+		adjustments: exhaustion.d20Penalty ? [{name: `Exhaustion ${exhaustion.level}`, value: exhaustion.d20Penalty}] : [],
+		effective: rollBonus,
+		advantage: check.mode === ROLL_MODES.ADVANTAGE ? ["Check bar"] : [],
+		disadvantage: check.mode === ROLL_MODES.DISADVANTAGE ? ["Check bar", ...disadvantage] : disadvantage,
+		mode,
+		dc: check.dc,
+		p,
+	});
+}
+
+function explanationHtml (row, check, settings) {
+	const why = explainRow(row, check, settings);
+	if (row.off) return `<b>DC ${check.dc} · ${esc(why.reason)} · not rolling</b><div>Excluded from the group check.</div>`;
+	if (why.kind !== "check") return `Breakdown unavailable: ${esc(why.reason)}`;
+	const origin = row.c.importStatus === "calculated" ? "Imported sheet snapshot, not live effects."
+		: row.c.importStatus === "estimated" ? "Estimated import. Sheet bonuses may be missing."
+			: row.c.characterSheetId || row.c.sheetBonuses ? "Import status unknown." : "Party values (manual or older import).";
+	const line = ({name, value}) => `<div class="ck-line"><span>${esc(name)}</span> <b>${signed(value)}</b></div>`;
+	const dice = why.cancelled ? "Advantage and disadvantage cancel. Roll one d20."
+		: why.mode === "normal" ? "Normal roll: one d20." : `Roll two d20s, keep the ${why.mode === "advantage" ? "higher" : "lower"}.`;
+	return [
+		`<b>DC ${why.dc} · ${esc(formatOdds(why.p))} to pass</b>`,
+		row.odds.autoFail ? `<div>Auto-fails: ${esc(row.odds.autoFail)}. No die roll.</div>` : "",
+		`<div class="ck-origin">${origin}</div>`,
+		...why.sources.map(line),
+		...why.adjustments.map(line),
+		`<strong class="ck-line">${row.odds.autoFail ? "Unused modifier" : "Current modifier"} <span>${signed(why.effective)}</span></strong>`,
+		why.advantage.length ? `<div>Advantage: ${esc(why.advantage.join(", "))}</div>` : "",
+		why.disadvantage.length ? `<div>Disadvantage: ${esc(why.disadvantage.join(", "))}</div>` : "",
+		row.odds.autoFail ? "" : `<div>${dice}</div>`,
+		`<div class="ck-origin">Exhaustion rules: ${esc(row.odds.exhaustion.label)}${isTgttCritsOn(settings) ? " · Thelemar critical rolls on" : ""}</div>`,
+	].join("");
 }
 
 /**
@@ -102,12 +153,12 @@ export function checkCellHtml (r, ev) {
 	const isBest = ev.best?.c.id === r.c.id;
 	const b = isM ? String(r.bonus) : signed(r.bonus);
 	const label = isM
-		? `${r.c.name}: Combat Method DC ${r.bonus}, target fails ${pct(r.p)}`
-		: `${r.c.name}: ${b}, ${pct(r.p)} to pass${r.odds?.autoFail ? `, automatically fails (${r.odds.autoFail})` : ""}`;
+		? `${r.c.name}: Combat Method DC ${r.bonus}, target fails ${formatOdds(r.p)}`
+		: `${r.c.name}: ${b}, ${formatOdds(r.p)} to pass${r.odds?.autoFail ? `, automatically fails (${r.odds.autoFail})` : ""}`;
 	const note = isM ? `<span class="ck__note">Method DC ${r.bonus}</span>` : cellNote(r, check);
-	return `<div class="ck" role="img" aria-label="${esc(label)}${isBest ? ", best" : ""}"><span class="ck__b" aria-hidden="true">${b}</span>`
+	return `<span class="ck" role="img" aria-label="${esc(label)}${isBest ? ", best" : ""}"><span class="ck__b" aria-hidden="true">${b}</span>`
 		+ `<span class="meter" aria-hidden="true"><span style="transform:translateX(${((r.p - 1) * 100).toFixed(1)}%)"></span></span>`
-		+ `<span class="ck__p" aria-hidden="true">${pct(r.p)}</span>${isBest ? `<span class="tag tag--best" aria-hidden="true">Best</span>` : ""}</div>${note}`;
+		+ `<span class="ck__p" aria-hidden="true">${esc(formatOdds(r.p))}</span>${isBest ? `<span class="tag tag--best" aria-hidden="true">Best</span>` : ""}</span>${note}`;
 }
 
 /** A tiny bar chart of how many pass (0..n); bars at or above the threshold are accent. Needs three bars or more. */
@@ -115,17 +166,19 @@ export function sparkHtml (g) {
 	const d = g.dist;
 	if (!d || d.length < 3) return "";
 	const mx = Math.max(...d) || 1;
-	const desc = d.map((p, k) => `${k} pass ${pct(p)}`).join(", ");
+	const desc = d.map((p, k) => `${k} pass ${formatOdds(p)}`).join(", ");
 	return `<span class="spark" role="img" aria-label="How many pass: ${esc(desc)}" title="How many pass — ${esc(desc)}">${d.map((p, k) =>
 		`<i class="${k >= g.threshold ? "pass" : ""}" style="transform:scaleY(${Math.max(0.06, p / mx).toFixed(3)})"></i>`).join("")}</span>`;
 }
 
-const stat = (label, v, mod, title, extra = "") => `<div class="st st--${mod}"${title ? ` title="${esc(title)}"` : ""}><span class="st__l">${label}</span><span class="st__v">${extra}<b>${pct(v)}</b></span></div>`;
+const stat = (label, odds, mod, title) => `<div class="st st--${mod}" title="${esc(title)}"><span class="st__l">${label}</span> <span class="st__v"><b>${esc(odds)}</b></span></div>`;
 const empty = (full, short = full, kbd = false) => `<span class="sum__empty"><span class="l-full">${full}</span><span class="l-short">${short}</span>${kbd ? " <kbd>/</kbd>" : ""}</span>`;
 
-/** The readout: Best + Anyone, or (group) "k of n pass" with the distribution and All pass / All fail. */
+/** The readout: Best + Anyone, or the group threshold, distribution and All pass / All fail. */
 export function summaryHtml (ev, {tgtt}) {
 	const check = ev.check;
+	const g = ev.group;
+	const anyone = formatOdds(1 - g.pAllFail, g.pAllFail > 0);
 	if (check.kind === "method") {
 		if (!ev.eligible.length) {
 			if (!tgtt) return empty("Combat Methods need TGTT enabled in Settings", "Needs TGTT");
@@ -134,20 +187,20 @@ export function summaryHtml (ev, {tgtt}) {
 		}
 		const t = `Target ${ABILITY_SHORT[check.key]} save ${signed(check.dc)} vs each Combat Method DC`;
 		const who = ev.best ? esc(shortName(ev.best.c)) : "No one";
-		return stat(`Best · ${who} lands`, ev.best?.p ?? 0, "hero", t) + stat("Anyone lands", 1 - ev.group.pAllFail, "big", t);
+		return stat(`Best · ${who} lands`, formatOdds(ev.best?.p ?? 0), "hero", t) + stat("Anyone lands", anyone, "big", t);
 	}
 	if (!ev.eligible.length) return empty("No one is conscious to roll", "No one conscious");
-	const g = ev.group;
 	const modeTxt = check.mode !== ROLL_MODES.NORMAL ? ` with ${check.mode}` : "";
 	const desc = `${checkKeyLabel(check)} vs DC ${check.dc}${modeTxt} · ${g.n} rolling`;
 	if (check.group) {
 		const t = `Group check: ${desc}, at least ${g.threshold} must pass`;
-		const hero = stat(`${g.threshold} of ${g.n} pass`, g.pPass, "hero", t, sparkHtml(g));
-		const pair = `<div class="st st--pair" title="${esc(t)}"><div><span class="st__l">All pass</span><b>${pct(g.pAllPass)}</b></div><div><span class="st__l">All fail</span><b>${pct(g.pAllFail)}</b></div></div>`;
+		const chance = formatOdds(g.pPass, g.dist.slice(0, g.threshold).some(p => p > 0));
+		const hero = `<div class="st st--hero" title="${esc(t)}"><span class="st__l">At least ${g.threshold} of ${g.n} needed</span> <span class="st__v"><b>${esc(chance)}</b> <span class="st__l">chance</span>${sparkHtml(g)}</span></div>`;
+		const pair = `<div class="st st--pair" title="${esc(t)}"><div><span class="st__l">All pass</span> <b>${esc(formatOdds(g.pAllPass))}</b></div><div><span class="st__l">All fail</span> <b>${esc(formatOdds(g.pAllFail))}</b></div></div>`;
 		return `${hero}${pair}`;
 	}
 	const who = ev.best ? esc(shortName(ev.best.c)) : "No one";
-	return stat(`Best · ${who}`, ev.best?.p ?? 0, "hero", desc) + stat("Anyone passes", 1 - g.pAllFail, "big", desc);
+	return stat(`Best · ${who}`, formatOdds(ev.best?.p ?? 0), "hero", desc) + stat("Anyone passes", anyone, "big", desc);
 }
 
 export function mountCheckbar (ctx) {
@@ -155,6 +208,9 @@ export function mountCheckbar (ctx) {
 	if (!mount) return {};
 	const doc = mount.ownerDocument;
 	const S = () => store.getSettings();
+	const phone = doc.defaultView.matchMedia?.("(width < 900px)");
+	const phoneReadout = doc.createElement("div");
+	let expanded = false;
 
 	const draft = {kind: "skill", key: DEFAULT_KEYS.skill, dc: null, targetBonus: null, mode: ROLL_MODES.NORMAL, group: true};
 	const keyMemory = {...DEFAULT_KEYS};
@@ -182,7 +238,7 @@ export function mountCheckbar (ctx) {
 	// Every cell, sort comparison and the readout read one evaluation, recomputed only when its inputs change.
 	let evMemo = null;
 	const evaluate = (check) => {
-		const chars = store.getCharacters();
+		const chars = store.getPresentCharacters();
 		const s = S();
 		const sig = JSON.stringify([check, chars, s]);
 		if (evMemo?.sig === sig) return evMemo.ev;
@@ -191,10 +247,49 @@ export function mountCheckbar (ctx) {
 		return ev;
 	};
 
+	let explanation = null;
+	const closeWhy = (restore = true) => {
+		if (!explanation) return false;
+		const {pop, trigger} = explanation;
+		explanation = null;
+		pop.remove();
+		if (restore) trigger.focus({preventScroll: true});
+		return true;
+	};
+	const refreshWhy = () => {
+		if (!explanation) return;
+		const {id, trigger, body, title} = explanation;
+		const check = table.getCheck();
+		const row = check && evaluate(check).byId.get(id);
+		if (!row || check.kind === "method" || !trigger.isConnected) { closeWhy(false); return; }
+		title.textContent = `${row.c.name || "Unnamed"} · ${checkKeyLabel(check)}`;
+		morphHtml(body, explanationHtml(row, check, S()));
+	};
+	const openWhy = (id, trigger) => {
+		if (explanation?.id === id) { closeWhy(); return; }
+		closeWhy(false);
+		const title = h("strong", {id: "pt-why-title"});
+		const body = h("div", {class: "ck-facts", id: "pt-why-facts", "aria-live": "polite"});
+		const close = h("button", {type: "button", class: "btn btn--ghost", "data-fk": "ck-close", onclick: () => closeWhy()}, "Close");
+		const pop = h("div", {id: "pt-check-why", class: "pop", role: "dialog", "aria-labelledby": title.id, "aria-describedby": body.id},
+			h("div", {class: "pop__head"}, title, close), body);
+		explanation = {id, trigger, body, title, pop};
+		ctx.root.append(pop);
+		refreshWhy();
+		close.focus({preventScroll: true});
+	};
+	const dismissWhy = evt => {
+		if (explanation && !explanation.pop.contains(evt.target) && !explanation.trigger.contains(evt.target)) closeWhy(false);
+	};
+	doc.addEventListener("pointerdown", dismissWhy, true);
+	doc.addEventListener("focusin", dismissWhy);
+
 	table.setCheckColumn({
 		title: check => (check.kind === "method" ? `Lands vs ${signed(check.dc)}` : `Odds vs DC ${check.dc}`),
 		header: check => `<span>${esc(checkKeyLabel(check))}${MODE_SHORT[check.mode] ? ` · ${MODE_SHORT[check.mode]}` : ""}</span>`,
 		cell: (c, check) => { const ev = evaluate(check); return checkCellHtml(ev.byId.get(c.id), ev); },
+		onEdit: () => focusDc(),
+		onExplain: openWhy,
 		sortVal: (c, check) => evaluate(check).byId.get(c.id)?.p ?? -1,
 		rowClass: (c, check) => (evaluate(check).best?.c.id === c.id ? "is-best" : ""),
 	});
@@ -208,7 +303,13 @@ export function mountCheckbar (ctx) {
 		return tgtt ? `${core}<optgroup label="Thelemar (homebrew)">${[...TGTT_SKILLS].sort(byName).map(opt).join("")}</optgroup>` : core;
 	};
 
-	const barHtml = () => {
+	const toggleHtml = () => {
+		const target = isM() ? (value() == null ? "Set bonus" : signed(value())) : (value() == null ? "Set DC" : `DC ${value()}`);
+		const label = [checkKeyLabel(draft), target, MODE_SHORT[draft.mode], !isM() && (draft.group ? "Group" : "Individual")].filter(Boolean).join(" · ");
+		return `<button type="button" class="btn btn--ghost ck-toggle" data-fk="ck-toggle" aria-controls="pt-ck-fields" aria-expanded="${expanded}"><span>${esc(label)}</span>${expanded ? "Done" : iconHtml("down")}</button>`;
+	};
+
+	const barHtml = (readout) => {
 		const s = S();
 		const tgtt = isTgttOn(s);
 		const m = isM();
@@ -218,11 +319,9 @@ export function mountCheckbar (ctx) {
 		const [lo, hi] = m ? RANGE.method : RANGE.dc;
 		const modes = MODES.map(([k, l, aria]) => `<button type="button" data-ck-mode="${k}" data-fk="ck-mode:${k}" aria-pressed="${draft.mode === k}" aria-label="${aria}">${l}</button>`).join("");
 		const groupOn = draft.group && !m;
-		const ev = check ? evaluate(check) : null;
-		const sum = ev ? summaryHtml(ev, {tgtt})
-			: m ? empty("Enter the target's save bonus", "Target's save bonus", true) : empty("Set a DC to see everyone's odds", "Set a DC", true);
 		return `<section class="checkbar" aria-label="Check odds">
-			<fieldset>
+			${phone?.matches ? toggleHtml() : ""}
+			<fieldset data-key="fields" id="pt-ck-fields"${phone?.matches && !expanded ? " hidden" : ""}>
 				<div class="cf"><span class="lbl" id="pt-ck-kind-lbl">Roll</span><div class="seg seg--sm" role="group" aria-labelledby="pt-ck-kind-lbl">${kinds}</div></div>
 				<div class="cf"><label for="pt-ck-key">${keyLbl}</label><select class="sel" id="pt-ck-key" data-fk="ck-key" data-ck-sig="${draft.kind}|${tgtt}">${keyOptions(tgtt)}</select></div>
 				<div class="cf"><label for="pt-ck-dc">${m ? "Target save bonus" : "DC"}</label>
@@ -233,10 +332,10 @@ export function mountCheckbar (ctx) {
 					</div>
 				</div>
 				<div class="cf"><span class="lbl" id="pt-ck-mode-lbl">Roll mode</span><div class="seg seg--sm" role="group" aria-labelledby="pt-ck-mode-lbl">${modes}</div></div>
-				<div class="cf"><span class="lbl" id="pt-ck-grp-lbl"><span class="l-full">Group check</span><span class="l-short">Group</span></span><button type="button" class="switch" role="switch" data-ck-group data-fk="ck-group" aria-checked="${groupOn}" aria-labelledby="pt-ck-grp-lbl pt-ck-grp-txt"${m ? " disabled" : ""}><span class="switch__track" aria-hidden="true"></span><span id="pt-ck-grp-txt">${m ? "n/a for methods" : "Half must pass"}</span></button></div>
+				<div class="cf"><span class="lbl" id="pt-ck-grp-lbl"><span class="l-full">Group check</span><span class="l-short">Group</span></span><button type="button" class="switch" role="switch" data-ck-group data-fk="ck-group" aria-checked="${groupOn}" aria-labelledby="pt-ck-grp-lbl pt-ck-grp-txt"${m ? " disabled" : ""}><span class="switch__track" aria-hidden="true"></span><span id="pt-ck-grp-txt">${m ? "n/a for methods" : "At least half must pass"}</span></button></div>
 			</fieldset>
 			<div class="sum">
-				<div class="sum__txt" id="pt-ck-sum" aria-live="polite">${sum}</div>
+				${readout}
 				<button type="button" class="btn btn--ghost btn--icon" data-ck-clear data-fk="ck-clear" aria-label="Clear check (Esc)" title="Clear check (Esc)"${check ? "" : " hidden"}>${iconHtml("x")}</button>
 			</div>
 		</section>`;
@@ -245,14 +344,26 @@ export function mountCheckbar (ctx) {
 	const dcInput = () => mount.querySelector("[data-fk='ck-dc']");
 
 	function render () {
-		const hasParty = store.getCharacters().length > 0;
+		refreshWhy();
+		const hasParty = store.getPresentCharacters().length > 0;
 		mount.hidden = !hasParty;
-		if (!hasParty) { mount.replaceChildren(); return; }
+		if (!hasParty) { mount.replaceChildren(); phoneReadout.remove(); expanded = false; return; }
 		const sel = mount.querySelector("[data-fk='ck-key']");
 		// The option list is rebuilt only when it changes shape, so an open menu is not torn down by a re-render.
 		const sig = `${draft.kind}|${isTgttOn(S())}`;
 		if (sel && sel.dataset.ckSig !== sig) sel.replaceChildren();
-		morphHtml(mount, barHtml());
+		const check = table.getCheck();
+		const sum = check ? summaryHtml(evaluate(check), {tgtt: isTgttOn(S())})
+			: isM() ? empty("Enter the target's save bonus", "Target's save bonus", true) : empty("Set a DC to see everyone's odds", "Set a DC", true);
+		const readout = `<div class="sum__txt" id="pt-ck-sum" aria-live="polite" aria-atomic="true">${sum}</div>`;
+		// Keep one live region, in reading order between the roster and the glance band on phones.
+		if (!phone?.matches) phoneReadout.remove();
+		morphHtml(mount, barHtml(phone?.matches ? "" : readout));
+		if (phone?.matches) {
+			if (!phoneReadout.parentElement) table.el.after(phoneReadout);
+			phoneReadout.hidden = !check;
+			morphHtml(phoneReadout, readout);
+		}
 		const keySel = mount.querySelector("[data-fk='ck-key']");
 		if (keySel && keySel.value !== draft.key) keySel.value = draft.key;
 		const inp = dcInput();
@@ -306,8 +417,19 @@ export function mountCheckbar (ctx) {
 
 	/* ---------- Events ---------- */
 
+	const toggle = () => mount.querySelector("[data-fk='ck-toggle']");
+	const collapse = () => {
+		expanded = false;
+		render();
+		toggle()?.focus();
+	};
 	const onClick = (evt) => {
 		const t = evt.target;
+		if (t.closest("[data-fk='ck-toggle']")) {
+			if (expanded) collapse();
+			else { expanded = true; render(); }
+			return;
+		}
 		const kindBtn = t.closest("[data-ck-kind]");
 		if (kindBtn) { setKind(kindBtn.dataset.ckKind); return; }
 		const modeBtn = t.closest("[data-ck-mode]");
@@ -322,8 +444,7 @@ export function mountCheckbar (ctx) {
 		}
 		if (t.closest("[data-ck-clear]")) {
 			table.setCheck(null);
-			const inp = dcInput();
-			inp?.focus();
+			(phone?.matches && !expanded ? toggle() : dcInput())?.focus();
 		}
 	};
 
@@ -349,6 +470,20 @@ export function mountCheckbar (ctx) {
 		queueMicrotask(render);
 	};
 
+	const onKeyDown = (evt) => {
+		if (phone?.matches && evt.key === "Enter" && evt.target === dcInput()) {
+			evt.preventDefault();
+			collapse();
+		}
+	};
+	const onResize = () => {
+		expanded = !!mount.querySelector("fieldset:focus-within");
+		const restoreFocus = doc.activeElement === toggle();
+		render();
+		if (restoreFocus) dcInput()?.focus();
+	};
+	phone?.addEventListener?.("change", onResize);
+	mount.addEventListener("keydown", onKeyDown);
 	mount.addEventListener("click", onClick);
 	mount.addEventListener("change", onChange);
 	mount.addEventListener("input", onInput);
@@ -372,6 +507,7 @@ export function mountCheckbar (ctx) {
 	if (sync) onCheckChange(sync); else { syncDefaults(); render(); }
 
 	const focusDc = () => {
+		if (phone?.matches && !expanded && !mount.hidden) { expanded = true; render(); }
 		const inp = dcInput();
 		if (!inp || mount.hidden) return false;
 		inp.focus();
@@ -382,9 +518,21 @@ export function mountCheckbar (ctx) {
 	return {
 		focusDc,
 		getDraft: () => ({...draft}),
+		handleEscape: () => {
+			if (closeWhy()) return true;
+			if (!phone?.matches || !expanded || !mount.contains(doc.activeElement)) return false;
+			collapse();
+			return true;
+		},
 		/** `/` or `d`: jump to the DC (or the target's save bonus). */
 		handleKey: (evt) => (evt.key === "/" || evt.key === "d" || evt.key === "D" ? focusDc() : false),
 		destroy: () => {
+			closeWhy(false);
+			doc.removeEventListener("pointerdown", dismissWhy, true);
+			doc.removeEventListener("focusin", dismissWhy);
+			phone?.removeEventListener?.("change", onResize);
+			phoneReadout.remove();
+			mount.removeEventListener("keydown", onKeyDown);
 			mount.removeEventListener("click", onClick);
 			mount.removeEventListener("change", onChange);
 			mount.removeEventListener("input", onInput);

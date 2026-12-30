@@ -45,7 +45,7 @@ function setupRespec (classData = cls) {
 		getFeats: () => [feat, control],
 		getSpells: () => [],
 		filterByAllowedSources: values => values,
-		saveCharacter: jest.fn().mockResolvedValue(undefined),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 	const qb = Object.create(QuickBuild.prototype);

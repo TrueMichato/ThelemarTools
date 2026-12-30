@@ -13,6 +13,7 @@ const {e_, ee} = /** @type {*} */ (globalThis);
 
 class CharacterSheetRest {
 	static _UNDO_REST_BTN_ID = "charsheet-btn-undo-rest";
+	static _nextControlId = 0;
 	static _EFA_ARMOR_MODEL_NAMES = ["Dreadnaught", "Guardian", "Infiltrator"];
 	static _EFA_ARMOR_MODEL_PREVIEWS = {
 		Dreadnaught: "Force Demolisher (melee, Reach); Giant Stature",
@@ -39,49 +40,182 @@ class CharacterSheetRest {
 		document.getElementById("charsheet-btn-long-rest")?.addEventListener("click", () => this._showLongRestDialog());
 	}
 
-	_advanceCommittedRestTime (restType, identity) {
-		const receipt = this._state.advanceRestTime?.(restType, {identity});
-		if (receipt?.ok) return receipt;
-		if (this._page) this._page._lastRestSnapshot = null;
-		JqueryUtil.doToast({
-			type: "danger",
-			content: `Could not finish the ${restType} rest: ${receipt?.message || receipt?.code || "time advancement failed"}.`,
+	async _pOpenRestDialog (title) {
+		const opening = this._getRestContext();
+		const dialog = {isClosed: false, isCommitting: false};
+		const modal = await CharacterSheetModal.pGetShow({
+			title,
+			isMinHeight0: true,
+			isWidth100: true,
+			cbClose: () => { dialog.isClosed = true; },
 		});
-		return receipt || {ok: false, code: "rest-time-advance-unavailable"};
+		const close = accepted => {
+			if (dialog.isClosed) return;
+			dialog.isClosed = true;
+			modal.doClose(accepted);
+		};
+		const isCurrent = () => {
+			if (dialog.isClosed) return false;
+			if (this._matchesRestContext(opening)) return true;
+			close(false);
+			JqueryUtil.doToast({type: "warning", content: "The character changed. Reopen the rest on the intended character."});
+			return false;
+		};
+		const btnCancel = e_({
+			tag: "button",
+			clazz: "ve-btn ve-btn-default",
+			txt: "Cancel",
+			click: () => { if (!dialog.isCommitting) close(false); },
+		});
+		return {dialog, modalInner: modal.eleModalInner, btnCancel, close, isCurrent};
+	}
+
+	// Some legacy option readers reconcile equipment or companion summaries. Isolate
+	// their character data without cloning the site catalogs or migrating a save.
+	_getRestInspection () {
+		return Object.assign(Object.create(this._state), {
+			_data: MiscUtil.copyFast(this._state._data),
+			_isDetached: true,
+			_suppressAutomaticEquipment: true,
+		});
+	}
+
+	static _getRestRowName (row) {
+		switch (row.kind) {
+			case "slot": return `Level ${row.level} slots`;
+			case "pact": return `Pact slots (level ${row.level})`;
+			case "hitDie": return `Hit Dice (${row.id})`;
+			case "feat": return `${row.name || "Unnamed feat"} (feat)`;
+			case "innate": return `${row.name || "Unnamed spell"} (innate)`;
+			default: return row.name || "Unnamed counter";
+		}
+	}
+
+	static _getRestLine (row) {
+		const label = CharacterSheetRest._getRestRowName(row);
+		const balance = `${row.current}/${row.max}`;
+		if (row.status === "unresolved") {
+			if (row.reason === "unsupported-formula") return [label, `Unsupported formula: ${row.formula}`];
+			if (row.reason === "drain-expires") return [label, "Drain expires; check the new limit"];
+			return [label, "Recovery rule or balance unclear"];
+		}
+		if (row.status === "roll") return [label, `${balance} · Roll ${row.formula} on Finish (at most +${row.max - row.current})`];
+		if (row.status === "full") return [label, `Already full · ${balance}`];
+		if (row.status === "unchanged") {
+			const timing = {
+				short: "Short or long rest",
+				long: "Long rest",
+				restShort: "Short rest only",
+				restLong: "Long rest",
+				dawn: "Dawn or long rest",
+				dusk: "Dusk or long rest",
+				midnight: "Midnight or long rest",
+				round: "New round",
+				"no-slot-recovery": "Cannot regain slots",
+			};
+			return [label, `${balance} · ${timing[row.reason] || "No automatic refill"}`];
+		}
+		const change = `${row.current} → ${row.next}/${row.max}`;
+		if (row.status === "expires") return [label, `${change} · Extra slot expires`];
+		return [label, `${change} · +${row.change}`];
+	}
+
+	static _appendRestRows (parent, lines, {limit = 4, disclosure = null} = {}) {
+		if (!lines.length) return;
+		const list = rows => {
+			const ul = e_({tag: "ul", clazz: "charsheet__rest-lines"});
+			for (const [label, value] of rows) {
+				const li = e_({tag: "li", clazz: "charsheet__rest-line"});
+				li.append(e_({tag: "span", txt: label}), e_({tag: "strong", txt: value}));
+				ul.append(li);
+			}
+			return ul;
+		};
+		if (!disclosure) parent.append(list(lines.slice(0, limit)));
+		const more = disclosure ? lines : lines.slice(limit);
+		if (!more.length) return;
+		const details = e_({tag: "details", clazz: "charsheet__rest-details"});
+		details.append(e_({tag: "summary", txt: disclosure ? `${disclosure} (${more.length})` : `${more.length} more`}), list(more));
+		parent.append(details);
+	}
+
+	static _getRestPreview ({recovery, read, calc, hp, hitDice = []}) {
+		const preview = e_({tag: "div", clazz: "charsheet__rest-preview"});
+		const gains = [];
+		const rolls = [];
+		const checks = [];
+		const other = [];
+		const isLong = recovery.restType === "long";
+		if (isLong && hp.current < hp.max) gains.push(["HP", `${hp.current} → ${hp.max} · +${hp.max - hp.current}`]);
+		const slotChoice = !isLong && (calc.hasArcaneRecovery || calc.hasNaturalRecovery);
+		const slotBudget = calc.hasArcaneRecovery ? calc.arcaneRecoverySlotLevels : calc.naturalRecoverySlots;
+		const canChoose = slotChoice && !(read.getFeature(calc.hasArcaneRecovery ? "Arcane Recovery" : "Natural Recovery")?.uses?.current <= 0);
+		for (const row of [...hitDice, ...recovery.rows]) {
+			if (row.status === "unchanged" && row.kind === "slot" && canChoose && row.level <= Math.min(5, slotBudget)) continue;
+			if (!isLong && calc.hasSorcerousRestoration && row.kind === "resource" && row.name === "Sorcery Points" && row.status === "unchanged") continue;
+			const line = CharacterSheetRest._getRestLine(row);
+			if (row.status === "unresolved") checks.push(line);
+			else if (row.status === "roll") rolls.push(line);
+			else if (row.status === "fixed") gains.push(line);
+			else if (row.status === "expires") other.unshift(line);
+			else other.push(line);
+		}
+		const cannons = read.listEfaEldritchCannons?.().length || 0;
+		if (cannons) other.unshift([cannons === 1 ? "Eldritch Cannon" : "Eldritch Cannons", cannons === 1 ? "Expires" : `${cannons} expire`]);
+		if (isLong) {
+			for (const companion of CharacterSheetRest._getWildShapeCompanions(read)) {
+				other.unshift([companion.customName || companion.name, "Dismissed"]);
+			}
+		}
+		if (gains.length || rolls.length) {
+			preview.append(e_({tag: "h4", txt: "Will recover"}));
+			CharacterSheetRest._appendRestRows(preview, [...rolls, ...gains]);
+		}
+		if (checks.length) {
+			preview.append(e_({tag: "h4", txt: "Check manually"}));
+			CharacterSheetRest._appendRestRows(preview, checks, {limit: 2});
+		}
+		CharacterSheetRest._appendRestRows(preview, other, {disclosure: "Won’t recover / expires"});
+		return preview;
 	}
 
 	async _showShortRestDialog () {
-		const currentHp = this._state.getHp().current;
-		const maxHp = this._state.getHp().max;
-		const hitDice = this._state.getHitDice();
-		const availableHitDice = hitDice.filter(hd => hd.current > 0);
-		const companionHitDieTargets = (this._state.getCompanions?.() || []).filter(companion =>
+		const read = this._getRestInspection();
+		const hp = read.getHp();
+		const {current: currentHp, max: maxHp} = hp;
+		const hitDice = read.getHitDice();
+		const availableHitDice = CharacterSheetState.projectDialogHitDice(hitDice, "short").some(row => row.status === "choice");
+		const companionHitDieTargets = (read.getCompanions?.() || []).filter(companion =>
 			companion.featureGrant?.uid
 			&& companion.hitDice?.current > 0
 			&& companion.hp?.current > 0
 			&& companion.hp.current < companion.hp.max,
 		);
-		const conditions = this._state.getConditionNames?.() || [];
-		const isConcentrating = this._state.isConcentrating?.();
-		const concentration = this._state.getConcentration?.();
-		const calcEarly = this._state.getFeatureCalculations?.() || {};
-		const canReduceExhaustion = calcEarly.hasTireless && (this._state.getExhaustion?.() || 0) > 0;
+		const conditions = read.getConditionNames?.() || [];
+		const isConcentrating = read.isConcentrating?.();
+		const concentration = read.getConcentration?.();
+		const calc = read.getFeatureCalculations();
+		const canReduceExhaustion = calc.hasTireless && (read.getExhaustion?.() || 0) > 0;
+		const recovery = this._state.getRestRecovery("short");
+		if (!recovery.available) return JqueryUtil.doToast({type: "warning", content: "This character cannot take a short rest."});
 
 		// Memorize Spell (2024 Wizard) is usable on a Short Rest even at full HP, so
 		// it must keep the dialog from short-circuiting when there's a swap available.
-		const memorizeCandidates = calcEarly.hasMemorizeSpell
-			? CharacterSheetRest.getMemorizeSpellCandidates(this._state)
+		const memorizeCandidates = calc.hasMemorizeSpell
+			? CharacterSheetRest.getMemorizeSpellCandidates(read)
 			: null;
 		const canMemorizeSpell = !!(memorizeCandidates && memorizeCandidates.prepared.length && memorizeCandidates.spellbook.length);
-		const canRetuneEfaArmorModel = !!this._state.getEfaArmorerModel?.();
-		const activeEfaCannons = this._state.listEfaEldritchCannons?.() || [];
+		const canRetuneEfaArmorModel = !!read.getEfaArmorerModel?.();
+		const activeEfaCannons = read.listEfaEldritchCannons?.() || [];
 
 		if (currentHp >= maxHp
-			&& !availableHitDice.length
+			&& !availableHitDice
 			&& !companionHitDieTargets.length
 			&& !conditions.length
 			&& !isConcentrating
-			&& !(calcEarly.relentlessRageDc > 10)
+			&& !(calc.relentlessRageDc > 10)
+			&& !calc.hasArcaneRecovery && !calc.hasNaturalRecovery && !calc.hasSorcerousRestoration
+			&& !recovery.rows.some(row => ["fixed", "roll", "unresolved"].includes(row.status))
 			&& !canReduceExhaustion
 			&& !canMemorizeSpell
 			&& !canRetuneEfaArmorModel
@@ -90,18 +224,17 @@ class CharacterSheetRest {
 			return;
 		}
 
-		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
-			title: "😴 Short Rest",
-			isMinHeight0: true,
-			isWidth100: true,
-		});
+		const opened = await this._pOpenRestDialog("😴 Short Rest");
+		if (!opened.isCurrent()) return;
+		const {dialog, modalInner, btnCancel, close} = opened;
 
 		let totalHealing = 0;
 		// Track spent dice by type
 		const spentDice = {};
 		const pendingCompanionHitDice = [];
 
-		const eleTotalHealing = e_({tag: "span", clazz: "charsheet__rest-healing-value", txt: "0"});
+		const eleTotalHealing = e_({tag: "output", clazz: "charsheet__rest-healing-value", attrs: {"aria-live": "polite"}});
+		const preview = CharacterSheetRest._getRestPreview({recovery, read, calc, hp});
 
 		// Track which conditions to remove
 		const conditionsToRemove = new Set();
@@ -109,9 +242,11 @@ class CharacterSheetRest {
 
 		ee`<div class="charsheet__rest-modal">
 			<div class="charsheet__rest-intro">
-				<p class="mb-1">During a short rest (typically 1 hour), you can spend Hit Dice to recover hit points.</p>
-				<p class="mb-0">Current HP: <span class="charsheet__rest-current-hp">❤️ ${currentHp}/${maxHp}</span></p>
+				<strong>1 hour · ${currentHp}/${maxHp} HP</strong>
+				<span>Roll Hit Dice now. You spend them only when you finish.</span>
 			</div>
+			${preview}
+			<h4 class="charsheet__rest-choices">Your choices</h4>
 			
 			<div class="charsheet__rest-section">
 				<div class="charsheet__rest-section-title">🎲 Available Hit Dice</div>
@@ -127,10 +262,8 @@ class CharacterSheetRest {
 			` : ""}
 			
 			<div class="charsheet__rest-healing-display">
-				<span class="charsheet__rest-healing-icon">💚</span>
-				<span class="charsheet__rest-healing-label">Total Healing:</span>
+				<span class="charsheet__rest-healing-label">Healing on Finish</span>
 				${eleTotalHealing}
-				<span class="charsheet__rest-healing-label">HP</span>
 			</div>
 			
 			${conditions.length > 0 || isConcentrating ? `
@@ -153,7 +286,7 @@ class CharacterSheetRest {
 				cbConc.onChange(() => { shouldBreakConcentration = cbConc.checked; });
 				ee`<label class="charsheet__rest-option">
 					${cbConc}
-					<span>🔮 Break Concentration (${this._state.getConcentrationLabel?.() || concentration?.spellName || "unknown spell"})</span>
+					<span>🔮 Break Concentration (${read.getConcentrationLabel?.() || concentration?.spellName || "unknown spell"})</span>
 				</label>`.appendTo(condContainer);
 			}
 
@@ -177,12 +310,14 @@ class CharacterSheetRest {
 				let remaining = companion.hitDice.current;
 				let projectedHp = companion.hp.current;
 				const dieSides = Number(String(companion.hitDice.die || "d8").replace(/^d/i, "")) || 8;
-				const constitutionModifier = this._state.getCompanionAbilityMod(companion.id, "con");
+				const constitutionModifier = read.getCompanionAbilityMod(companion.id, "con");
 				const eleRemaining = e_({tag: "span", txt: `${remaining}`});
 				const eleProjectedHp = e_({tag: "span", txt: `${projectedHp}/${companion.hp.max} HP`});
+				const draft = e_({tag: "span", clazz: "charsheet__rest-die-draft", attrs: {role: "status"}});
 				const btn = e_({tag: "button", clazz: "ve-btn ve-btn-sm ve-btn-primary", txt: `🎲 Roll ${companion.hitDice.die || "d8"}`});
 
 				btn.onClick(() => {
+					if (dialog.isClosed || dialog.isCommitting) return;
 					if (remaining <= 0 || projectedHp >= companion.hp.max) return;
 					const roll = this._page.rollDice(1, dieSides);
 					const requested = Math.max(1, roll + constitutionModifier);
@@ -193,10 +328,7 @@ class CharacterSheetRest {
 					eleRemaining.txt(`${remaining}`);
 					eleProjectedHp.txt(`${projectedHp}/${companion.hp.max} HP`);
 					if (remaining <= 0 || projectedHp >= companion.hp.max) btn.disabled = true;
-					JqueryUtil.doToast({
-						type: "success",
-						content: `${companion.customName || companion.name}: ${companion.hitDice.die || "d8"} (${roll}) + CON (${constitutionModifier >= 0 ? "+" : ""}${constitutionModifier}) = ${actual} HP`,
-					});
+					draft.txt(`Rolled ${roll} · ${constitutionModifier >= 0 ? "+" : ""}${constitutionModifier} CON · +${actual} HP on Finish`);
 					this._page._rollHistory?.addRoll({
 						title: `${companion.customName || companion.name} Hit Die`,
 						total: actual,
@@ -211,6 +343,7 @@ class CharacterSheetRest {
 					</div>
 					<span class="charsheet__hit-die-remaining">${eleRemaining} / ${companion.hitDice.max} remaining • ${eleProjectedHp}</span>
 					${btn}
+					${draft}
 				</div>`.appendTo(companionHdContainer);
 			});
 		}
@@ -224,10 +357,12 @@ class CharacterSheetRest {
 				// Track remaining locally for display
 				let remaining = hd.current;
 				const eleRemaining = e_({tag: "span", txt: `${remaining}`});
+				const draft = e_({tag: "span", clazz: "charsheet__rest-die-draft", attrs: {role: "status"}});
 				const btn = e_({tag: "button", clazz: "ve-btn ve-btn-sm ve-btn-primary", txt: "🎲 Roll"});
 				if (hd.current <= 0) btn.disabled = true;
 
 				btn.onClick(() => {
+					if (dialog.isClosed || dialog.isCommitting) return;
 					if (remaining <= 0) {
 						JqueryUtil.doToast({type: "warning", content: "No hit dice remaining!"});
 						return;
@@ -249,10 +384,7 @@ class CharacterSheetRest {
 
 					if (remaining <= 0) btn.disabled = true;
 
-					JqueryUtil.doToast({
-						type: "success",
-						content: `🎲 Rolled d${hd.die} (${roll}) + CON (${conMod >= 0 ? "+" : ""}${conMod}) = ${healing} HP`,
-					});
+					draft.txt(`Last roll: ${roll} · ${conMod >= 0 ? "+" : ""}${conMod} CON · ${healing} healing before the HP cap`);
 
 					this._page._rollHistory?.addRoll({title: `Hit Die: ${hd.className}`, total: healing, breakdown: `d${hd.die} (${roll}) + CON (${conMod >= 0 ? "+" : ""}${conMod})`});
 				});
@@ -264,6 +396,7 @@ class CharacterSheetRest {
 					</div>
 					<span class="charsheet__hit-die-remaining">${eleRemaining} / ${hd.max} remaining</span>
 					${btn}
+					${draft}
 				</div>`.appendTo(hdContainer);
 			});
 		}
@@ -272,7 +405,7 @@ class CharacterSheetRest {
 		// Applied here rather than in `useHitDie()`, which this modal deliberately never calls
 		// (see the confirm handler). Wiring it there would leave the only path a player
 		// actually uses untouched.
-		const restBonuses = this._state.getShortRestHealingBonuses?.() || [];
+		const restBonuses = read.getShortRestHealingBonuses?.() || [];
 		const suppressedBonuses = new Set();
 		let eleBonusRows = [];
 
@@ -284,7 +417,8 @@ class CharacterSheetRest {
 		const refreshHealingTotal = () => {
 			const hasSpent = Object.keys(spentDice).length > 0;
 			const {total} = CharacterSheetRest.computeRestBonusHealing({bonuses: restBonuses, suppressedNames: suppressedBonuses, hasSpentHitDice: hasSpent});
-			eleTotalHealing.txt(`${totalHealing + total}`);
+			const gain = Math.max(0, Math.min(maxHp - currentHp, totalHealing + total));
+			eleTotalHealing.txt(`+${gain} HP · ${currentHp} → ${currentHp + gain}${gain < totalHealing + total ? " (capped)" : ""}`);
 			eleBonusRows.forEach(({bonus, eleState, cb}) => {
 				if (!cb.checked) return void eleState.txt("suppressed");
 				if (bonus.requiresHitDice && !hasSpent) return void eleState.txt("spend a Hit Die");
@@ -292,11 +426,7 @@ class CharacterSheetRest {
 			});
 		};
 
-		// Footer buttons
-		const btnCancel = e_({tag: "button", clazz: "ve-btn ve-btn-default", txt: "Cancel", click: () => doClose(false)});
-
 		// --- Spell Slot Recovery Features (Arcane Recovery / Natural Recovery) ---
-		const calc = this._state.getFeatureCalculations();
 		let hasSlotRecovery = calc.hasArcaneRecovery || calc.hasNaturalRecovery;
 		let slotRecoverySelections = {}; // {level: amount}
 		let slotRecoveryMaxLevels = 0;
@@ -351,8 +481,8 @@ class CharacterSheetRest {
 
 					slotRecoverySelections[lvl] = 0;
 					const eleCount = e_({tag: "span", txt: "0"});
-					const btnAdd = e_({tag: "button", clazz: "ve-btn ve-btn-xs ve-btn-primary", txt: "+"});
-					const btnRemove = e_({tag: "button", clazz: "ve-btn ve-btn-xs ve-btn-default", txt: "−"});
+					const btnAdd = e_({tag: "button", clazz: "ve-btn ve-btn-xs ve-btn-primary", txt: "+", attrs: {"aria-label": `Recover another level ${lvl} slot`}});
+					const btnRemove = e_({tag: "button", clazz: "ve-btn ve-btn-xs ve-btn-default", txt: "−", attrs: {"aria-label": `Recover one fewer level ${lvl} slot`}});
 					btnRemove.disabled = true;
 
 					const updateTotal = () => {
@@ -390,9 +520,9 @@ class CharacterSheetRest {
 		// --- Sorcerous Restoration display ---
 		const hasSorcRestore = calc.hasSorcerousRestoration;
 		if (hasSorcRestore) {
-			const sp = this._state.getSorceryPoints();
+			const sp = recovery.rows.find(row => row.kind === "resource" && row.name === "Sorcery Points" && row.status !== "unresolved");
 			const restoreAmt = calc.sorcerousRestorationAmount || 0;
-			const willRecover = Math.min(restoreAmt, sp.max - sp.current);
+			const willRecover = sp ? Math.min(restoreAmt, sp.max - sp.current) : 0;
 			if (willRecover > 0) {
 				const sorcSection = ee`<div class="charsheet__rest-section">
 					<div class="charsheet__rest-section-title">⚡ Sorcerous Restoration</div>
@@ -405,7 +535,7 @@ class CharacterSheetRest {
 		}
 
 		// --- Hunter's Prey swap control ---
-		const huntersPreySwap = this._buildHuntersPreySwapSection();
+		const huntersPreySwap = this._buildHuntersPreySwapSection(read);
 		if (huntersPreySwap) {
 			const hpTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (hpTarget?.parentNode) hpTarget.parentNode.insertBefore(huntersPreySwap.section, hpTarget);
@@ -420,7 +550,7 @@ class CharacterSheetRest {
 		}
 
 		// --- Tireless exhaustion reduction (TGTT Ranger) ---
-		const tirelessExhaustion = this._buildTirelessExhaustionSection();
+		const tirelessExhaustion = this._buildTirelessExhaustionSection(calc);
 		if (tirelessExhaustion) {
 			const teTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (teTarget?.parentNode) teTarget.parentNode.insertBefore(tirelessExhaustion.section, teTarget);
@@ -428,7 +558,7 @@ class CharacterSheetRest {
 		}
 
 		// --- Memorize Spell swap control (2024 Wizard) ---
-		const memorizeSpell = this._buildMemorizeSpellSection();
+		const memorizeSpell = this._buildMemorizeSpellSection(memorizeCandidates);
 		if (memorizeSpell) {
 			const msTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (msTarget?.parentNode) msTarget.parentNode.insertBefore(memorizeSpell.section, msTarget);
@@ -448,22 +578,13 @@ class CharacterSheetRest {
 		}
 		refreshHealingTotal();
 
+		const context = this._getRestContext();
 		const btnConfirm = e_({tag: "button", clazz: "ve-btn ve-btn-primary", txt: "✓ Finish Short Rest"});
 		btnConfirm.onClick(async () => {
-			// Snapshot the full pre-rest state so this rest can be undone (BUG 8).
-			// Captured BEFORE any mutation below; transient and never persisted.
-			const previousRestSnapshot = this._page?._lastRestSnapshot || null;
-			const restSnapshot = this._captureRestSnapshot("short");
-			if (!restSnapshot?.json) {
-				this._page._lastRestSnapshot = previousRestSnapshot;
-				JqueryUtil.doToast({
-					type: "danger",
-					content: "The Short Rest could not start because the current character state could not be protected for rollback. No changes were made.",
-				});
-				return;
-			}
-			btnConfirm.disabled = true;
-			try {
+			if (dialog.isCommitting || dialog.isClosed) return;
+			dialog.isCommitting = true;
+			btnCancel.disabled = btnConfirm.disabled = true;
+			const apply = () => {
 				const timeReceipt = this._state.advanceRestTime?.("short", {
 					identity: "CharacterSheetRest.finishShortRest",
 				});
@@ -502,20 +623,18 @@ class CharacterSheetRest {
 
 				// Material rest bonuses land AFTER the dice healing and are reported separately,
 				// so the log distinguishes "you rolled well" from "the pearl paid out".
-				const bonusHealing = this._applyRestBonusHealing({
+				const afterSave = [];
+				this._applyRestBonusHealing({
 					bonuses: restBonuses,
 					suppressedNames: suppressedBonuses,
 					hasSpentHitDice: Object.keys(spentDice).length > 0,
+					afterSave,
 				});
 
-				this._restoreResources("short");
+				const items = this._restoreResources("short");
 				this._state.restoreSignatureSpells?.();
 
-				// Restore Warlock pact slots on short rest
-				const pactSlots = this._state.getPactSlots();
-				if (pactSlots && pactSlots.max > 0) {
-					this._state.setPactSlotsCurrent(pactSlots.max);
-				}
+				this._state.recoverRestSlots("short");
 
 				// Remove selected conditions
 				conditionsToRemove.forEach(condition => {
@@ -545,7 +664,7 @@ class CharacterSheetRest {
 				}
 
 				// Sorcerous Restoration is auto-applied via onShortRest → applySorcerousRestoration
-				const spRecovered = this._state.applySorcerousRestoration();
+				this._state.applySorcerousRestoration();
 
 				// Apply Hunter's Prey option swap, if changed
 				huntersPreySwap?.apply();
@@ -560,19 +679,9 @@ class CharacterSheetRest {
 				const armorModelOutcome = armorModelSwitch?.apply() || null;
 				const armorModelFeedback = CharacterSheetRest.getEfaArmorModelRestFeedback(armorModelOutcome);
 
-				const saveResult = this._page._saveCurrentCharacter
-					? await this._page._saveCurrentCharacter({isReturnStatus: true})
-					: await this._page.saveCharacter?.();
-				if (saveResult === false) throw new Error("The Short Rest could not be saved.");
-				this._page.renderCharacter();
-				doClose(true);
-
-				let message = `😴 Short rest complete!`;
-				if (totalHealing > 0) message += ` Recovered ${totalHealing} HP.`;
+				let message = "";
 				if (companionHealing > 0) message += ` Companions recovered ${companionHealing} HP.`;
-				if (bonusHealing > 0) message += ` Materials added ${bonusHealing} HP.`;
 				if (slotsRecovered > 0) message += ` Recovered ${slotsRecovered} spell slot(s) via ${slotRecoveryFeatureName}.`;
-				if (spRecovered > 0) message += ` Recovered ${spRecovered} sorcery point(s).`;
 				if (conditionsToRemove.size > 0) message += ` Removed ${conditionsToRemove.size} condition(s).`;
 				if (shouldBreakConcentration) message += ` Broke concentration.`;
 				if (tirelessReduced > 0) message += ` Tireless reduced exhaustion by ${tirelessReduced}.`;
@@ -580,45 +689,17 @@ class CharacterSheetRest {
 				message += armorModelFeedback.successSuffix;
 				if (efaCannonExpiry?.count) message += ` ${efaCannonExpiry.count} Eldritch Cannon${efaCannonExpiry.count === 1 ? "" : "s"} expired.`;
 
-				JqueryUtil.doToast({
-					type: "success",
-					content: message,
-				});
-				if (armorModelFeedback.warning) {
-					JqueryUtil.doToast({
-						type: "warning",
-						content: armorModelFeedback.warning,
-					});
-				}
-
-				// Offer a persistent undo for this rest (BUG 8).
-				this._showUndoRestAffordance("short");
-
-				this._page.getMaterialsModule?.()?.notifyOverloadedItemsOnRest("short");
-				this._page.getMaterialsModule?.()?.offerShortRestRepairs();
-			} catch (error) {
-				if (restSnapshot?.json) this._state.loadFromJson(restSnapshot.json);
-				if (this._page) this._page._lastRestSnapshot = previousRestSnapshot;
-				if (previousRestSnapshot) this._showUndoRestAffordance(previousRestSnapshot.restType);
-				else this._removeUndoRestAffordance();
-				let isRollbackPersisted = true;
-				try {
-					const rollbackSaveResult = this._page._saveCurrentCharacter
-						? await this._page._saveCurrentCharacter({isReturnStatus: true})
-						: await this._page.saveCharacter?.();
-					isRollbackPersisted = rollbackSaveResult !== false;
-				} catch {
-					isRollbackPersisted = false;
-				}
-				this._page.renderCharacter?.();
-				btnConfirm.disabled = false;
-				JqueryUtil.doToast({
-					type: "danger",
-					content: isRollbackPersisted
-						? `${error?.message || "The Short Rest could not be completed."} No changes were kept.`
-						: `${error?.message || "The Short Rest could not be completed."} The sheet was restored, but that rollback could not be saved; save the character manually before leaving.`,
-				});
+				return {ok: true, message, warning: armorModelFeedback.warning, items, afterSave};
+			};
+			const result = await this._pCommitRest({restType: "short", context, dialog, apply});
+			if (!result.ok) {
+				if (result.stale) close(false);
+				dialog.isCommitting = false;
+				btnCancel.disabled = btnConfirm.disabled = false;
+				return;
 			}
+			close(true);
+			if (this._isRestOwnerCurrent(context)) this._showRestResult(result, {hp, hitDice, recovery});
 		});
 
 		ee`<div class="charsheet__modal-footer">
@@ -657,18 +738,25 @@ class CharacterSheetRest {
 	 * a player who sees a single combined number cannot tell a lucky die from a material
 	 * paying out, and the toast plus roll-history entry are what make the pearl legible.
 	 *
-	 * @param {{bonuses?: *[], suppressedNames?: Set<string>, hasSpentHitDice?: boolean}} opts
+	 * @param {{bonuses?: *[], suppressedNames?: Set<string>, hasSpentHitDice?: boolean, afterSave?: Function[]}} opts
 	 * @returns {number} Hit points actually added.
 	 */
 	_applyRestBonusHealing (opts) {
 		const {total, applied} = CharacterSheetRest.computeRestBonusHealing(opts);
 		if (total <= 0) return 0;
 
+		const hp = this._state.getHp().current;
 		this._state.heal(total);
+		const gained = this._state.getHp().current - hp;
+		if (!gained) return 0;
 		const names = applied.map(it => it.name).join(", ");
-		JqueryUtil.doToast({type: "success", content: `💠 ${names}: +${total} HP`});
-		this._page._rollHistory?.addRoll({title: `Short Rest: ${names}`, total, breakdown: "material rest bonus"});
-		return total;
+		const report = () => {
+			JqueryUtil.doToast({type: "success", content: `💠 ${CharacterSheetClassUtils.escapeHtml(names)}: +${gained} HP`});
+			this._page._rollHistory?.addRoll({title: `Short Rest: ${names}`, total: gained, breakdown: "material rest bonus"});
+		};
+		if (opts.afterSave) opts.afterSave.push(report);
+		else report();
+		return gained;
 	}
 
 	/**
@@ -755,11 +843,12 @@ class CharacterSheetRest {
 	 * Returns null when the feature is absent or there is nothing to swap.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildMemorizeSpellSection () {
-		const calc = this._state.getFeatureCalculations?.() || {};
-		if (!calc.hasMemorizeSpell) return null;
-
-		const {prepared, spellbook} = CharacterSheetRest.getMemorizeSpellCandidates(this._state);
+	_buildMemorizeSpellSection (candidates) {
+		if (candidates === undefined && this._state.getFeatureCalculations().hasMemorizeSpell) {
+			candidates = CharacterSheetRest.getMemorizeSpellCandidates(this._state);
+		}
+		if (!candidates) return null;
+		const {prepared, spellbook} = candidates;
 		if (!prepared.length || !spellbook.length) return null;
 
 		const selOut = e_({tag: "select", clazz: "form-control input-sm charsheet__memorize-spell-out"});
@@ -803,7 +892,12 @@ class CharacterSheetRest {
 	}
 
 	prepareEfaExperimentalElixirLongRestDraft (opts = {}) {
-		return this._state.prepareEfaExperimentalElixirLongRestDraft(opts);
+		const prepared = this._state.prepareEfaExperimentalElixirLongRestDraft(opts);
+		if (prepared.ok) {
+			this._elixirDrafts ||= new WeakMap();
+			this._elixirDrafts.set(prepared.draft, this._getRestContext());
+		}
+		return prepared;
 	}
 
 	_createEfaExperimentalElixirLongRestSection ({onChange = null} = {}) {
@@ -814,7 +908,7 @@ class CharacterSheetRest {
 		const hasSupplies = suppliesRows.length > 0;
 		const existingCount = this._state.getEfaExperimentalElixirRows?.().length || 0;
 		const classLevel = this._state._getEfaAlchemistClassEntry?.()?.level || 0;
-		const radioName = `efa-elixir-rest-${CryptUtil.uid()}`;
+		const radioName = `efa-elixir-rest-${++CharacterSheetRest._nextControlId}`;
 		const section = e_({outer: `<section class="charsheet__rest-section charsheet__efa-elixir-rest" aria-labelledby="${radioName}-title">
 			<div class="charsheet__rest-section-title" id="${radioName}-title">Experimental Elixir</div>
 			<p class="mb-2">Finishing this rest expires ${existingCount} supported vial${existingCount === 1 ? "" : "s"} from the prior batch and replaces them with this choice.</p>
@@ -938,7 +1032,7 @@ class CharacterSheetRest {
 		};
 	}
 
-	_commitLongRestTransaction ({
+	async _commitLongRestTransaction ({
 		restOptions = {},
 		experimentalElixirDraft = null,
 		applyModalChoices = null,
@@ -950,129 +1044,64 @@ class CharacterSheetRest {
 			return {...validatedElixir, committed: false, restCommitted: false};
 		}
 
-		const snapshot = this._captureRestSnapshot("long");
-		if (!snapshot) {
-			return {
-				ok: false,
-				committed: false,
-				restCommitted: false,
-				code: "long-rest-snapshot-failed",
-			};
-		}
-
-		try {
+		const context = this._elixirDrafts?.get(experimentalElixirDraft) || this._getRestContext();
+		const apply = () => {
 			const restResult = this._state.onLongRest(restOptions) || {};
+			if (restResult.ok === false) return restResult;
 			const modalChoices = applyModalChoices?.() || {ok: true};
-			if (modalChoices.ok === false) {
-				this._state.loadFromJson(snapshot.json);
-				if (this._page) this._page._lastRestSnapshot = null;
-				return {
-					...modalChoices,
-					committed: false,
-					restCommitted: false,
-					rolledBack: true,
-				};
-			}
+			if (modalChoices.ok === false) return modalChoices;
 
 			const experimentalElixir = validatedElixir
 				? this._state.commitEfaExperimentalElixirLongRestDraft(validatedElixir.draft)
 				: null;
-			if (experimentalElixir && !experimentalElixir.ok) {
-				this._state.loadFromJson(snapshot.json);
-				if (this._page) this._page._lastRestSnapshot = null;
-				return {
-					...experimentalElixir,
-					committed: false,
-					restCommitted: false,
-					rolledBack: true,
-				};
-			}
-
-			this._page?.saveCharacter?.();
-			this._page?.renderCharacter?.();
-			return {
-				ok: true,
-				committed: true,
-				restCommitted: true,
-				restType: "long",
-				restResult,
-				modalChoices,
-				experimentalElixir,
-			};
-		} catch (error) {
-			this._state.loadFromJson(snapshot.json);
-			if (this._page) this._page._lastRestSnapshot = null;
-			return {
-				ok: false,
-				committed: false,
-				restCommitted: false,
-				code: "long-rest-commit-failed",
-				error: error?.message || "Unable to commit Long Rest.",
-				rolledBack: true,
-			};
-		}
+			if (experimentalElixir && !experimentalElixir.ok) return experimentalElixir;
+			return {ok: true, restResult, modalChoices, experimentalElixir};
+		};
+		return this._pCommitRest({restType: "long", context, apply});
 	}
 
-	commitEfaExperimentalElixirLongRestDraft ({
+	async commitEfaExperimentalElixirLongRestDraft ({
 		draft,
 		cancelled = false,
 		restOptions = {},
 	} = {}) {
-		if (cancelled) {
+		if (cancelled || !this._elixirDrafts?.has(draft)) {
+			if (cancelled) this._elixirDrafts?.delete(draft);
 			return {
 				ok: false,
 				committed: false,
 				restCommitted: false,
-				code: "long-rest-cancelled",
+				code: cancelled ? "long-rest-cancelled" : "invalid-efa-experimental-elixir-rest-draft",
 			};
 		}
 
-		return this._commitLongRestTransaction({
+		const result = await this._commitLongRestTransaction({
 			restOptions,
 			experimentalElixirDraft: draft,
 		});
+		if (result.restCommitted || result.stale) this._elixirDrafts.delete(draft);
+		return result;
 	}
 
 	async _showLongRestDialog ({focusAdventurersAtlas = false, focusSimulacrum = null} = {}) {
-		const ownerState = this._state;
-		const ownerId = ownerState.getId?.();
-		const selectedCharacterId = this._page._currentCharacterId;
-		const loadGeneration = this._page._characterLoadGeneration;
-		const isCurrentOwner = () => this._state === ownerState
-			&& this._page.getState() === ownerState
-			&& ownerState.getId?.() === ownerId
-			&& this._page._currentCharacterId === selectedCharacterId
-			&& this._page._characterLoadGeneration === loadGeneration;
-		let isCommitting = false;
-		let isClosed = false;
-		const currentHp = this._state.getHp().current;
-		const maxHp = this._state.getHp().max;
-		const hitDice = this._state.getHitDice();
-		const totalMaxHd = hitDice.reduce((sum, hd) => sum + hd.max, 0);
-		const totalCurrentHd = hitDice.reduce((sum, hd) => sum + hd.current, 0);
-		const currentExhaustion = this._state.getExhaustion();
-		const newHdTotal = Math.min(totalMaxHd, totalCurrentHd + Math.max(1, Math.floor(totalMaxHd / 2)));
-		const conditions = this._state.getConditionNames?.() || [];
-		const isConcentrating = this._state.isConcentrating?.();
-		const concentration = this._state.getConcentration?.();
+		const read = this._getRestInspection();
+		const hp = read.getHp();
+		const {current: currentHp, max: maxHp} = hp;
+		const hitDice = read.getHitDice();
+		const currentExhaustion = read.getExhaustion();
+		const recoveredHitDice = CharacterSheetState.projectDialogHitDice(hitDice, "long");
+		const conditions = read.getConditionNames?.() || [];
+		const isConcentrating = read.isConcentrating?.();
+		const concentration = read.getConcentration?.();
+		const calc = read.getFeatureCalculations();
 
-		// Items whose recharge period is satisfied by a long rest — surfaced so the
-		// player knows what will refresh (dice-based ones are rolled on apply).
-		const rechargingItems = (this._state.getItems() || [])
-			.filter(it => CharacterSheetState.itemRechargesOnRest(it, "long") && (it.chargesCurrent ?? it.charges) < it.charges)
-			.map(it => ({name: it.name, formula: CharacterSheetState.getItemRechargeFormula(it)}));
+		const recovery = this._state.getRestRecovery("long");
+		if (!recovery.available) return JqueryUtil.doToast({type: "warning", content: "This character cannot take a long rest."});
+		const preview = CharacterSheetRest._getRestPreview({recovery, read, calc, hp, hitDice: recoveredHitDice});
 
-		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
-			title: "🌙 Long Rest",
-			isMinHeight0: true,
-			isWidth100: true,
-			cbClose: () => { isClosed = true; },
-		});
-		if (!isCurrentOwner()) {
-			doClose(false);
-			JqueryUtil.doToast({type: "warning", content: "The character changed. Open Long Rest again on the intended character."});
-			return;
-		}
+		const opened = await this._pOpenRestDialog("🌙 Long Rest");
+		if (!opened.isCurrent()) return;
+		const {dialog, modalInner, btnCancel, close} = opened;
 
 		const cbResetTempHp = e_({tag: "input", type: "checkbox"});
 		cbResetTempHp.checked = true;
@@ -1089,75 +1118,24 @@ class CharacterSheetRest {
 		// Track which conditions to remove
 		const conditionsToRemove = new Set(conditions); // All checked by default for long rest
 		const conditionCheckboxes = [];
+		const hasOptions = hp.temp > 0 || currentExhaustion > 0 || hasAbilityDamage;
 
 		ee`<div class="charsheet__rest-modal">
 			<div class="charsheet__rest-intro">
-				<p class="mb-0">A long rest (typically 8 hours) restores all hit points and recovers spent Hit Dice.</p>
+				<strong>8 hours · ${currentHp}/${maxHp} HP</strong>
+				<span>Recover half your Hit Dice of each type, rounded down, at least one per type.</span>
 			</div>
-			
-			<div class="charsheet__rest-section">
-				<div class="charsheet__rest-section-title">📊 Recovery Summary</div>
-				<ul class="charsheet__rest-recovery-list">
-					<li class="charsheet__rest-recovery-item">
-						<span class="charsheet__rest-recovery-label">❤️ Hit Points</span>
-						<div class="charsheet__rest-recovery-values">
-							<span class="charsheet__rest-recovery-old">${currentHp}</span>
-							<span class="charsheet__rest-recovery-arrow">→</span>
-							<span class="charsheet__rest-recovery-new">${maxHp}</span>
-							<span class="ve-muted">(full)</span>
-						</div>
-					</li>
-					<li class="charsheet__rest-recovery-item">
-						<span class="charsheet__rest-recovery-label">🎲 Hit Dice</span>
-						<div class="charsheet__rest-recovery-values">
-							<span class="charsheet__rest-recovery-old">${totalCurrentHd}/${totalMaxHd}</span>
-							<span class="charsheet__rest-recovery-arrow">→</span>
-							<span class="charsheet__rest-recovery-new">${newHdTotal}/${totalMaxHd}</span>
-						</div>
-					</li>
-					<li class="charsheet__rest-recovery-item">
-						<span class="charsheet__rest-recovery-label">✨ Spell Slots</span>
-						<div class="charsheet__rest-recovery-values">
-							<span class="charsheet__rest-recovery-new">All recovered</span>
-						</div>
-					</li>
-					<li class="charsheet__rest-recovery-item">
-						<span class="charsheet__rest-recovery-label">⚡ Class Resources</span>
-						<div class="charsheet__rest-recovery-values">
-							<span class="charsheet__rest-recovery-new">All recovered</span>
-						</div>
-					</li>
-					${rechargingItems.length ? `
-					<li class="charsheet__rest-recovery-item">
-						<span class="charsheet__rest-recovery-label">🔋 Item Recharges</span>
-						<div class="charsheet__rest-recovery-values">
-							<span class="charsheet__rest-recovery-new">${rechargingItems.map(it => `${it.name} (${it.formula})`).join(", ")}</span>
-						</div>
-					</li>
-					` : ""}
-					${currentExhaustion > 0 ? `
-					<li class="charsheet__rest-recovery-item">
-						<span class="charsheet__rest-recovery-label">😫 Exhaustion</span>
-						<div class="charsheet__rest-recovery-values">
-							<span class="charsheet__rest-recovery-old">${currentExhaustion}</span>
-							<span class="charsheet__rest-recovery-arrow">→</span>
-							<span class="charsheet__rest-recovery-new">${currentExhaustion - 1}</span>
-						</div>
-					</li>
-					` : ""}
-				</ul>
-			</div>
-			
-			<div class="charsheet__rest-section">
-				<div class="charsheet__rest-section-title">⚙️ Options</div>
+			${preview}
+			${hasOptions || conditions.length || isConcentrating ? `<h4 class="charsheet__rest-choices">Your choices</h4>` : ""}
+			<div class="charsheet__rest-section ${hasOptions ? "" : "ve-hidden"}">
 				<div class="charsheet__rest-options" id="long-rest-options-container">
-					<label class="charsheet__rest-option">
+					<label class="charsheet__rest-option ${hp.temp ? "" : "ve-hidden"}">
 						${cbResetTempHp}
-						<span>Reset temporary HP to 0</span>
+						<span>Clear temporary HP (${hp.temp} → 0)</span>
 					</label>
-					<label class="charsheet__rest-option ${currentExhaustion === 0 ? "charsheet__rest-option--disabled" : ""}">
+					<label class="charsheet__rest-option ${currentExhaustion ? "" : "ve-hidden"}">
 						${cbClearExhaustion}
-						<span>Reduce exhaustion by 1 level ${currentExhaustion === 0 ? "(none to reduce)" : ""}</span>
+						<span>Reduce exhaustion by 1 level (${currentExhaustion} → ${Math.max(0, currentExhaustion - 1)})</span>
 					</label>
 				</div>
 			</div>
@@ -1191,7 +1169,7 @@ class CharacterSheetRest {
 			if (isConcentrating) {
 				ee`<label class="charsheet__rest-option">
 					${cbBreakConcentration}
-					<span>🔮 Break Concentration (${this._state.getConcentrationLabel?.() || concentration?.spellName || "unknown spell"})</span>
+					<span>🔮 Break Concentration (${read.getConcentrationLabel?.() || concentration?.spellName || "unknown spell"})</span>
 				</label>`.appendTo(condContainer);
 			}
 
@@ -1211,27 +1189,15 @@ class CharacterSheetRest {
 			});
 		}
 
-		// Footer buttons
-		const btnCancel = e_({
-			tag: "button",
-			clazz: "ve-btn ve-btn-default",
-			txt: "Cancel",
-			click: () => {
-				if (isCommitting) return;
-				isClosed = true;
-				doClose(false);
-			},
-		});
-
 		// --- Hunter's Prey swap control ---
-		const huntersPreySwap = this._buildHuntersPreySwapSection();
+		const huntersPreySwap = this._buildHuntersPreySwapSection(read);
 		if (huntersPreySwap) {
 			const hpTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (hpTarget?.parentNode) hpTarget.parentNode.insertBefore(huntersPreySwap.section, hpTarget);
 			else modalInner.append(huntersPreySwap.section);
 		}
 
-		const arcaneFirearmChoice = this._buildEfaArcaneFirearmLongRestSection();
+		const arcaneFirearmChoice = this._buildEfaArcaneFirearmLongRestSection(read);
 		if (arcaneFirearmChoice) {
 			const afTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (afTarget?.parentNode) afTarget.parentNode.insertBefore(arcaneFirearmChoice.section, afTarget);
@@ -1239,7 +1205,7 @@ class CharacterSheetRest {
 		}
 
 		// --- Primal Focus mode selector (TGTT Ranger) ---
-		const primalFocusSelect = this._buildPrimalFocusModeSection();
+		const primalFocusSelect = this._buildPrimalFocusModeSection(read);
 		if (primalFocusSelect) {
 			const pfTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (pfTarget?.parentNode) pfTarget.parentNode.insertBefore(primalFocusSelect.section, pfTarget);
@@ -1261,7 +1227,7 @@ class CharacterSheetRest {
 		}
 
 		// --- Forked Tongue language swap (Illrigger) ---
-		const forkedTongueSwap = this._buildForkedTongueLanguageSwapSection();
+		const forkedTongueSwap = this._buildForkedTongueLanguageSwapSection(read, calc);
 		if (forkedTongueSwap) {
 			const ftTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (ftTarget?.parentNode) ftTarget.parentNode.insertBefore(forkedTongueSwap.section, ftTarget);
@@ -1269,7 +1235,7 @@ class CharacterSheetRest {
 		}
 
 		// --- Terrorizing Force damage-type re-choice (Illrigger L11) ---
-		const terrorizingForceChoice = this._buildTerrorizingForceDamageTypeSection();
+		const terrorizingForceChoice = this._buildTerrorizingForceDamageTypeSection(calc);
 		if (terrorizingForceChoice) {
 			const tfTarget = modalInner.querySelector(".charsheet__modal-footer") || btnCancel.parentNode;
 			if (tfTarget?.parentNode) tfTarget.parentNode.insertBefore(terrorizingForceChoice.section, tfTarget);
@@ -1284,22 +1250,22 @@ class CharacterSheetRest {
 		if (adventurersAtlas) modalInner.append(adventurersAtlas.section);
 		const replicateMagicItemProduction = this._buildEfaReplicateMagicItemProductionSection();
 		if (replicateMagicItemProduction) modalInner.append(replicateMagicItemProduction.section);
-		const spellStoringItemChoice = this._buildEfaSpellStoringItemSection();
+		const spellStoringItemChoice = this._buildEfaSpellStoringItemSection(read);
 		if (spellStoringItemChoice) modalInner.append(spellStoringItemChoice.section);
-		const steelDefenderReplacement = this._buildEfaSteelDefenderReplacementSection();
+		const steelDefenderReplacement = this._buildEfaSteelDefenderReplacementSection(read);
 		if (steelDefenderReplacement) modalInner.append(steelDefenderReplacement.section);
 		let syncValidity = () => {};
 		const experimentalElixir = this._createEfaExperimentalElixirLongRestSection({
 			onChange: () => syncValidity(),
 		});
 		if (experimentalElixir) modalInner.append(experimentalElixir.element);
-		const simulacrumRepairs = this._buildSimulacrumLongRestRepairSection({onChange: () => syncValidity()});
+		const simulacrumRepairs = this._buildSimulacrumLongRestRepairSection({read, onChange: () => syncValidity()});
 		if (simulacrumRepairs) modalInner.append(simulacrumRepairs.section);
 
 		const btnConfirm = e_({tag: "button", clazz: "ve-btn ve-btn-primary", txt: "🌙 Finish Long Rest"});
 		syncValidity = () => {
 			btnConfirm.disabled = !!(
-				isCommitting || isClosed
+				dialog.isCommitting || dialog.isClosed
 				|| (temporalMasteryAge && !temporalMasteryAge.isValid())
 				|| (adventurersAtlas && !adventurersAtlas.isValid())
 				|| (experimentalElixir && !experimentalElixir.isValid())
@@ -1309,10 +1275,12 @@ class CharacterSheetRest {
 		temporalMasteryAge?.onChange(syncValidity);
 		adventurersAtlas?.onChange(syncValidity);
 		syncValidity();
+		const context = this._getRestContext();
 		btnConfirm.onClick(async () => {
-			if (isCommitting || isClosed) return;
-			if (!isCurrentOwner()) {
-				JqueryUtil.doToast({type: "warning", content: "The character changed. Open Long Rest again on the intended character."});
+			if (dialog.isCommitting || dialog.isClosed) return;
+			if (!this._isRestOwnerCurrent(context)) {
+				close(false);
+				JqueryUtil.doToast({type: "warning", content: "The character changed. Reopen Long Rest on the intended character."});
 				return;
 			}
 			if (simulacrumRepairs && !simulacrumRepairs.isValid()) {
@@ -1330,24 +1298,11 @@ class CharacterSheetRest {
 				experimentalElixir.focusFirstInvalid();
 				return;
 			}
-			// Snapshot the full pre-rest state so this rest can be undone (BUG 8).
-			// Captured BEFORE any mutation below; transient and never persisted.
-			const previousRestSnapshot = this._page?._lastRestSnapshot || null;
-			const restSnapshot = this._captureRestSnapshot("long");
-			if (!restSnapshot?.json) {
-				this._page._lastRestSnapshot = previousRestSnapshot;
-				JqueryUtil.doToast({
-					type: "danger",
-					content: "The Long Rest could not start because the current character state could not be protected for rollback. No changes were made.",
-				});
-				return;
-			}
 			const repairRequests = simulacrumRepairs?.getRequests() || [];
-			isCommitting = true;
-			btnCancel.disabled = true;
-			btnConfirm.disabled = true;
+			dialog.isCommitting = true;
+			btnCancel.disabled = btnConfirm.disabled = true;
 			let atlasResult = null;
-			try {
+			const apply = () => {
 				atlasResult = this._applyAdventurersAtlasLongRestPlan(adventurersAtlas?.getPlan());
 				if (!atlasResult.ok) {
 					throw new Error(atlasResult.errors.join(" "));
@@ -1364,29 +1319,12 @@ class CharacterSheetRest {
 				// Full HP recovery
 				this._state.setHp(maxHp, maxHp, cbResetTempHp.checked ? 0 : this._state.getHp().temp);
 
-				// Recover half hit dice (minimum 1)
-				hitDice.forEach(hd => {
-					const recovery = Math.max(1, Math.floor(hd.max / 2));
-					hd.current = Math.min(hd.max, hd.current + recovery);
-				});
-				this._state.setHitDice(hitDice);
+				this._state.setHitDice(recoveredHitDice.map(row => ({type: row.id, current: row.next, max: row.max})));
 
-				// Restore all spell slots
-				for (let level = 1; level <= 9; level++) {
-					const max = this._state.getSpellSlotsMax(level);
-					if (max > 0) {
-						this._state.setSpellSlots(level, max, max);
-					}
-				}
-
-				// Restore Warlock pact slots on long rest as well
-				const pactSlots = this._state.getPactSlots();
-				if (pactSlots && pactSlots.max > 0) {
-					this._state.setPactSlotsCurrent(pactSlots.max);
-				}
+				this._state.recoverRestSlots("long");
 
 				// Restore long-rest and short-rest resources
-				this._restoreResources("long");
+				const items = this._restoreResources("long");
 				this._state.restoreSignatureSpells?.();
 				this._state.restoreCartographerMappingMagicUses?.();
 
@@ -1474,31 +1412,7 @@ class CharacterSheetRest {
 				}
 				const repairReceipts = this._commitSimulacrumLongRestRepairs(repairRequests);
 
-				// Save changes
-				let saveResult;
-				if (this._page._saveCurrentCharacter) {
-					saveResult = await this._page._saveCurrentCharacter({
-						isReturnStatus: true,
-						expectedCharacterId: ownerId,
-						expectedLoadGeneration: loadGeneration,
-					});
-				} else {
-					saveResult = this._page.saveCharacter?.();
-					if (saveResult?.then) saveResult = await saveResult;
-				}
-				if (saveResult === false) throw new Error("The Long Rest could not be saved.");
-				if (isClosed) throw new Error("The Long Rest was cancelled before it finished saving.");
-				if (!isCurrentOwner()) {
-					doClose(false);
-					JqueryUtil.doToast({type: "warning", content: "The character changed while saving the Long Rest. Reopen the original character to check its saved rest and repairs."});
-					return;
-				}
-				this._page.renderCharacter();
-
-				isClosed = true;
-				doClose(true);
-
-				let message = "🌙 Long rest complete! All resources restored.";
+				let message = "";
 				if (primalFocusChanged) message += ` Primal Focus set to ${primalFocusChanged}.`;
 				if (daemonologistSideChanged) message += ` Fair and Foul set to ${daemonologistSideChanged}.`;
 				if (forkedTongueChanged) message += ` Forked Tongue: swapped ${forkedTongueChanged}.`;
@@ -1536,70 +1450,19 @@ class CharacterSheetRest {
 				}
 				for (const repair of repairReceipts) message += ` Simulacrum repaired by ${repair.actualHp} HP for ${repair.costGp} gp.`;
 
-				JqueryUtil.doToast({
-					type: "success",
-					content: message,
-				});
-				if (armorModelFeedback.warning) {
-					JqueryUtil.doToast({
-						type: "warning",
-						content: armorModelFeedback.warning,
-					});
-				}
-
-				// Offer a persistent undo for this rest (BUG 8).
-				this._showUndoRestAffordance("long");
-
-				// Auto-popup Gambler prepared roll modal after long rest
-				if (calcs.hasGamblerSpellcasting) {
-					this._showGamblerPreparedRollModal();
-				}
-
-				// Auto-popup scribing memorization after long rest (Spell Scribing Adept)
-				if (calcs.hasSpellScribingAdept && calcs.scribingSpellbookCount > 0) {
-					this._showScribingMemorizeModal();
-				}
-
-				this._page.getMaterialsModule?.()?.notifyOverloadedItemsOnRest("long");
-			} catch (error) {
-				if (!isCurrentOwner()) {
-					doClose(false);
-					JqueryUtil.doToast({type: "danger", content: `${error?.message || "The Long Rest could not be completed."} The character changed; reopen the original character to check its saved state. No rollback was applied to the newly selected character.`});
-					return;
-				}
-				if (restSnapshot?.json) this._state.loadFromJson(restSnapshot.json);
-				if (this._page) this._page._lastRestSnapshot = previousRestSnapshot;
-				if (previousRestSnapshot) this._showUndoRestAffordance(previousRestSnapshot.restType);
-				else this._removeUndoRestAffordance();
-				let isRollbackPersisted = true;
-				try {
-					let rollbackSaveResult;
-					if (this._page._saveCurrentCharacter) {
-						rollbackSaveResult = await this._page._saveCurrentCharacter({
-							isReturnStatus: true,
-							expectedCharacterId: ownerId,
-							expectedLoadGeneration: loadGeneration,
-						});
-					} else {
-						rollbackSaveResult = this._page.saveCharacter?.();
-						if (rollbackSaveResult?.then) rollbackSaveResult = await rollbackSaveResult;
-					}
-					isRollbackPersisted = rollbackSaveResult !== false;
-				} catch {
-					isRollbackPersisted = false;
-				}
-				this._page.renderCharacter?.();
-				isCommitting = false;
+				return {ok: true, message, warning: armorModelFeedback.warning, calcs, items};
+			};
+			const result = await this._pCommitRest({restType: "long", context, dialog, apply});
+			if (!result.ok) {
+				if (result.stale) close(false);
+				dialog.isCommitting = false;
 				btnCancel.disabled = false;
 				syncValidity();
-				JqueryUtil.doToast({
-					type: "danger",
-					content: isRollbackPersisted
-						? `${error?.message || "The Long Rest could not be completed."} No changes were kept.`
-						: `${error?.message || "The Long Rest could not be completed."} The sheet was restored, but that rollback could not be saved; save the character manually before leaving.`,
-				});
 				if (atlasResult && !atlasResult.ok) adventurersAtlas?.focusFirstInvalid();
+				return;
 			}
+			close(true);
+			if (this._isRestOwnerCurrent(context)) this._showRestResult(result, {hp, hitDice, recovery, currentExhaustion});
 		});
 
 		ee`<div class="charsheet__modal-footer">
@@ -1612,8 +1475,8 @@ class CharacterSheetRest {
 		}
 	}
 
-	_buildSimulacrumLongRestRepairSection ({onChange = () => {}} = {}) {
-		const companions = (this._state.getCompanions?.() || []).filter(companion =>
+	_buildSimulacrumLongRestRepairSection ({read = this._getRestInspection(), onChange = () => {}} = {}) {
+		const companions = (read.getCompanions?.() || []).filter(companion =>
 			companion.active !== false
 			&& companion.actorSnapshot?.kind === "simulacrum"
 			&& companion.actorSnapshot.spell?.source === "XPHB"
@@ -1662,9 +1525,11 @@ class CharacterSheetRest {
 		const validate = () => {
 			let isValid = true;
 			let costGp = 0;
+			const requests = getRequests();
+			const inspection = requests.length ? this._getRestInspection() : null;
 			for (const row of rows) {
-				const request = getRequests().find(it => it.companionId === row.companionId);
-				const quote = request ? this._getSimulacrumLongRestRepairQuote(request) : null;
+				const request = requests.find(it => it.companionId === row.companionId);
+				const quote = request ? this._getSimulacrumLongRestRepairQuote(request, inspection) : null;
 				row.invalid = !!quote && !quote.ok;
 				if (row.invalid) isValid = false;
 				if (quote?.ok) costGp += quote.costGp;
@@ -1698,14 +1563,14 @@ class CharacterSheetRest {
 		};
 	}
 
-	_getSimulacrumLongRestRepairQuote (request) {
-		const companion = this._state.getCompanion(request.companionId);
+	_getSimulacrumLongRestRepairQuote (request, state = this._state) {
+		const companion = state.getCompanion(request.companionId);
 		const snapshot = companion?.actorSnapshot;
 		if (!snapshot || companion.active === false || snapshot.actorId !== request.actorId || snapshot.revision !== request.revision
 			|| snapshot.spell?.source !== "XPHB" || snapshot.lifecycle !== "active") {
 			return {ok: false, message: "This copy changed while Long Rest was open. Reopen the dialog before repairing it."};
 		}
-		return this._state.getSimulacrumRepairQuote(request.companionId, {
+		return state.getSimulacrumRepairQuote(request.companionId, {
 			amount: request.amount, ownerLongRest: true, withinFiveFeet: request.withinFiveFeet,
 		});
 	}
@@ -1951,10 +1816,10 @@ class CharacterSheetRest {
 		};
 	}
 
-	_buildEfaSpellStoringItemSection () {
-		const options = this._state.getEfaSpellStoringItemOptions?.();
+	_buildEfaSpellStoringItemSection (read = this._getRestInspection()) {
+		const options = read.getEfaSpellStoringItemOptions?.();
 		if (!options?.available) return null;
-		const current = this._state.getEfaSpellStoringItem?.();
+		const current = read.getEfaSpellStoringItem?.();
 		const section = e_({tag: "fieldset", clazz: "charsheet__rest-section charsheet__spell-storage-rest"});
 		const title = e_({tag: "legend", clazz: "charsheet__rest-section-title", txt: "Spell-Storing Item — Optional"});
 		const summary = e_({
@@ -1964,8 +1829,8 @@ class CharacterSheetRest {
 				? `Currently storing ${current.storage.spell.name} in ${current.item?.name || current.storage.host.name}. Leave both choices blank to keep it unchanged.`
 				: "Choose one held eligible item and one exact EFA Artificer spell. Leave both choices blank to skip this feature.",
 		});
-		const hostId = `efa-spell-storage-host-${CryptUtil.uid()}`;
-		const spellId = `efa-spell-storage-spell-${CryptUtil.uid()}`;
+		const hostId = `efa-spell-storage-host-${++CharacterSheetRest._nextControlId}`;
+		const spellId = `efa-spell-storage-spell-${++CharacterSheetRest._nextControlId}`;
 		const hostSelect = e_({tag: "select", clazz: "form-control input-sm"});
 		hostSelect.id = hostId;
 		hostSelect.setAttribute("aria-describedby", `${hostId}-help`);
@@ -2035,16 +1900,16 @@ class CharacterSheetRest {
 			|| {ok: false, committed: false, reason: "storage-unavailable"};
 	}
 
-	_buildEfaSteelDefenderReplacementSection () {
-		const ownerUid = this._state.constructor?.EFA_BATTLE_SMITH_FEATURE_UIDS?.STEEL_DEFENDER;
+	_buildEfaSteelDefenderReplacementSection (read = this._getRestInspection()) {
+		const ownerUid = read.constructor?.EFA_BATTLE_SMITH_FEATURE_UIDS?.STEEL_DEFENDER;
 		if (!ownerUid) return null;
-		const companion = (this._state.getFeatureOwnedCompanions?.(ownerUid) || []).find(candidate =>
+		const companion = (read.getFeatureOwnedCompanions?.(ownerUid) || []).find(candidate =>
 			String(candidate?.name || "").trim().toLowerCase() === "steel defender"
 			&& String(candidate?.source || "").trim().toUpperCase() === "EFA",
 		);
 		if (!companion) return null;
 
-		const toolRows = this._state.getFeatureCompanionReplacementToolRows?.(companion.id) || [];
+		const toolRows = read.getFeatureCompanionReplacementToolRows?.(companion.id) || [];
 		const section = e_({
 			tag: "fieldset",
 			clazz: "charsheet__rest-section charsheet__steel-defender-replacement",
@@ -2321,7 +2186,7 @@ class CharacterSheetRest {
 	}
 
 	_buildTemporalMasteryAgeSection () {
-		const hasTemporalMastery = (this._state.getFeatures?.() || []).some(feature =>
+		const hasTemporalMastery = this._state._data.features.some(feature =>
 			(feature?.name || "").trim().toLowerCase() === "temporal mastery"
 			&& (feature?.source || feature?.subclassSource) === "TGTT",
 		);
@@ -2438,21 +2303,22 @@ class CharacterSheetRest {
 	 * @private
 	 */
 	_removeWildShapeCompanionsOnLongRest () {
-		const T = CharacterSheetState.COMPANION_TYPES || {};
-		const companions = this._state.getCompanions?.() || [];
 		let removed = 0;
-		for (const c of companions) {
-			const isWildShapeForm = c.type === T.WILD_SHAPE;
-			const isWildCompanionFamiliar = c.type === T.FAMILIAR && /^wild companion\b/i.test(c.origin || "");
-			if (isWildShapeForm || isWildCompanionFamiliar) {
-				if (this._state.removeCompanion?.(c.id)) removed++;
-			}
+		for (const c of CharacterSheetRest._getWildShapeCompanions(this._state)) {
+			if (this._state.removeCompanion?.(c.id)) removed++;
 		}
 		// Drop any lingering Wild Shape active state so derived stats reset too.
 		if (this._state.isStateTypeActive?.("wildShape")) {
 			this._state.deactivateState?.("wildShape");
 		}
 		return removed;
+	}
+
+	static _getWildShapeCompanions (state) {
+		const T = CharacterSheetState.COMPANION_TYPES;
+		return (state.getCompanions?.() || []).filter(c =>
+			c.type === T.WILD_SHAPE || (c.type === T.FAMILIAR && /^wild companion\b/i.test(c.origin || "")),
+		);
 	}
 
 	_getEfaArmorModelOptions () {
@@ -2733,12 +2599,12 @@ class CharacterSheetRest {
 	 * Returns null when the character lacks Hunter's Prey.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildHuntersPreySwapSection () {
-		if (!this._state.hasHuntersPrey?.()) return null;
+	_buildHuntersPreySwapSection (read) {
+		if (!read.hasHuntersPrey?.()) return null;
 
-		const options = this._state.getHuntersPreyOptions?.() || [];
+		const options = read.getHuntersPreyOptions?.() || [];
 		if (options.length < 2) return null;
-		const currentOption = this._state.getHuntersPreyOption?.() || "colossus";
+		const currentOption = read.getHuntersPreyOption?.() || "colossus";
 
 		const sel = e_({tag: "select", clazz: "form-control input-sm charsheet__hunters-prey-rest-select"});
 		options.forEach(o => {
@@ -2769,11 +2635,11 @@ class CharacterSheetRest {
 	 * The returned apply callback is the only UI path which changes the binding.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildEfaArcaneFirearmLongRestSection () {
-		const status = this._state.getEfaArcaneFirearmStatus?.();
+	_buildEfaArcaneFirearmLongRestSection (read = this._getRestInspection()) {
+		const status = read.getEfaArcaneFirearmStatus?.();
 		if (!status?.available) return null;
 
-		const candidates = this._state.getEfaArcaneFirearmEligibleInventoryRows?.() || [];
+		const candidates = read.getEfaArcaneFirearmEligibleInventoryRows?.() || [];
 		const currentId = status.binding?.inventoryItemId || null;
 		const currentIsLegal = !!currentId && candidates.some(item => item.id === currentId);
 		const section = e_({outer: `<div class="charsheet__rest-section charsheet__arcane-firearm-rest">
@@ -2856,10 +2722,10 @@ class CharacterSheetRest {
 	 * Returns null when the character lacks Primal Focus.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildPrimalFocusModeSection () {
-		if (!this._state.hasPrimalFocus?.()) return null;
+	_buildPrimalFocusModeSection (read) {
+		if (!read.hasPrimalFocus?.()) return null;
 
-		const currentMode = this._state.getPrimalFocusMode?.() || "predator";
+		const currentMode = read.getPrimalFocusMode?.() || "predator";
 		const modes = [
 			{id: "predator", name: "🎯 Predator"},
 			{id: "prey", name: "🛡️ Prey"},
@@ -2927,8 +2793,8 @@ class CharacterSheetRest {
 	 * changeable on a long rest. Returns null when the character lacks Terrorizing Force.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildTerrorizingForceDamageTypeSection () {
-		if (!this._state.getFeatureCalculations?.()?.hasTerrorizingForce) return null;
+	_buildTerrorizingForceDamageTypeSection (calc) {
+		if (!calc.hasTerrorizingForce) return null;
 
 		const currentType = this._state.getTerrorizingForceDamageType?.() || "fire";
 		const types = this._state.constructor?.TERRORIZING_FORCE_DAMAGE_TYPES
@@ -3004,11 +2870,10 @@ class CharacterSheetRest {
 	 * Tongue or has not yet chosen any swappable languages.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildForkedTongueLanguageSwapSection () {
-		const calc = this._state.getFeatureCalculations?.() || {};
+	_buildForkedTongueLanguageSwapSection (read = this._getRestInspection(), calc = read.getFeatureCalculations()) {
 		if (!calc.hasForkedTongue) return null;
 
-		const swappable = this._state.getForkedTongueSwappableLanguages?.() || [];
+		const swappable = read.getForkedTongueSwappableLanguages?.() || [];
 		if (!swappable.length) return null;
 
 		// Candidate replacement languages: the TGTT set minus anything already known.
@@ -3152,8 +3017,7 @@ class CharacterSheetRest {
 	 * Returns null when the character lacks Tireless or has no exhaustion.
 	 * @returns {{section: HTMLElement, apply: function}|null}
 	 */
-	_buildTirelessExhaustionSection () {
-		const calc = this._state.getFeatureCalculations?.() || {};
+	_buildTirelessExhaustionSection (calc) {
 		if (!calc.hasTireless) return null;
 		const currentExhaustion = this._state.getExhaustion?.() || 0;
 		if (currentExhaustion <= 0) return null;
@@ -3183,32 +3047,11 @@ class CharacterSheetRest {
 
 	_restoreResources (restType) {
 		this._state.resetRelentlessRageDc();
-		this._state.ensureFighterFeatureUses?.();
-		// Restore class resources
-		const resources = this._state.getResources();
-		resources.forEach(resource => {
-			if (resource.gemstoneResource) return;
-			if (restType === "short" && resource.shortRestRecovery) {
-				this._state.setResourceCurrent(resource.id, Math.min(resource.max, resource.current + resource.shortRestRecovery));
-			} else if (restType === "long" || resource.recharge === "short") {
-				// Use state method to persist the change
-				this._state.setResourceCurrent(resource.id, resource.max);
-			}
-		});
-
-		// Also restore feature uses
-		const features = this._state.getFeatures();
-		features.forEach(feature => {
-			if (feature.uses) {
-				if (resources.some(resource => resource.mirrorsFeatureUses && resource.featureId === feature.id)) return;
-				if (restType === "short" && feature.uses.shortRestRecovery) {
-					this._state.setFeatureUses(feature.id, Math.min(feature.uses.max, feature.uses.current + feature.uses.shortRestRecovery));
-				} else if (restType === "long" || feature.uses.recharge === "short") {
-					// Use state method to persist the change
-					this._state.setFeatureUses(feature.id, feature.uses.max);
-				}
-			}
-		});
+		// Keep existing grant repairs at confirmation, never in the passive preview.
+		this._state.getResources();
+		const recoveredFeatureIds = this._state.recoverResources(restType, {isDialog: true});
+		this._state.recoverFeatureUses(restType, {recoveredFeatureIds, isDialog: true});
+		this._state.restoreInnateSpells(restType, {fromRest: true, isDialog: true});
 		if (restType === "short") this._state.restoreEfaFlashOfGeniusOnShortRest?.();
 		this._state.applyFeatureCompanionRest?.(restType);
 
@@ -3262,44 +3105,22 @@ class CharacterSheetRest {
 			this._state.restoreFocusPool?.();
 		}
 
-		// Restore item charges — routes through the canonical state operation so the
-		// parse/roll/clamp behavior matches the inventory-row Recharge button. Roll-based
-		// recharges are rolled once here and logged to roll history. Runs inside the
-		// existing rest undo snapshot, so these changes are covered by rest undo.
-		const items = this._state.getItems();
-		const restoredItems = [];
-		items.forEach(item => {
-			if (!CharacterSheetState.itemRechargesOnRest(item, restType)) return;
-			if ((item.chargesCurrent ?? item.charges) >= item.charges) return;
-			try {
-				const result = this._state.rechargeItemCharges(item.id);
-				if (result?.committed) {
-					restoredItems.push({name: item.name, restored: result.restored, total: result.newCharges, max: item.charges});
-					this._page?._rollHistory?.addRoll({
-						title: `Recharge: ${item.name}`,
-						total: result.restored,
-						breakdown: result.breakdown,
-					});
-				}
-			} catch (e) {
-				// A single malformed item must not abort the rest.
+		// Keep the real roll, including zero gains, for feedback after the save.
+		const restoredItems = this._state._rechargeItemsOnRest(restType, {
+			includeRolls: true,
+			onError: (item, error) => {
 				// eslint-disable-next-line no-console
-				console.warn(`[CharSheet Rest] Failed to recharge item "${item.name}":`, e);
-			}
+				console.warn(`[CharSheet Rest] Failed to recharge item "${item.name}":`, error);
+			},
 		});
 		this._state.restoreItemPowerUses?.(restType);
+		if (restType === "long") this._state.rechargeAllGemstones();
+		return restoredItems;
+	}
 
-		// Show toast for restored item charges
-		if (restoredItems.length > 0) {
-			const itemList = restoredItems.map(i => `${i.name}: +${i.restored} (${i.total}/${i.max})`).join(", ");
-			JqueryUtil.doToast({
-				type: "info",
-				content: `Item charges restored: ${itemList}`,
-			});
-		}
-
+	_showSpellwardReminder (restType) {
 		// Remind players about choose-N spell immunities (Threefold Spellward, etc.)
-		const spellwardItems = items.filter(it => {
+		const spellwardItems = this._state.getItems().filter(it => {
 			if (!it.spellImmunitySlots?.count) return false;
 			if (!it.equipped) return false;
 			if (it.requiresAttunement && !it.attuned) return false;
@@ -3326,17 +3147,12 @@ class CharacterSheetRest {
 				}
 			}
 		}
-
-		// Recharge socketed gemstones on long rest (dawn recharge)
-		if (restType === "long") {
-			this._state.rechargeAllGemstones();
-		}
 	}
 
 	/**
 	 * Show a modal after long rest prompting the Gambler to roll for prepared spell count.
 	 */
-	async _showGamblerPreparedRollModal () {
+	async _showGamblerPreparedRollModal (snapshot) {
 		const calcs = this._state.getFeatureCalculations();
 		if (!calcs.hasGamblerSpellcasting) return;
 
@@ -3346,6 +3162,7 @@ class CharacterSheetRest {
 			title: "\u{1F3B2} Gambler: Roll for Prepared Spells",
 			isMinHeight0: true,
 		});
+		if (!this._isRestFollowUpCurrent(snapshot)) return doClose(false);
 
 		const resultArea = e_({tag: "div", clazz: "ve-text-center", style: "min-height: 40px;"});
 
@@ -3359,10 +3176,13 @@ class CharacterSheetRest {
 			${btnClose}
 		</div>`.appendTo(modalInner);
 
-		btnRoll.addEventListener("click", () => {
+		btnRoll.addEventListener("click", async () => {
+			if (btnRoll.disabled) return;
+			if (!this._isRestFollowUpCurrent(snapshot)) return doClose(false);
 			const rollDetails = this._state.rollGamblerPreparedSpells();
 			if (!rollDetails) return;
 
+			btnRoll.disabled = true;
 			btnRoll.style.display = "none";
 			resultArea.innerHTML = "";
 
@@ -3375,8 +3195,7 @@ class CharacterSheetRest {
 
 			btnClose.style.display = "";
 
-			this._page.saveCharacter();
-			this._page.renderCharacter();
+			await this._pSaveRestFollowUp(snapshot);
 		});
 
 		btnClose.addEventListener("click", () => doClose(true));
@@ -3387,7 +3206,7 @@ class CharacterSheetRest {
 	 * "You can memorize one spell from your spellbook after you finish a long rest,
 	 *  by spending 10 minutes studying your spellbook."
 	 */
-	async _showScribingMemorizeModal () {
+	async _showScribingMemorizeModal (snapshot) {
 		const spellbook = this._state.getScribingSpellbook();
 		if (!spellbook.length) return;
 
@@ -3398,6 +3217,7 @@ class CharacterSheetRest {
 			title: "📖 Scribing Spellbook — Memorize Spell",
 			isMinHeight0: true,
 		});
+		if (!this._isRestFollowUpCurrent(snapshot)) return doClose(false);
 
 		modalInner.insertAdjacentHTML("beforeend", `
 			<p class="mb-2 ve-small">After finishing your long rest, you spend 10 minutes studying your spellbook. Choose one spell to memorize (cast with Charisma using your spell slots).</p>
@@ -3438,15 +3258,17 @@ class CharacterSheetRest {
 		const btnSkip = e_({tag: "button", clazz: "ve-btn ve-btn-default", txt: "Skip"});
 		btnSkip.addEventListener("click", () => doClose(false));
 		const btnConfirm = e_({tag: "button", clazz: "ve-btn ve-btn-primary", txt: "📖 Memorize"});
-		btnConfirm.addEventListener("click", () => {
+		btnConfirm.addEventListener("click", async () => {
+			if (btnConfirm.disabled) return;
+			if (!this._isRestFollowUpCurrent(snapshot)) return doClose(false);
+			btnConfirm.disabled = true;
 			if (selectedId) {
 				this._state.setScribingMemorizedSpell(selectedId);
 			} else {
 				this._state.clearScribingMemorizedSpell();
 			}
-			this._page.saveCharacter();
-			this._page.renderCharacter();
 			doClose(true);
+			if (!await this._pSaveRestFollowUp(snapshot)) return;
 			const memoSpell = spellbook.find(s => s.id === selectedId);
 			JqueryUtil.doToast({
 				type: "success",
@@ -3457,82 +3279,312 @@ class CharacterSheetRest {
 		modalInner.append(footer);
 	}
 
-	// ==========================================================================
-	// Undo Rest (BUG 8)
-	//
-	// Players sometimes trigger a short or long rest by accident. A rest mutates
-	// ~15 (short) / ~26 (long) pieces of state, so an inverse-ops undo would be
-	// fragile. Instead we take a full snapshot of the character state (a complete
-	// `MiscUtil.copyFast` of `_data` via `toJson()`) BEFORE the rest is applied,
-	// stash it transiently on the page (session-only, NEVER persisted to the saved
-	// character), and restore it verbatim via `loadFromJson()` when the player
-	// clicks the "Undo last rest" affordance. Only one level of undo is retained.
-	// ==========================================================================
+	// Page reuses State on navigation. A same-ID reload also replaces the data object.
+	// Never use toJson() to inspect it: serialization reconciles grants and drops pending effects.
+	_getRestContext () {
+		return {
+			state: this._state,
+			data: this._state._data,
+			ownerId: this._state.getId?.(),
+			selectedId: this._page?._currentCharacterId,
+			generation: this._page?._characterLoadGeneration,
+			fingerprint: JSON.stringify(this._state._data),
+		};
+	}
 
-	/**
-	 * Capture a full pre-rest state snapshot so the most recent short/long rest can
-	 * be reverted. Stored transiently on the page (`page._lastRestSnapshot`) — it is
-	 * session-only and is never written to the saved character. Overwrites any prior
-	 * snapshot, so only the most recent rest can be undone.
-	 * @param {"short"|"long"} restType
-	 * @returns {?object} the stored snapshot, or null on failure
-	 */
+	_isRestOwnerCurrent (context, {allowNestedRollback = false} = {}) {
+		return !!context && this._state === context.state
+			&& (!this._page.getState || this._page.getState() === context.state)
+			&& (allowNestedRollback || this._state._data === context.data)
+			&& this._state.getId?.() === context.ownerId
+			&& this._page._currentCharacterId === context.selectedId
+			&& (context.selectedId == null || context.selectedId === context.ownerId)
+			&& this._page._characterLoadGeneration === context.generation;
+	}
+
+	_matchesRestContext (context) {
+		return this._isRestOwnerCurrent(context) && JSON.stringify(context.data) === context.fingerprint;
+	}
+
 	_captureRestSnapshot (restType) {
+		return {restType, json: MiscUtil.copyFast(this._state._data), ts: Date.now()};
+	}
+
+	_restoreRestSnapshot (snapshot, data = this._state._data) {
+		// The snapshot is already live-format data. Loading it as an import would migrate
+		// unrelated fields, clear the pending zero-HP choice and invalidate runtime receipts.
+		const restored = MiscUtil.copyFast(snapshot.json);
+		for (const key of Object.keys(data)) delete data[key];
+		Object.assign(data, restored);
+		this._state._data = data;
+	}
+
+	_sealRestSnapshot (snapshot, record = this._getSavedRestRecord()) {
+		snapshot.after = this._getRestContext();
+		snapshot.record = record;
+		this._page._lastRestSnapshot = snapshot;
+	}
+
+	_renderRestCharacter (outcome) {
 		try {
-			const snapshot = {
-				restType,
-				json: this._state.toJson(),
-				ts: Date.now(),
-			};
-			if (this._page) this._page._lastRestSnapshot = snapshot;
-			return snapshot;
-		} catch (e) {
-			// eslint-disable-next-line no-console
-			console.warn("[CharSheet Rest] Failed to capture rest snapshot:", e);
-			if (this._page) this._page._lastRestSnapshot = null;
-			return null;
+			this._page.renderCharacter?.();
+		} catch (error) {
+			JqueryUtil.doToast({type: "warning", content: `${outcome} The sheet could not refresh: ${error.message}. Check the character before continuing.`});
 		}
 	}
 
-	/**
-	 * Whether an undoable rest snapshot is currently available.
-	 * @returns {boolean}
-	 */
-	hasRestUndoAvailable () {
-		return !!this._page?._lastRestSnapshot;
+	_getSavedRestRecord () {
+		return JSON.stringify(this._page._savedCharacters?.find(row => row.id === this._page._currentCharacterId) || null);
 	}
 
-	/**
-	 * Restore the character to the state captured before the most recent rest.
-	 * Clears the snapshot and the affordance afterwards (single-level undo), then
-	 * re-saves and re-renders. Safe to call when no snapshot exists (no-op).
-	 * @returns {boolean} true if a rest was undone, false if there was nothing to undo
-	 */
-	_onUndoRest () {
-		const snapshot = this._page?._lastRestSnapshot;
-		if (!snapshot) return false;
+	// A second, newly stamped save is not a safe way to resolve a storage conflict.
+	// Compare the whole previous row, including on restores with the same revision.
+	async _pCheckRestStorage (context, record, attemptedMirror = null) {
+		const page = this._page;
+		return page._pWithCharacterStorageLock(async () => {
+			const roster = await page._pReadCharacterRoster();
+			const canonical = roster.find(row => row.id === context.selectedId) || null;
+			const {mirror} = page._getCharacterSnapshot(context.selectedId, canonical);
+			if (mirror && JSON.stringify(mirror) !== JSON.stringify(attemptedMirror)) return false;
+			if (JSON.stringify(canonical) === record) return true;
+			if (attemptedMirror) page._clearActiveCharacterMirror(context.selectedId, {expectedSnapshot: attemptedMirror});
+			return false;
+		});
+	}
 
+	_startRestSave (owner, expectedRecordJson = null, restRollbackMirror = undefined) {
+		const page = this._page;
+		if (!this._isRestOwnerCurrent(owner)) throw new Error("The character changed before saving.");
+		const pending = page._saveCurrentCharacter
+			? page._saveCurrentCharacter({
+				isReturnStatus: true,
+				expectedCharacterId: owner.selectedId,
+				expectedLoadGeneration: owner.generation,
+				...(expectedRecordJson != null ? {expectedRecordJson, restRollbackMirror} : {}),
+			})
+			: page.saveCharacter();
+		// Capture after Page's synchronous serialization, before the storage await.
+		return {
+			pending,
+			context: {...owner, fingerprint: JSON.stringify(owner.data)},
+			mirror: expectedRecordJson == null ? page._readActiveCharacterMirror?.(owner.selectedId) : null,
+		};
+	}
+
+	async _pSaveRestRollback (write, record) {
+		const restored = this._getRestContext();
 		try {
-			this._state.loadFromJson(snapshot.json);
-		} catch (e) {
+			if (this._page._pReadCharacterRoster && !await this._pCheckRestStorage(restored, record, write.mirror)) return false;
+			if (!this._matchesRestContext(restored)) return false;
+			const rollback = this._startRestSave(restored, this._page._pReadCharacterRoster ? record : null, write.mirror ?? null);
+			const saved = await rollback.pending;
+			return saved === true && this._matchesRestContext(rollback.context);
+		} catch (error) {
 			// eslint-disable-next-line no-console
-			console.warn("[CharSheet Rest] Failed to restore rest snapshot:", e);
+			console.warn("[CharSheet Rest] Rollback could not be saved:", error);
 			return false;
 		}
+	}
 
-		// One level of undo only — drop the snapshot and remove the affordance.
-		this._page._lastRestSnapshot = null;
-		this._removeUndoRestAffordance();
+	async _pCommitRest ({restType, context, apply, dialog = null}) {
+		const failed = {ok: false, committed: false, restCommitted: false};
+		if (this._isRestPending) {
+			JqueryUtil.doToast({type: "warning", content: "Wait for the previous rest or Undo to finish saving."});
+			return {...failed, code: "rest-pending"};
+		}
+		this._isRestPending = true;
+		const previous = this._page._lastRestSnapshot;
+		let record;
+		let write;
+		let snapshot;
+		let result;
+		try {
+			record = this._getSavedRestRecord();
+			if (!this._matchesRestContext(context)
+				|| (this._page._pReadCharacterRoster && !await this._pCheckRestStorage(context, record))
+				|| !this._matchesRestContext(context) || dialog?.isClosed) {
+				JqueryUtil.doToast({type: "warning", content: "The character changed or the dialog closed. Check the current sheet and reopen the rest. Nothing was applied."});
+				return {...failed, stale: true, code: "stale-rest"};
+			}
+			snapshot = this._captureRestSnapshot(restType);
+			if (!snapshot?.json) throw new Error("The character snapshot is unavailable.");
+			result = apply();
+			if (!result.ok) throw new Error(result.error || result.message || result.code);
+			write = this._startRestSave(context);
+			const saved = await write.pending;
+			if (saved !== true) throw new Error("The rest could not be saved.");
+			if (!this._matchesRestContext(write.context)) {
+				JqueryUtil.doToast({type: "warning", content: "The rest saved, but the character changed during the save. Check the original character and correct HP, time and resources manually."});
+				return {ok: false, committed: true, restCommitted: true, stale: true};
+			}
+			record = this._getSavedRestRecord();
+			if (dialog?.isClosed) throw new Error("The rest was cancelled while saving.");
+		} catch (error) {
+			const failure = result?.ok === false
+				? {...result, ...failed}
+				: {...failed, code: `${restType}-rest-commit-failed`, error: error.message};
+			if (!snapshot?.json) {
+				JqueryUtil.doToast({type: "danger", content: `Could not protect the rest for rollback. No changes were made. ${error.message}`});
+				return failure;
+			}
+			// Synchronous State transactions (notably failed elixir production) can
+			// restore their own clone. Never accept a replaced data object across an await.
+			if (write ? !this._matchesRestContext(write.context) : !this._isRestOwnerCurrent(context, {allowNestedRollback: !result?.ok})) {
+				JqueryUtil.doToast({type: "danger", content: `${error.message} No older snapshot was applied. Check the original character and correct HP, time and resources manually.`});
+				return {...failure, stale: true};
+			}
+			this._restoreRestSnapshot(snapshot, context.data);
+			const rollbackSaved = !write || await this._pSaveRestRollback(write, record);
+			if (write && this._isRestOwnerCurrent(context)) this._renderRestCharacter("The rest was rolled back.");
+			if (previous && this._page._lastRestSnapshot === previous && this._isRestOwnerCurrent(context)) {
+				if (rollbackSaved && this._matchesRestContext(previous.after)) previous.record = this._getSavedRestRecord();
+				this._showUndoRestAffordance(previous.restType);
+			}
+			JqueryUtil.doToast({
+				type: "danger",
+				content: rollbackSaved
+					? `${error.message} No changes were kept.`
+					: `${error.message} Rollback could not be verified. Export your edits and check the saved character before retrying.`,
+			});
+			return {...failure, rolledBack: true};
+		} finally {
+			this._isRestPending = false;
+		}
 
-		this._page.saveCharacter?.();
-		this._page.renderCharacter?.();
+		// Render reconciles derived values. Seal after it, but before independent
+		// follow-ups. Presentation failures must never roll back a saved rest.
+		this._renderRestCharacter("Rest saved.");
+		if (this._isRestOwnerCurrent(context)) {
+			try {
+				this._sealRestSnapshot(snapshot, record);
+				this._showUndoRestAffordance(restType);
+			} catch (error) {
+				JqueryUtil.doToast({type: "warning", content: `Rest saved, but Undo is unavailable. Correct any changes manually. ${error.message}`});
+			}
+		}
+		return {...result, restType, committed: true, restCommitted: true};
+	}
 
-		const label = snapshot.restType === "long" ? "Long rest" : "Short rest";
-		JqueryUtil.doToast({
-			type: "info",
-			content: `↩️ ${label} undone — your previous state has been restored.`,
-		});
-		return true;
+	_getRestResultContent ({restType, message, items}, {hp, hitDice, recovery, currentExhaustion}) {
+		const content = e_({tag: "div", clazz: "charsheet__rest-result", attrs: {role: "status"}});
+		const title = restType === "short" ? "Short rest complete" : "Long rest complete";
+		content.append(e_({tag: "strong", txt: `${title} · Saved`}));
+		const lines = [];
+		const now = this._state.getHp();
+		if (hp.current !== now.current) lines.push(["HP", `${hp.current} → ${now.current}`]);
+		if (hp.temp !== now.temp) lines.push(["Temporary HP", `${hp.temp} → ${now.temp}`]);
+		for (const item of items) {
+			const roll = item.isDice ? `${item.formula} rolled ${item.rolls.join(" + ")} · ` : "";
+			lines.push([item.name, `${roll}+${item.restored} (${item.previous} → ${item.newCharges}/${item.max})`]);
+		}
+		for (const die of this._state.getHitDice()) {
+			const prior = hitDice.find(it => it.type === die.type);
+			if (prior && prior.current !== die.current) lines.push([`Hit Dice (${die.type})`, `${prior.current} → ${die.current}/${die.max}`]);
+		}
+		if (currentExhaustion > 0 && currentExhaustion !== this._state.getExhaustion()) {
+			lines.push(["Exhaustion", `${currentExhaustion} → ${this._state.getExhaustion()}`]);
+		}
+		const after = this._state.getRestRecovery(restType).rows;
+		for (const row of recovery.rows) {
+			if (row.kind === "item") {
+				if (row.reason === "unsupported-formula") lines.push([row.name, "Unsupported formula · check manually"]);
+				continue;
+			}
+			const next = after.find(it => it.kind === row.kind && it.id === row.id);
+			if (!next || !row.id || !Number.isFinite(row.current) || !Number.isFinite(next.current) || next.current === row.current) continue;
+			lines.push([CharacterSheetRest._getRestRowName(row), `${row.current} → ${next.current}/${next.max}`]);
+		}
+		CharacterSheetRest._appendRestRows(content, lines, {limit: 3});
+		if (message) content.append(e_({tag: "div", txt: message.trim()}));
+		return content;
+	}
+
+	_showRestResult (result, before) {
+		const {restType, items, warning, calcs, afterSave} = result;
+		const content = this._getRestResultContent(result, before);
+		JqueryUtil.doToast({type: "success", content, isDismissOnClick: !content.querySelector("details"), autoHideTime: 12000});
+		if (warning) JqueryUtil.doToast({type: "warning", content: warning});
+		const snapshot = this._page._lastRestSnapshot;
+		const report = error => JqueryUtil.doToast({type: "warning", content: `Rest saved, but a follow-up failed: ${error.message}`});
+		try {
+			for (const item of items) {
+				this._page._rollHistory?.addRoll({title: `Recharge: ${item.name}`, total: item.restored, breakdown: item.breakdown});
+			}
+			for (const publish of afterSave || []) publish();
+			this._showSpellwardReminder(restType);
+			if (calcs?.hasGamblerSpellcasting) this._showGamblerPreparedRollModal(snapshot).catch(report);
+			if (calcs?.hasSpellScribingAdept && calcs.scribingSpellbookCount > 0) this._showScribingMemorizeModal(snapshot).catch(report);
+			this._page.getMaterialsModule?.()?.notifyOverloadedItemsOnRest(restType);
+			if (restType === "short") this._page.getMaterialsModule?.()?.offerShortRestRepairs();
+		} catch (error) {
+			report(error);
+		}
+	}
+
+	_isRestFollowUpCurrent (snapshot) {
+		return !this._isRestPending && snapshot === this._page._lastRestSnapshot && this._isRestOwnerCurrent(snapshot?.after);
+	}
+
+	async _pSaveRestFollowUp (snapshot) {
+		try {
+			const write = this._startRestSave(snapshot.after);
+			const saved = await write.pending;
+			if (!this._isRestFollowUpCurrent(snapshot)) throw new Error("The character changed. Check the original sheet.");
+			this._page.renderCharacter();
+			if (saved !== true) throw new Error("The follow-up was not saved. Save the character manually.");
+			return true;
+		} catch (error) {
+			JqueryUtil.doToast({type: "warning", content: `The rest was saved. ${error.message}`});
+			return false;
+		}
+	}
+
+	hasRestUndoAvailable () {
+		return !this._isRestPending && this._matchesRestContext(this._page?._lastRestSnapshot?.after);
+	}
+
+	async _onUndoRest (snapshot = this._page?._lastRestSnapshot) {
+		if (this._isRestPending || !snapshot || snapshot !== this._page._lastRestSnapshot) return false;
+		this._isRestPending = true;
+		const clear = () => {
+			if (this._page._lastRestSnapshot !== snapshot) return;
+			this._page._lastRestSnapshot = null;
+			this._removeUndoRestAffordance();
+		};
+		let write;
+		let current;
+		try {
+			if (!this._matchesRestContext(snapshot.after)
+				|| (this._page._pReadCharacterRoster && !await this._pCheckRestStorage(snapshot.after, snapshot.record))
+				|| !this._matchesRestContext(snapshot.after) || this._page._lastRestSnapshot !== snapshot) {
+				clear();
+				JqueryUtil.doToast({type: "warning", content: "The character has changed since this rest. Undo would overwrite later edits. Check the original character and correct HP, Hit Dice, slots and resources manually."});
+				return false;
+			}
+			current = this._captureRestSnapshot(snapshot.restType);
+			this._restoreRestSnapshot(snapshot);
+			write = this._startRestSave(snapshot.after, this._page._pReadCharacterRoster ? snapshot.record : null);
+			const saved = await write.pending;
+			if (saved !== true) throw new Error("Undo could not be saved.");
+			clear();
+			if (!this._matchesRestContext(write.context)) {
+				JqueryUtil.doToast({type: "warning", content: "The character changed while Undo was saving. Check the original character before correcting it manually."});
+				return false;
+			}
+			this._renderRestCharacter("Undo saved.");
+			const label = snapshot.restType === "long" ? "Long rest" : "Short rest";
+			JqueryUtil.doToast({type: "info", content: `↩️ ${label} undone — your previous state has been restored.`});
+			return true;
+		} catch (error) {
+			if (current && this._page._lastRestSnapshot === snapshot && (write ? this._matchesRestContext(write.context) : this._isRestOwnerCurrent(snapshot.after))) {
+				this._restoreRestSnapshot(current);
+				this._renderRestCharacter("Undo was not confirmed.");
+			} else if (current) clear();
+			JqueryUtil.doToast({type: "danger", content: `${error.message} Undo was not confirmed. Check the character before retrying or correcting it manually.`});
+			return false;
+		} finally {
+			this._isRestPending = false;
+		}
 	}
 
 	/**
@@ -3551,13 +3603,14 @@ class CharacterSheetRest {
 		if (!grid) return;
 
 		const label = restType === "long" ? "Long Rest" : "Short Rest";
+		const snapshot = this._page._lastRestSnapshot;
 		const btn = e_({
 			tag: "button",
 			id: CharacterSheetRest._UNDO_REST_BTN_ID,
 			clazz: "charsheet__quick-action charsheet__quick-action--undo-rest",
-			title: `Undo the ${label.toLowerCase()} you just finished and restore your previous state`,
+			title: `Undo this ${label.toLowerCase()} if the character hasn't changed since it finished`,
 			html: `<span class="charsheet__quick-action-icon">↩️</span><span class="charsheet__quick-action-text">Undo ${label}</span>`,
-			click: () => this._onUndoRest(),
+			click: () => this._onUndoRest(snapshot),
 		});
 		grid.appendChild(btn);
 	}

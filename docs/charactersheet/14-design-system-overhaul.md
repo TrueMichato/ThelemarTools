@@ -178,6 +178,14 @@ Files: `css/charactersheet-playmode.css`, `js/charactersheet/charactersheet-play
   export, and stripped orphan U+FE0F variation selectors.
 - **Density.** Tabular numerals on vitals/mods/scores; 3-zone hierarchy;
   full `prefers-reduced-motion` catch-all for all `pm-*`.
+- **Phone and tablet vitals.** Open **More → Alt View** on a phone. At 1024px
+  and below, vitals wrap on their own full-width row below the name and class
+  summary. Both identity lines can wrap. The HP bar sizes to the total including
+  temporary HP, and Heal, Take Damage and Set Temp HP have separate 44px
+  minimum touch targets. Their prompts sit above the mobile status strip so
+  **Apply** stays tappable in landscape. Wider layouts keep vitals beside the identity.
+  Healing and temporary HP save through the Sheet and refresh its HP fields
+  in place. The mobile strip reads those same fields, even in Alt View.
 
 ### 3. Cross-cutting polish + user-flagged bug fixes
 

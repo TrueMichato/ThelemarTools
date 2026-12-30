@@ -769,14 +769,14 @@ describe("Battle Smith setup UI and lifecycle integration", () => {
 		const contracts = [
 			["js/charactersheet/charactersheet-builder.js", "builderFinalization"],
 			["js/charactersheet/charactersheet-levelup.js", "levelUpFinalization"],
-			["js/charactersheet/charactersheet-quickbuild.js", "quickBuildFinalization"],
+			["js/charactersheet/charactersheet-quickbuild.js", "quickBuildFinalization", "CharacterSheetLevelUp.pResolveLevelChoices"],
 			["js/charactersheet/charactersheet.js", "classFeatureReconcile"],
 			["js/charactersheet/charactersheet-respec.js", "respecCandidate"],
 			["js/charactersheet/charactersheet-respec-engine.js", "respecApply"],
 		];
-		for (const [path, reason] of contracts) {
+		for (const [path, reason, operation = "reconcileFeatureCompanionGrants"] of contracts) {
 			const source = fs.readFileSync(path, "utf8");
-			expect(source).toContain("reconcileFeatureCompanionGrants");
+			expect(source).toContain(operation);
 			expect(source).toContain(reason);
 		}
 	});
@@ -827,7 +827,7 @@ describe("Battle Smith Respec isolation and exact-source rebinding", () => {
 			getFeats: () => [],
 			getSkillsList: () => [],
 			getSpells: () => [],
-			saveCharacter: jest.fn(async () => {}),
+			saveCharacter: jest.fn(async () => true),
 			renderCharacter: jest.fn(),
 		};
 		const engine = new CharacterSheetRespecEngine({page, state: live});

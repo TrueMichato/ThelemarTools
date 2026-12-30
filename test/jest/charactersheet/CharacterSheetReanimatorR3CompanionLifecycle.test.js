@@ -168,7 +168,7 @@ function makeRespecPage (state) {
 		filterByAllowedSources: values => values,
 		getSpells: () => [],
 		getFilteredSpellData: () => [],
-		saveCharacter: jest.fn().mockResolvedValue(undefined),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 }

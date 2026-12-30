@@ -15,17 +15,21 @@ import {
 	EncounterWorkspaceState,
 	EncounterWorkspaceStore,
 	ENCOUNTER_RULESETS,
+	cloneEncounterState,
 	getEncounterEffectiveMonster,
 	getEncounterInitiativeTotal,
 	getEncounterSharedGroup,
+	getEncounterTurnParticipants,
 	getEncounterViewGroups,
 } from "../encounterworkspace-state.js";
 import {createEncounterEngine} from "../encounterworkspace-engine.js";
+import {PartyRosterStore} from "../../partytracker/partytracker-roster.js";
+import {getEncounterAbsentIds, getEncounterPresentState} from "../encounterworkspace-party.js";
 import {getEncounterGroupsV8} from "../encounterworkspace-groups-v8.js";
+import {getEncounterInitiativeBonus} from "../encounterworkspace-rollbreakdown.js";
 import {
 	endEncounterConcentration,
 	getEncounterConcentration,
-	getEncounterConcentrationDc,
 	startEncounterConcentration,
 } from "../encounterworkspace-fx.js";
 import {
@@ -35,7 +39,11 @@ import {
 	removeEncounterCondition,
 	setEncounterExhaustion,
 } from "../encounterworkspace-conditions-rules.js";
-import {applyEncounterDeathSaveDamage, applyEncounterHealing} from "../encounterworkspace-deathsaves.js";
+import {applyEncounterHealing} from "../encounterworkspace-deathsaves.js";
+import {getEncounterFixedHp} from "../encounterworkspace-minions.js";
+import {applyCockpitDamageToDraft, applyCockpitSaveOutcomeToDraft} from "./features/act-damage-model.js";
+import {pAskCockpitMinionRulings} from "./features/act-minion-review.js";
+import {applyCockpitOverkillToDraft, getCockpitOverkillInputKey} from "./features/act-overkill-model.js";
 import {
 	getCockpitEffectItems,
 	getCockpitExtraDefensesGetter,
@@ -62,9 +70,12 @@ import {
 	installCockpitKeymap,
 } from "./keymap.js";
 import {installCockpitActFeatures} from "./features/act.js";
+import {installCockpitMinionGroup} from "./features/act-minion-group.js";
+import {applyCockpitMinionGroupToDraft, getCockpitMinionGroupPreview, getCockpitMinionGroupHit} from "./features/act-minion-group-model.js";
 import {installCockpitPrepFeatures} from "./features/prep.js";
 import {installCockpitFlowFeatures} from "./features/flow.js";
 import {installCockpitStageAffordances} from "./features/stage-affordances.js";
+import {getCockpitHandoff} from "./handoff-model.js";
 import {withCockpitRevived} from "./stage-model.js";
 import {installCockpitTopbarFeatures} from "./features/topbar.js";
 import {
@@ -83,7 +94,6 @@ import {
 	getCockpitInstanceLabels,
 	getCockpitLiveTurn,
 	getCockpitPlural,
-	getCockpitRailOrder,
 	getCockpitSelectionAfterClick,
 	getCockpitSelectionAfterGroupToggle,
 	getCockpitStepId,
@@ -181,6 +191,15 @@ export class EncounterCockpit {
 		}
 		if (this._isCatalogReady) {
 			try {
+				await Promise.all([
+					DataLoader.pCacheAndGetAllSite("legendaryGroup"),
+					DataLoader.pCacheAndGetAllPrerelease("legendaryGroup"),
+					DataLoader.pCacheAndGetAllBrew("legendaryGroup"),
+				]);
+			} catch (e) {
+				errors.push(`Legendary group sources could not be loaded (${getErrorMessage(e)}). Lair and regional effects may be unavailable; reload source data in the Legendary editor to retry.`);
+			}
+			try {
 				this._reference = await this._pGetReferenceData();
 			} catch (e) {
 				errors.push(`Condition reference data could not be loaded (${getErrorMessage(e)}); standard conditions remain available.`);
@@ -255,6 +274,12 @@ export class EncounterCockpit {
 	/** Each P3 feature module gets the public API; one failing module must not take the cockpit down. */
 	_installFeatures () {
 		const api = this.getApi();
+		try {
+			this._minionGroup = installCockpitMinionGroup(api);
+		} catch (e) {
+			rethrowLater(e);
+			this.toast(`Minion group attacks could not be loaded (${getErrorMessage(e)}).`, {kind: "error"});
+		}
 		[installCockpitActFeatures, installCockpitPrepFeatures, installCockpitFlowFeatures, installCockpitStageAffordances, installCockpitTopbarFeatures].forEach(install => {
 			try {
 				install(api);
@@ -279,6 +304,7 @@ export class EncounterCockpit {
 				onClearSelection: () => this._clearSelection(),
 				onSetInitiative: (id, total) => this._pSetInitiative(id, total),
 				onRollInitiative: ids => this._pRollInitiative(ids),
+				onJumpToTurn: id => this._pJumpToTurn(id),
 				onQuickAction: (id, actionId) => this._quickAction(id, actionId),
 				onEndEffect: null,
 				group: null,
@@ -303,6 +329,7 @@ export class EncounterCockpit {
 			hover: this._hover,
 			callbacks: {
 				pDamage: args => this._pDamage(args),
+				pRestoreFixedHp: args => this._pRestoreFixedHp(args),
 				pHp: args => this._pHp(args),
 				pCondition: args => this._pCondition(args),
 				pExhaustion: args => this._pExhaustion(args),
@@ -325,6 +352,7 @@ export class EncounterCockpit {
 		return {
 			engine: this._engine,
 			getState: () => this._engine.getState(),
+			pLoadSavedEncounter: () => this._store.pLoad(),
 			getUi: () => ({...this._ui, selectedIds: [...this._ui.selectedIds], tab: this._dock.tab}),
 			getTargetIds: () => this._getTargets(this._engine.getState()).ids,
 			/** fn(instance, state) → {ac, acText, speedText, notes, saves} overlays on the rail and statblock. */
@@ -348,6 +376,12 @@ export class EncounterCockpit {
 			/** Group actions the rail's Groups view calls: {pSetInit(name, total), pRoll(name), pStack(name, isStacked), openRename(name, anchor), close() → bool}. */
 			setGroupHandlers: handlers => { this._rail._cb.group = handlers; this._render(); },
 			pCommit: (label, recipe) => this._pCommit(label, recipe),
+			pRollInitiative: (ids, options) => this._pRollInitiative(ids, options),
+			pJumpToTurn: id => this._pJumpToTurn(id),
+			openMinionGroupAttack: options => {
+				if (!this._minionGroup) return this.toast("Minion group attacks are unavailable; reload after resolving the feature error.", {kind: "error"});
+				this._minionGroup.open(options);
+			},
 			/** True while the saved encounter could not be read: features must not write over it. */
 			isSaveUnreadable: () => this._hasUnreadableSave,
 			toast: (text, opts) => this.toast(text, opts),
@@ -404,6 +438,9 @@ export class EncounterCockpit {
 			/* ---- The shell's own actions, so consoles and menus go through the same paths (undo, logs, toasts). ---- */
 			actions: {
 				pDamage: args => this._pDamage(args),
+				pOverkill: args => this._pOverkill(args),
+				pSaveOutcome: args => this._pSaveOutcome(args),
+				pRestoreFixedHp: args => this._pRestoreFixedHp(args),
 				pHp: args => this._pHp(args),
 				pCondition: args => this._pCondition(args),
 				pExhaustion: args => this._pExhaustion(args),
@@ -419,6 +456,7 @@ export class EncounterCockpit {
 				/** Open the saved-encounter chooser (the same dialog as ⋯ → Choose saved list…). */
 				pChooseList: () => this._pChooseList(),
 				pSendToDmScreen: () => this._pSendToDmScreen(),
+				pMinionGroupOutcome: args => this._pMinionGroupOutcome(args),
 			},
 		};
 	}
@@ -518,7 +556,11 @@ export class EncounterCockpit {
 	}
 
 	_getOrderIds (state) {
-		return getCockpitRailOrder({instances: state.instances, initiativeOf: it => getEncounterInitiativeTotal(state, it)});
+		return EncounterWorkspaceState.getInitiativeEntries(getEncounterPresentState(state, PartyRosterStore.get()))
+			.sort((a, b) => (a.entry.initiative == null) - (b.entry.initiative == null)
+				|| (b.entry.initiative ?? 0) - (a.entry.initiative ?? 0)
+				|| (a.entry.tieOrder ?? 0) - (b.entry.tieOrder ?? 0) || a.order - b.order)
+			.flatMap(({entry}) => entry.memberIds ?? [entry.id]);
 	}
 
 	/** Derived numbers are pure per (state, settings); one render asks for the same creature several times. */
@@ -536,21 +578,27 @@ export class EncounterCockpit {
 		return EncounterWorkspaceState.getInitiativeOrder(state).map(it => it.id);
 	}
 
+	_getTurnSkip (state) {
+		const absent = getEncounterAbsentIds(state, PartyRosterStore.get());
+		return getCockpitTurnSkip(state, {isEligible: instance => !instance.defeated && !absent.has(instance.id)});
+	}
+
 	/** The creature whose turn it is. For a shared group turn, the first member still standing. */
 	/** The creature whose turn it is, else the first one still fighting, else the first in the order. */
 	_getDefaultViewedId (state) {
 		const orderIds = this._getOrderIds(state);
-		const isSkipped = getCockpitTurnSkip(state);
+		const isSkipped = this._getTurnSkip(state);
 		return this._getActiveInstanceId(state) ?? orderIds.find(id => !isSkipped(id)) ?? orderIds[0] ?? null;
 	}
 
 	_getActiveInstanceId (state) {
 		const activeId = state.turn?.activeId;
 		if (!state.turn?.round || !activeId) return null;
-		if (state.instances.some(it => it.id === activeId)) return activeId;
+		if (state.instances.some(it => it.id === activeId)) return getEncounterAbsentIds(state, PartyRosterStore.get()).has(activeId) ? null : activeId;
 		const group = state.groups.find(it => it.id === activeId);
 		if (!group) return null;
-		const members = group.memberIds.map(id => state.instances.find(it => it.id === id)).filter(Boolean);
+		const absent = getEncounterAbsentIds(state, PartyRosterStore.get());
+		const members = group.memberIds.map(id => state.instances.find(it => it.id === id)).filter(it => it && !absent.has(it.id));
 		return (members.find(it => !it.defeated && it.hp?.current !== 0) || members[0])?.id ?? null;
 	}
 
@@ -562,7 +610,7 @@ export class EncounterCockpit {
 	}
 
 	_getTargets (state) {
-		return getCockpitDockTargetIds({selectedIds: this._ui.selectedIds, viewedId: this._ui.viewedId, instanceIds: state.instances.map(it => it.id)});
+		return getCockpitDockTargetIds({selectedIds: this._ui.selectedIds, viewedId: this._ui.viewedId, instanceIds: getEncounterPresentState(state, PartyRosterStore.get()).instances.map(it => it.id)});
 	}
 
 	_getLabels (state = this._engine.getState()) {
@@ -582,7 +630,7 @@ export class EncounterCockpit {
 	}
 
 	_getCtx () {
-		const state = this._engine.getState();
+		const state = getEncounterPresentState(this._engine.getState(), PartyRosterStore.get());
 		this._pruneUi(state);
 		const targets = this._getTargets(state);
 		const conditionCatalog = this._reference.conditions;
@@ -642,12 +690,15 @@ export class EncounterCockpit {
 
 	_renderEmpty () {
 		const isBroken = this._hasUnreadableSave;
+		const isAbsent = !isBroken && this._engine.getState().instances.length > 0;
 		this._ele.stageHead.replaceChildren(h("div.ewc-empty", null,
-			h("h2.ewc-empty__h", null, isBroken ? "Saved encounter unreadable" : "Start an encounter"),
+			h("h2.ewc-empty__h", null, isBroken ? "Saved encounter unreadable" : isAbsent ? "Everyone is absent" : "Start an encounter"),
 			h("p", null, isBroken
 				? "The saved encounter could not be read. It has not been changed; choose a saved list to replace it."
-				: "No creatures yet. Build an encounter in the Bestiary, save it as a pinned list, then open it here."),
+				: isAbsent ? "Saved combatants, HP and history are kept. Mark characters present in Party Tracker when they return."
+					: "No creatures yet. Build an encounter in the Bestiary, save it as a pinned list, then open it here."),
 			h("div.ewc-empty__btns", null,
+				isAbsent ? h("a.ewc-btn", {href: "partytracker.html"}, "Open Party Tracker") : null,
 				h("button.ewc-btn.ewc-btn--primary", {type: "button", disabled: !this._isCatalogReady, onclick: () => this._pChooseList()}, "Choose saved list…"),
 				h("a.ewc-btn", {href: "bestiary.html"}, "Open Bestiary"),
 			),
@@ -658,7 +709,7 @@ export class EncounterCockpit {
 		const {state, labels} = ctx;
 		const round = state.turn?.round || 0;
 		const turnOrderIds = this._getTurnOrderIds(state);
-		const prevTurn = round ? getCockpitLiveTurn({turn: state.turn, orderIds: turnOrderIds, mode: "prev", isSkipped: getCockpitTurnSkip(state)}) : null;
+		const prevTurn = round ? getCockpitLiveTurn({turn: state.turn, orderIds: turnOrderIds, mode: "prev", isSkipped: this._getTurnSkip(state)}) : null;
 		const hasInit = turnOrderIds.length > 0;
 		const sharedGroup = round && state.turn?.activeId && !state.instances.some(it => it.id === state.turn.activeId)
 			? state.groups.find(it => it.id === state.turn.activeId) : null;
@@ -670,6 +721,9 @@ export class EncounterCockpit {
 		const enc = h("div.ewc-bar__enc", null,
 			h("h1.ewc-bar__title", {title: state.sourceList?.name || ""}, state.sourceList?.name || "Encounter"),
 			diff ? this._getDifficultyBadge(diff) : null,
+			getEncounterAbsentIds(this._engine.getState(), PartyRosterStore.get()).size
+				? h("a.ewc-muted", {href: "partytracker.html", title: "Absent combatants keep their saved HP and history. Mark them present in Party Tracker to return."}, `${getEncounterAbsentIds(this._engine.getState(), PartyRosterStore.get()).size} absent`)
+				: null,
 		);
 
 		const turn = h("div.ewc-bar__turn", {role: "group", "aria-label": "Turn"},
@@ -923,7 +977,7 @@ export class EncounterCockpit {
 			...this._ext.menuItems.map(it => item(it.keys ? [it.label, kbd(getCockpitKeyLabels(it.keys, {isMac: this._isMac}))] : it.label, () => it.onclick(), {disabled: !!it.disabled?.(ctx), title: it.title || null, act: it.id})),
 			this._ext.menuItems.length ? h("div.ewc-menu__sep", {role: "separator"}) : null,
 			item("Choose saved list…", () => this._pChooseList(), {disabled: !this._isCatalogReady, act: "choose"}),
-			item("Send to DM Screen", () => this._pSendToDmScreen(), {disabled: !ctx.state.instances.length, title: "Queue the selection (or everyone still fighting) for the DM Screen initiative tracker", act: "dmscreen"}),
+			item(h("span", null, "Send to DM Screen", h("span.ewc-menu__detail", null, getCockpitHandoff(ctx).description)), () => this._pSendToDmScreen(), {disabled: !ctx.state.instances.length, act: "dmscreen"}),
 			h("a.ewc-menu__item", {role: "menuitem", href: "encounterworkspace.html?ew=1"}, "Open the classic workspace"),
 			item("Show the how-to hint", () => this._runHooks("showHint"), {act: "hint"}),
 			item(["Keyboard shortcuts", kbd(getCockpitKeyLabels(["Shift", "?"], {isMac: this._isMac}))], () => this._openHelp(), {act: "shortcuts"}),
@@ -1185,11 +1239,19 @@ export class EncounterCockpit {
 		}
 		const isStart = !state.turn?.round;
 		const mode = isStart ? "start" : "next";
-		const rolls = this._wsSettings.autoRollRecharge ? await this._pRollTurnRecharges(state, mode) : [];
+		let rolls;
+		try {
+			rolls = this._wsSettings.autoRollRecharge ? await this._pRollTurnRecharges(state, mode) : [];
+		} catch (e) {
+			this.toast(`The turn could not be prepared: ${getErrorMessage(e)}. Try Next again.`, {kind: "error"});
+			return;
+		}
 		if (this._engine.getState() !== state) return this.toast("The encounter changed while rolling recharge; the turn did not advance.", {kind: "error"});
 		let readyCount = 0;
+		const notices = [];
 		const next = await this._pCommit(isStart ? "Start combat" : "Next turn", (draft, {log}) => {
-			const advanced = this._withLiveTurn(draft, mode, {log, isAdvance: true});
+			if (this._engine.getState() !== state) throw new Error("The encounter changed before advancing; choose Next again.");
+			const advanced = this._withLiveTurn(draft, mode, {log, isAdvance: true, notices});
 			if (!advanced) throw new Error("There is no turn to move to.");
 			if (!rolls.length) return advanced;
 			const out = withCockpitRechargeRolls(advanced, rolls, {labels: this._getLabels(advanced), log});
@@ -1197,22 +1259,20 @@ export class EncounterCockpit {
 			return out.state;
 		});
 		if (!next) return;
-		this._afterTurnChange(state, next);
+		this._afterTurnChange(state, next, {kind: "advance"});
 		if (rolls.length) this.toast(`Recharge: ${readyCount} of ${rolls.length} spent ${rolls.length === 1 ? "ability" : "abilities"} ready.`, {isUndo: true});
+		if (notices.length) this.toast(`${notices.length} source-trait ${notices.length === 1 ? "notice" : "notices"}. Review the encounter log; no conditions were removed automatically.`, {isUndo: true});
 	}
 
 	/** D6: roll 1d6 for each spent Recharge ability of whoever's turn is about to start. Rolls happen before the commit. */
 	async _pRollTurnRecharges (state, mode) {
-		let preview;
-		try {
-			preview = this._withLiveTurn(state, mode);
-		} catch {
-			return [];
-		}
+		const preview = this._withLiveTurn(EncounterWorkspaceState.validate(state), mode, {isAdvance: true});
 		if (!preview) return [];
 		const labels = this._getLabels(preview);
 		const rolls = [];
+		const absent = getEncounterAbsentIds(preview, PartyRosterStore.get());
 		for (const {id, recharge} of getCockpitTurnRecharges(preview)) {
+			if (absent.has(id)) continue;
 			let roll = null;
 			try {
 				roll = await Renderer.dice.pRoll2("1d6", {isUser: false, name: labels.get(id), label: `${recharge.name} recharge (${recharge.min}–6)`}, {isResultUsed: false});
@@ -1227,11 +1287,11 @@ export class EncounterCockpit {
 
 	async _pPrevTurn () {
 		const state = this._engine.getState();
-		const turn = getCockpitLiveTurn({turn: state.turn, orderIds: this._getTurnOrderIds(state), mode: "prev", isSkipped: getCockpitTurnSkip(state)});
+		const turn = getCockpitLiveTurn({turn: state.turn, orderIds: this._getTurnOrderIds(state), mode: "prev", isSkipped: this._getTurnSkip(state)});
 		if (!turn) return this.toast(state.turn?.round ? "This is the first turn of combat." : "Combat hasn't started.");
 		// Going back only moves the marker; durations are not un-ticked (undo is the way to rewind them).
 		const next = await this._pCommit("Previous turn", draft => this._withLiveTurn(draft, "prev"));
-		if (next) this._afterTurnChange(state, next);
+		if (next) this._afterTurnChange(state, next, {kind: "previous"});
 	}
 
 	/**
@@ -1240,13 +1300,22 @@ export class EncounterCockpit {
 	 * skipped caster's battlefield entries still count down and durations tick once when the round wraps.
 	 * Returns the new state, or null when there is no turn to move to.
 	 */
-	_withLiveTurn (state, mode, {log, isAdvance = false} = {}) {
-		const target = getCockpitLiveTurn({turn: state.turn, orderIds: this._getTurnOrderIds(state), mode, isSkipped: getCockpitTurnSkip(state)});
+	_withLiveTurn (state, mode, {log, isAdvance = false, notices} = {}) {
+		const target = getCockpitLiveTurn({turn: state.turn, orderIds: this._getTurnOrderIds(state), mode, isSkipped: this._getTurnSkip(state)});
 		if (!target) return null;
 		let out = state;
 		for (let ix = 0; ix < target.steps; ix++) {
+			const absent = getEncounterAbsentIds(out, PartyRosterStore.get());
+			const previousMemberIds = getEncounterTurnParticipants(out, out.turn.activeId).memberIds.filter(id => !absent.has(id));
 			const stepped = EncounterWorkspaceState.withTurn(out, ix === 0 ? mode : mode === "prev" ? "prev" : "next");
-			out = isAdvance ? withCockpitTurnAdvanced(stepped, {previousTurn: out.turn, log}) : stepped;
+			out = isAdvance ? withCockpitTurnAdvanced(stepped, {
+				previousTurn: out.turn,
+				previousMemberIds,
+				nextMemberIds: getEncounterTurnParticipants(stepped, stepped.turn.activeId).memberIds.filter(id => !absent.has(id)),
+				transitionKind: mode === "prev" ? "previous" : "advance",
+				log,
+				notices,
+			}) : stepped;
 		}
 		return out;
 	}
@@ -1255,13 +1324,26 @@ export class EncounterCockpit {
 		await this._pCommit("Reset turns", draft => EncounterWorkspaceState.withTurn(draft, "reset"));
 	}
 
-	_afterTurnChange (before, after) {
+	_afterTurnChange (before, after, {kind = "advance"} = {}) {
 		const id = this._getActiveInstanceId(after);
 		if (id) {
 			this._view(id);
 			this._scrollRowIntoView(id);
 		}
-		this._runHooks("turnChanged", {before, after, activeInstanceId: id});
+		this._runHooks("turnChanged", {before, after, activeInstanceId: id, kind});
+	}
+
+	async _pJumpToTurn (id) {
+		const state = this._engine.getState();
+		const target = getEncounterTurnParticipants(state, id);
+		if (state.turn.activeId === target.entryId) return state;
+		const next = await this._pCommit("Jump to turn", draft => {
+			if (this._engine.getState() !== state) throw new Error("The encounter changed before jumping; choose the turn again");
+			if (this._getTurnSkip(draft)(target.entryId)) throw new Error("This creature cannot take a turn. Choose a creature still in combat.");
+			return EncounterWorkspaceState.withTurn(draft, {type: "jump", id});
+		});
+		if (next) this._afterTurnChange(state, next, {kind: "jump"});
+		return next;
 	}
 
 	async _pSetInitiative (id, total) {
@@ -1272,36 +1354,42 @@ export class EncounterCockpit {
 	async _pRollInitiative (ids, {isReroll = false, rollMode = "normal", toastText = null} = {}) {
 		const state = this._engine.getState();
 		const labels = this._getLabels(state);
+		const absent = getEncounterAbsentIds(state, PartyRosterStore.get());
 		const seen = new Set();
 		const results = [];
 		const lines = [];
 		for (const id of ids) {
-			const instance = state.instances.find(it => it.id === id);
-			if (!instance) continue;
 			const group = getEncounterSharedGroup(state, id);
 			const key = group?.id ?? id;
 			if (seen.has(key)) continue;
 			seen.add(key);
-			const name = group ? `${labels.get(id)} ×${group.memberIds.length}` : labels.get(id);
+			const participants = getEncounterTurnParticipants(state, id);
+			const eligible = participants.eligibleMemberIds.filter(memberId => !absent.has(memberId)).map(memberId => state.instances.find(it => it.id === memberId));
+			if (!eligible.length) { lines.push(`${labels.get(id) || id}: no eligible creatures`); continue; }
+			const instance = group ? eligible.reduce((best, it) => getEncounterInitiativeBonus(this._getEffective(it)) > getEncounterInitiativeBonus(this._getEffective(best)) ? it : best) : eligible[0];
+			const name = group ? `${instance.customGroup || labels.get(instance.id)} ×${group.memberIds.length}` : labels.get(instance.id);
 			if (!Number.isSafeInteger(Renderer.monster.getInitiativeBonusNumber({mon: this._getEffective(instance)}))) {
 				lines.push(`${name}: no initiative bonus`);
 				continue;
 			}
 			try {
 				const rolled = await pRollEncounterInstance({instance, name, rollType: "initiative", key: "dex", label: "Initiative (Dexterity check)", rollMode});
-				results.push({id, total: rolled.total});
+				results.push({id: key, total: rolled.total});
 				lines.push(`${name} ${rolled.total}`);
 			} catch (e) {
 				lines.push(`${name}: ${getErrorMessage(e)}`);
 			}
 		}
 		if (!results.length) return this.toast(lines.length ? `No initiative rolled. ${lines.join(" · ")}.` : "No initiative to roll.", {kind: "error"});
+		if (this._engine.getState() !== state) return this.toast("The encounter changed while rolling initiative; no results were saved. Roll again.", {kind: "error"});
 		const summary = `Initiative${rollMode === "normal" ? "" : ` (${rollMode})`}: ${lines.join(" · ")}`;
 		const next = await this._pCommit(isReroll ? "Re-roll initiative" : "Roll initiative", (draft, {log}) => {
+			if (this._engine.getState() !== state) throw new Error("The encounter changed before saving initiative; roll again");
 			log("roll", summary);
 			return EncounterWorkspaceState.withInitiativeResults(draft, results);
 		});
 		if (next) this.toast(toastText ? `${toastText} ${summary}.` : `${summary}.`, {isUndo: true});
+		return next;
 	}
 
 	/* -------------------------------------------- Rolls & resources -------------------------------------------- */
@@ -1350,64 +1438,182 @@ export class EncounterCockpit {
 		await this._pCommit(`End concentration — ${this._getLabels().get(id)}`, (draft, {log}) => { endEncounterConcentration(draft, id, {log}); });
 	}
 
+	async _pMinionGroupOutcome (args) {
+		const state = this._engine.getState();
+		if (!args.expectedState || args.expectedState !== state) {
+			this.toast("The minion attack review is stale. Re-review the same dice before applying.", {kind: "error"});
+			return {ok: false};
+		}
+		let preview;
+		try {
+			preview = getCockpitMinionGroupPreview(state, args.form, this._settings);
+			if (preview.fingerprint !== args.rolled?.fingerprint) throw new Error("Attack inputs changed. Review and roll again.");
+		} catch (e) {
+			this.toast(`Minion attack not applied: ${getErrorMessage(e)}.`, {kind: "error"});
+			return {ok: false};
+		}
+		let isHit;
+		try { isHit = getCockpitMinionGroupHit(preview, args.rolled, args.form); } catch (e) {
+			this.toast(getErrorMessage(e), {kind: "error"});
+			return {ok: false};
+		}
+		if (isHit && preview.target) {
+			const applied = await this._pApplyDamageTransaction({label: "Minion group attack", args, execute: applyCockpitMinionGroupToDraft});
+			if (!applied.ok) return applied;
+			const {outcome, state: next} = applied;
+			this.toast(`Minion attack applied: ${outcome.amount} defended damage.`, {isUndo: true});
+			this._runHooks("damageApplied", {amount: outcome.amount,
+				damageType: null,
+				source: args.form.source,
+				isCrit: false,
+				results: outcome.results,
+				skippedIds: outcome.skippedIds,
+				targetIds: [preview.target.id],
+				state: next});
+			return {ok: true, outcome};
+		}
+		if (this._hasUnreadableSave) {
+			this.toast("The saved encounter could not be read. Choose a saved list before recording a receipt.", {kind: "error"});
+			return {ok: false};
+		}
+		const reviewed = JSON.stringify(state);
+		let outcome;
+		try {
+			await this._engine.pCommit("Minion attack receipt", (draft, {log}) => {
+				if (JSON.stringify(draft) !== reviewed) throw new Error("The encounter changed before the receipt could be saved. Re-review.");
+				outcome = applyCockpitMinionGroupToDraft(draft, {...args, settings: this._settings, log});
+				return outcome.state;
+			}, {isUndoable: false});
+			this.toast("Minion attack receipt saved. No target HP changed.");
+			return {ok: true, outcome};
+		} catch (e) {
+			this.toast(`Receipt was not saved: ${getErrorMessage(e)}. The dice can be retried.`, {kind: "error"});
+			return {ok: false};
+		}
+	}
+
 	/* -------------------------------------------- HP -------------------------------------------- */
 
-	async _pDamage ({amount, amountText, damageType, source, isCrit, decisions, targetIds}) {
+	async _pApplyDamageTransaction ({label, args, execute}) {
+		const state = this._engine.getState();
+		if (args.expectedState && args.expectedState !== state) {
+			this.toast("The encounter changed while this damage was being reviewed. Review the same rolled amount again.", {kind: "error"});
+			return {ok: false};
+		}
+		try {
+			execute(cloneEncounterState(state), {...args, settings: this._settings});
+		} catch (error) {
+			if (error.minionTraits) {
+				const rulings = await pAskCockpitMinionRulings(this.getApi(), error.minionTraits);
+				if (!rulings) return {ok: false};
+				return this._pApplyDamageTransaction({label, execute, args: {...args, expectedState: state, traitRulings: {...args.traitRulings, ...rulings}}});
+			}
+			if (Array.isArray(error.unresolved)) return {unresolved: error.unresolved};
+			this.toast(`${label} was not saved: ${getErrorMessage(error)}. Nothing changed.`, {kind: "error"});
+			return {ok: false};
+		}
+		const reviewed = JSON.stringify(state);
+		let outcome;
+		try {
+			const next = await this._pCommit(label, (draft, {log}) => {
+				if (JSON.stringify(draft) !== reviewed) throw new Error("The encounter changed before damage could be saved. Review again.");
+				outcome = execute(draft, {...args, settings: this._settings, log});
+				log("damage", label);
+				return outcome.state;
+			});
+			if (!next) return {ok: false};
+			return {ok: true, outcome, state: next};
+		} catch (error) {
+			if (Array.isArray(error.unresolved)) return {unresolved: error.unresolved};
+			this.toast(`${label} was not saved: ${getErrorMessage(error)}. Nothing changed.`, {kind: "error"});
+			return {ok: false};
+		}
+	}
+
+	async _pOverkill (args) {
+		const captured = this._engine.getState();
+		if ((args.expectedState && args.expectedState !== captured)
+			|| (args.expectedSettings && JSON.stringify(args.expectedSettings) !== JSON.stringify(this._settings))) {
+			this.toast("The encounter changed. Review the same overkill rolls again; source rulings must be reconfirmed.", {kind: "error"});
+			return {ok: false};
+		}
+		let receipt;
+		const input = getCockpitOverkillInputKey(args);
+		const settingsKey = JSON.stringify(this._settings);
+		const answers = {decisions: args.decisions || {}, allocations: args.allocations || {}, conventions: args.conventions || {}};
+		const preservesAnswers = (previous, next) => Object.entries(previous).every(([key, value]) => value && typeof value === "object"
+			? next?.[key] && preservesAnswers(value, next[key]) : next?.[key] === value);
+		const rulingContext = {state: captured, input, settingsKey, answers: JSON.parse(JSON.stringify(answers))};
+		let traitRulings = args.rulingContext?.state === captured && args.rulingContext.input === input
+			&& args.rulingContext.settingsKey === settingsKey && args.rulingContext.answers
+			&& preservesAnswers(args.rulingContext.answers, answers) ? args.traitRulings || {} : {};
+		const applied = await this._pApplyDamageTransaction({
+			label: "Overkill",
+			args: {...args, traitRulings, expectedState: captured},
+			execute: (draft, options) => {
+				if (args.expectedSettings && JSON.stringify(args.expectedSettings) !== JSON.stringify(options.settings)) throw new Error("Overkill settings changed. Review the same rolls again.");
+				traitRulings = options.traitRulings || {};
+				try {
+					const out = applyCockpitOverkillToDraft(draft, options);
+					receipt = out.receipt;
+					return out;
+				} catch (error) {
+					receipt = error.overkillReceipt;
+					throw error;
+				}
+			},
+		});
+		if (!applied.ok) return {...applied, ok: false, receipt, traitRulings, rulingContext, capturedState: captured};
+		const {outcome, state} = applied;
+		this.toast("Saved", {isUndo: true});
+		this._runHooks("damageApplied", {results: outcome.results, skippedIds: [], targetIds: outcome.results.map(it => it.id), state});
+		return {ok: true, receipt: outcome.receipt, results: outcome.results};
+	}
+
+	async _pDamage (args) {
+		const {amount, amountText, damageType, source, isCrit, targetIds} = args;
 		const state = this._engine.getState();
 		const labels = this._getLabels(state);
 		if (!state.instances.some(it => targetIds.includes(it.id) && it.hp?.max != null && it.hp?.current != null)) {
 			this.toast("None of the targets have HP set. Set their HP first.", {kind: "error"});
 			return {ok: false};
 		}
-		let outcome = null;
-		const label = `${amount}${damageType ? ` ${damageType}` : ""} damage → ${this._getWho(targetIds, labels)}`;
-		let next;
-		try {
-			next = await this._pCommit(label, (draft, {log}) => {
-				if (damageType) {
-					outcome = EncounterWorkspaceState.withTypedDamage(draft, {
-						amount,
-						damageType,
-						source,
-						decisions,
-						targetIds,
-						getExtraDefenses: getCockpitExtraDefensesGetter(draft, this._settings),
-					});
-				} else {
-					const result = EncounterWorkspaceState.withHpOperation(draft, {operation: {mode: "delta", value: -amount}, targetIds});
-					outcome = {...result, results: result.snapshots.map(({id, before, after}) => ({id, damage: amount, defenses: {}, before, after, concentrationDc: null}))};
-				}
-				const extra = `${isCrit ? " (critical hit)" : ""}${amountText && amountText !== `${amount}` ? ` [${amountText}]` : ""}`;
-				log("damage", `${getCockpitDamageSummary({amount, damageType, results: outcome.results, labels, skippedIds: outcome.skippedIds})}${extra}`);
-				const out = outcome.state;
-				outcome.results.forEach(({id, damage, before, after}) => {
-					const leftover = damage - Math.max(0, (before?.temp || 0) - (after?.temp || 0));
-					applyEncounterDeathSaveDamage(out, {id, damage: leftover, hpBefore: before?.current ?? 0, isCrit, monsterDeathSaves: this._settings.monsterDeathSaves, ruleset: this._settings.ruleset, log});
-				});
-				return out;
-			});
-		} catch (e) {
-			if (Array.isArray(e?.unresolved)) return {unresolved: e.unresolved};
-			this.toast(`${label} was not saved: ${getErrorMessage(e)}. Nothing changed.`, {kind: "error"});
-			return {ok: false};
-		}
-		if (!next) return {ok: false};
-		// A creature that dropped to 0 lost its concentration in the same commit; no save to prompt for.
-		const results = outcome.results.map(it => ({...it, concentrationDc: this._getConcentrationDc(next, it)}));
+		const label = `${amount}${damageType ? ` ${damageType}` : ""} damage → ${this._getWho(targetIds, labels)}${isCrit ? " (critical hit)" : ""}${amountText && amountText !== `${amount}` ? ` [${amountText}]` : ""}`;
+		const applied = await this._pApplyDamageTransaction({label, args, execute: applyCockpitDamageToDraft});
+		if (!applied.ok) return applied;
+		const {outcome, state: next} = applied;
+		const {results} = outcome;
 		this.toast(getCockpitDamageSummary({amount, damageType, results, labels, skippedIds: outcome.skippedIds}), {isUndo: true});
 		this._runHooks("damageApplied", {amount, damageType, source, isCrit, results, skippedIds: outcome.skippedIds, targetIds, state: next});
 		return {ok: true};
 	}
 
-	/**
-	 * Untyped damage goes through withHpOperation, which does not report concentration; add it for creatures that
-	 * still concentrate after the hit (dropping to 0 HP already ended it).
-	 */
-	_getConcentrationDc (state, {id, before, after}) {
-		const instance = state.instances.find(it => it.id === id);
-		if (!instance || !getEncounterConcentration(instance) || !before || !after) return null;
-		const lost = ((before.current ?? 0) - (after.current ?? 0)) + ((before.temp ?? 0) - (after.temp ?? 0));
-		return lost > 0 ? getEncounterConcentrationDc(lost) : null;
+	async _pSaveOutcome (args) {
+		const label = `Apply save outcome${args.amountText ? ` [${args.amountText}]` : ""}`;
+		const applied = await this._pApplyDamageTransaction({label, args, execute: applyCockpitSaveOutcomeToDraft});
+		if (!applied.ok) return applied;
+		const {outcome, state} = applied;
+		this.toast("Save outcome applied.", {isUndo: true});
+		this._runHooks("damageApplied", {amount: args.amount, damageType: args.outcome.damageType, source: args.source, results: outcome.results, skippedIds: outcome.skippedIds, targetIds: args.rolled.results.map(it => it.id), state});
+		return {ok: true};
+	}
+
+	async _pRestoreFixedHp ({targetIds}) {
+		const next = await this._pCommit("Use fixed statblock HP (restores current HP)", draft => {
+			if (!Array.isArray(targetIds) || !targetIds.length || new Set(targetIds).size !== targetIds.length) throw new Error("Choose targets with unknown HP.");
+			for (const id of targetIds) {
+				const instance = draft.instances.find(it => it.id === id);
+				const fixed = instance && getEncounterFixedHp(getEncounterEffectiveMonster(instance));
+				if (!instance || fixed == null || instance.hp.current != null || instance.hp.max != null) throw new Error("Only creatures with unknown current/max HP and fixed statblock HP can be restored.");
+				instance.hp = {current: fixed, max: fixed, temp: instance.hp.temp};
+				instance.defeated = false;
+				instance.deathSaves = null;
+				instance.minionRuling = null;
+			}
+			return draft;
+		});
+		if (next) this.toast("Fixed statblock HP restored, including current HP.", {isUndo: true});
+		return {ok: !!next};
 	}
 
 	async _pHp ({mode, amount, amountText, targetIds}) {
@@ -1548,7 +1754,7 @@ export class EncounterCockpit {
 
 	async _pSendToDmScreen () {
 		const state = this._engine.getState();
-		const ids = this._ui.selectedIds.length ? this._ui.selectedIds : state.instances.filter(it => !it.defeated).map(it => it.id);
+		const {ids} = getCockpitHandoff({state, ui: this._ui});
 		try {
 			const snapshot = getEncounterHandoffSnapshot({state: {...state, selectedIds: ids}});
 			const result = await this._handoffStore.pQueue({
@@ -1561,7 +1767,7 @@ export class EncounterCockpit {
 				}),
 			});
 			if (!result?.ok) return this.toast("Kept the encounter that was already queued.");
-			this.toast(`Queued ${getCockpitPlural(snapshot.entries.length, "creature")} for the DM Screen. Open it and confirm Import on the initiative tracker.`, {
+			this.toast(`Queued an initiative snapshot of ${getCockpitPlural(snapshot.entries.length, "combatant")}. Choose “Import here” in the DM Screen’s Initiative Tracker. Later edits stay separate.`, {
 				action: {label: "Open DM Screen", onclick: () => { window.location.href = "dmscreen.html"; }},
 			});
 		} catch (e) {

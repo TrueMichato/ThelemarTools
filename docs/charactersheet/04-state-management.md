@@ -18,13 +18,51 @@ level up or at level 20; multiclass characters use their combined level.
 ## Character drafts, roster persistence, and deletion
 
 The Page controller owns character identity and the saved roster; State owns the
-character's content. Opening **Create New Character** creates an unsaved draft,
+character's content. Choosing **New draft** creates an unsaved draft,
 not a saved-list entry. Merely displaying the dropdown never creates a record.
 An untouched draft is discarded when you choose New or switch characters and is
 not mirrored on unload. An edited draft is saved before leaving. Explicit Save
 and ordinary mutation handlers remain valid even for unnamed, incomplete, or
 defaults-only characters; there is no name/class-content validity filter.
 Existing saved characters are never retroactively treated as empty drafts.
+
+**Characters** opens the local library next to the quick selector, including on
+the collapsed phone header. Search by name or class. The current sheet appears
+first, even when it is an unsaved draft. Each saved row shows its level, classes
+and local save time when available. If two rows still look alike, compare their
+IDs. Clearing the search shows the full list again. Searching never saves.
+
+**Open** saves edits before switching. **New** starts the builder and **Import**
+opens the existing file/JSON dialog. **Duplicate** adds a separately saved copy
+without switching sheets. **Export** downloads JSON. For the current sheet these
+two actions use live content. For an inactive character they use the saved record
+or the newer **Recovery copy** named in the list, including fields this version
+doesn't recognize. They don't load class rules, change the original or collect
+items and spells waiting for that character. An interrupted first save can also
+appear as a recovery copy without a saved row.
+
+While a save is pending, wait for it to finish. If it fails, use **Retry save**
+or **Export** the current sheet. If the list can't be read, use **Retry**; a
+failed read doesn't mean the library is empty.
+
+**Reopen my last character** is on by default. A plain visit opens the last
+saved character you successfully opened in this browser. You can turn it off
+in **Characters**, on the start screen or under **More → Settings → This browser** without closing
+the current sheet. This forgets the ID, not the character. Turning it back on
+while viewing a saved character remembers that character. Reloading a link
+with `?id=…` still follows the link. A spawn link also takes precedence, even
+when invalid. No link or failed load falls back to another saved character.
+
+With no remembered ID, the start screen still offers **Resume** for the most
+recent local save. That's a different choice: a background save in another tab
+can change **Resume**, but cannot change which character opens automatically
+or switch the sheet you're using. A new draft or duplicate becomes eligible
+only after its first successful save, even without a name or class. The two
+browser preferences (`charsheet-reopen-last-character`, `charsheet-last-character-id`)
+are raw localStorage values, not character data or part of a site backup.
+An ID absent from both the roster and recovery storage is forgotten. A storage
+error or missing rules leave the ID intact. Restore access, then **Retry in new
+tab**, or choose a different character or blank sheet.
 
 `charsheet-characters` is the canonical IndexedDB roster. The dropdown uses the
 Page's canonical roster cache, not State's `getAllCharacters()` singleton. All
@@ -33,12 +71,128 @@ fallback where Web Locks are unavailable. Saves capture their target and payload
 before awaiting; each locked write rereads the current roster so a queued save,
 import, or bulk confirmation cannot erase a newer survivor.
 
+Respec, Level Up and Add Class use `getCharacterCommitContext()` to pin the raw actor and the whole
+row actually loaded or saved (not a subsequent library refresh).
+`createCharacterCandidate(context)` gives editors a detached State. The
+awaited `pCommitCharacterCandidate({context, candidate, isCurrent})` rechecks the
+draft predicate, actor, row, deletion marker and recovery copy under the Page
+lock. Only a real first save may insert an absent row. The candidate does not
+become an unload mirror. Page rereads the stamped row even on a write error;
+only a match returns `committed: true`. Render only when `published` is true
+and `after.isCurrent()` still holds. Surface `warning` without rolling back.
+An unverified write or conflict pauses further saves for that actor until
+reload; export unsaved live edits before leaving.
+
+Level Up and Add Class pin the context before class selection. The wizard and each award
+calculation use separate detached States. Pass `{state: candidate, isCurrent}`
+through pending spell (including scribing) and feature pickers, and the same
+options plus `allowPrompt: true` to companion reconciliation. These calls
+must not render or save intermediate choices. A closed wizard, changed draft
+or changed actor invalidates the pending operation. Recheck after each await,
+sync the canonical ledger before recalculating HP, and commit the reviewed
+candidate once. An accepted save with a warning is not a retry.
+
+Add Class carries the original context from the selector into Level 1
+Choices, not a new snapshot taken after the prerequisite prompt. Both paths
+use `_applyLevelUp` with `isMulticlass: true`. `_awardMulticlass` appends
+class level 1 at the next **character** level, never overwriting an existing
+history row. It reads `multiclassing.proficienciesGained` rather than
+starting proficiencies and records reversible grants. An existing tool
+is not a new reversible grant. Use `getClassSpellcastingModel` for spell
+ownership: a `preparedSpellsProgression` table can also size a known list.
+
 Recent edits have a synchronous per-character rescue mirror
 (`charsheet-active-mirror__<id>`). Page persistence metadata `_savedAt` is ordered
 and `_saveRevision` is unique per snapshot. A successful write clears only the
 matching mirror, not a newer queued edit. New/switch/load generations invalidate
 older asynchronous character loads; load-time transfers stay isolated until the
 selected character can still be safely activated.
+
+Rest Undo is a conditional replacement, not an ordinary edit. It passes
+`expectedRecordJson` to `_saveCurrentCharacter`. Under the roster lock the
+writer checks the full expected row, absence of another rescue, and the live
+owner and data before staging its own mirror. An unsuccessful write clears
+only that attempt's matching mirror, so a failed Undo cannot win on reload.
+Compensating a failed or cancelled rest uses the same locked comparison,
+allowing only the exact failed attempt's rescue if present. A failed
+compensation retains its own pre-rest rescue without clearing a later edit.
+Ordinary edits still stage their rescue synchronously before waiting for the
+lock and keep it on failure.
+
+### Saved public books
+
+The standalone Sheet saves a copy automatically after the configured books
+download, their inherited rules resolve and the Sheet builds its catalog.
+On later visits the Sheet can use that copy even when the **public book
+servers** aren't reachable. The site, its two local index files, local books
+and core data must still load. This is not a general offline mode. A copy is
+specific to this browser and site path; private browsing and storage eviction
+can remove it.
+
+**Settings → This browser → Clear public book cache** removes only these
+copies, including pending updates. The size shown is the raw file size,
+counting shared files once, not browser database overhead. Clearing does not
+remove installed books, characters or edits. It leaves open sheets alone.
+Next time, connect to the book servers to download a new set. Neither
+character export nor **Save State** includes this cache.
+
+Each open sheet keeps its own rules. A background check uses normal HTTP
+freshness and downloads changes for the **next open**. A candidate must
+still pass the real merge and Sheet catalog checks before it can replace the
+verified set. If a check fails, read **Book loading → Details** for any known
+file or required source. **Retry** never replaces an open character's rules.
+After a successful retry, save any edits and reopen. Without a usable saved
+set, the loader can retry the merge once without books that depend on an
+unavailable source. It never saves this partial result. If it can't identify
+the affected books safely, the combined catalog stays unavailable.
+
+The cache covers public JSON under the default homebrew and prerelease
+repositories, not custom repositories, uploaded books, local files, fonts
+or images. Changing the ordered index, local book contents or installed
+books prevents replay under the old configuration. When a publisher forbids
+storage or the browser lacks room, usable downloads still work in this tab.
+
+**Class rules unavailable.** Before loading even a temporary State, the Sheet
+checks the winning raw save (including a newer rescue) against its loaded classes
+and their attached subclasses. A different book's same-named choice is not a
+replacement. A saved short name such as `Life` can identify `Life Domain` only
+when it resolves uniquely for that parent class, edition and subclass source.
+When a homebrew class offers both an official subclass and its adaptation
+for another edition, an exact full name and book can select the unique
+original if neither printing targets that homebrew class directly.
+If an older save has no subclass selected, the check also considers the subclass
+that migration would recover from its owned features, never from history alone.
+An owned subclass feature without `subclassSource` uses its own `source`, then
+the class source, in the same order as migration.
+A missing named, source-qualified choice needs corroboration from
+the character's matching level history, owned features or a book declaring that
+source. An unresolved copy missing its feature list is also unavailable. Failed
+URLs alone, old history without a current choice, manual/custom entries and
+unidentified legacy entries do not block a sheet.
+
+The affected character stays unopened rather than recalculating features, spell
+grants or resource limits. The roster, rescue and queued transfers stay intact.
+The previous sheet stays selected, or startup offers a separate unsaved draft.
+**Download original JSON** saves the selected raw snapshot without repairs.
+Restore the indicated books, using **Retry** where offered. A download does not
+update this tab's rules: use **Retry in new tab** (also works for a rescue with
+no roster row), or save other edits, reload and select the character again.
+The Import dialog and Play Mode accept a flat character, `{character: ...}` or
+the Sheet's `{version, data}` format. Both check the character inside the file,
+not the wrapper, before loading. The dialog keeps the entered JSON for retry.
+Play Mode uses **Replace current character**: a successful import keeps the
+current ID and saves the replacement. A rejected file leaves the current sheet
+and saved copy alone and can be selected again.
+If a live sheet loses required rules,
+save and live transfers stop and unload won't overwrite its rescue. Export edits
+before reloading. This check does not audit individual grants, spells, items,
+or other character content.
+
+**Delete** asks about one character. **Bulk delete…** is separate, below the
+unfiltered list when there are multiple saves. Review the selection and confirm;
+three or more require typing `DELETE`. If any selected save or recovery copy
+changes before confirmation finishes, the whole deletion stops. Review the
+refreshed list before trying again.
 
 Normal and bulk deletion share one exact-ID transaction. Confirmation targets
 the originally requested IDs, even if the active selection changes meanwhile.
@@ -76,23 +230,120 @@ unrelated new selection.
 
 All character information is stored in a private `_data` object. Understanding this structure is essential for working with the state.
 
+### Inspecting stored resource pools
+
+Use `state.getResourcePoolSnapshot()` for a read-only view, or
+`CharacterSheetState.projectResourcePools({resources, features, spellcasting})`
+for an already-normalized detached actor. Unlike `getResources()`, neither
+repairs grants, creates rows or projects gemstone and synthetic counters.
+Each stored row yields a detached `id`, `name`, `current`, `max`, `recharge`,
+`shortRestRecovery`, `featureId`, `linkedInnateSpellId`, `kind` and `issues`.
+
+`mirrored` means a matching feature use counter (even without a mirror flag)
+or a reciprocally linked innate spell. Count the balance once. An owner
+without uses or a pool with no feature ID can be `independent`. Never join by
+name. For `unresolved` rows, withhold the affected calculation and inspect
+`issues`: links can be missing or ambiguous, counters or recovery metadata
+can disagree, and `feat-link-unchecked` requires a separate feat check.
+The snapshot reports stored values, not grant validity or a recovery decision.
+Recheck the actor and live balance before using the existing writer.
+
+**Single-use features.** Proficiency or an ability modifier can change an
+effect without adding uses. For example, a Gnoll's Thrill of the Hunt lasts
+more hours as proficiency increases, but the mark stays spent until a long
+rest. Healing Hands and Celestial Revelation also recover on a long rest.
+Sacred Protection and Enthralling Performance recover on either rest.
+Unstable Poison tracks one brew per rest, not the bonus to tool checks.
+For features with an alternative payment, the counter tracks the free use.
+
+On load and recalculation the sheet checks the feature and its `featureId`-linked
+pool. A full legacy pool becomes 1/1; if either counter records a spent use,
+both stay at 0/1 until the appropriate rest. A separate counter with the same
+name is not evidence of use. Spell preparation and infusion duration do not
+grant charges. Genuine scaling counts, such as Chronological Interference,
+still grow with proficiency.
+
+For these grants, a second pool with the same owner but a different purpose
+(such as salve doses) is independent. Only the matching activation name or
+an explicit mirror identifies the use counter. Repair skips custom grants
+and ambiguous links rather than guessing which balance to overwrite.
+
+### Rest recovery calculation
+
+`state.getRestRecovery("short" | "long")` reads the current actor without
+grant repairs, time advancement, rolling, saving or creating an Undo point.
+It returns `{restType, available, duration, rows}` (a forbidden actor instead
+gets `available: false`, a reason and no rows). A row identifies its `kind`
+and `id`, current balance and maximum. A level-2 ordinary slot and level-2
+Pact slots are separate rows. `fixed` includes the capped `change` and `next`;
+`full` and `unchanged` cost nothing. `expires` identifies an above-cap slot
+that returns to its limit. `roll` supplies only the pending `formula`;
+`unresolved` withholds the amount. Neither is a promise of a refill.
+
+Resource rows start with `getResourcePoolSnapshot()`. Linked uses appear once,
+including older features without a mirror flag. Feat ownership requires
+`CharacterSheetState.isFeatUsePool`, not just a matching feat ID. A registry
+grant or triggered die can be a separate balance. The calculation projects
+legacy Fighter limits without mutating them. Stale Channel Divinity metadata,
+an expiring Tinker Drain cap, ambiguous links and unsupported formulas are
+examples where a definite amount is withheld.
+
+This is the automatic counter and charge calculation, **not** a simulated
+rest. Conditional choices (including Arcane/Natural Recovery), special class
+effects such as Sorcerous Restoration, companions, item powers and gemstone
+runtime retain their own operations. `projectDialogHitDice` marks a short
+rest spend as a `choice` and computes long-rest recovery by die type. The
+direct State path retains its different total-allocation rule. Likewise,
+the dialog's legacy long-rest fallback for nonstandard resource and feature
+triggers is not a rule for direct State calls. Such rules are not forecast.
+
+Sheet and Play use the Rest dialogs. The separate elixir transaction,
+`completeLongRest()` after its interruption check, and eligible companion
+actors use the State path. Both call the same slot, counter and item recovery
+helpers; never call a full `onShortRest()` or `onLongRest()` in addition to
+dialog confirmation. Apply via the existing writers against current values,
+not by writing back preview rows. Passive previews never use
+`rechargeItemCharges({commit:false})`: that is an explicit manual roll.
+
 ### Resource mutations and manual rendering
 
 Overview, Features, and Combat read the same canonical resource state; their
 counters are not separate balances. Generic pools use `setResourceCurrent`,
 synthetic Fighter pips use `setSyntheticCombatResourceRemaining`, Stamina uses
 `setStaminaCurrent`, and custom limited abilities use their own use/restore APIs.
-Keep those writers intact so linked feature uses and resource mirrors stay in
-sync.
+Limited custom abilities and paid toggles route linked pool changes by ID
+through `setResourceCurrent`, so the feature and any linked innate spell keep
+the same balance. A feat's own pool updates its card by matching `featId`
+and name, never by name alone. Separate registry grants and triggered dice
+do not change the feat's uses. Activation pays the full cost or nothing. Deactivating is
+free, and a manual **+1** restores one point, not the cost of the last use.
 
-After a successful counter mutation, save through the Page controller, then call
-`Page._refreshResourceDisplays()`. This shared, render-only path updates the
+On opening a Fighter, class reconciliation prepares Second Wind and Action
+Surge before Overview renders. Second Wind uses belong to the feature. The
+loader keeps its explicitly linked mirror ID so favorites and custom abilities
+survive a reload, but still removes stale independent Fighter counters.
+
+The Page's resource actions capture the actor, raw data, character ID and load
+generation. A second submission of the same pending action is ignored; a new
+load can act immediately. Recheck the chosen grant and price after each choice.
+For example, changing a Bard's uses while choosing an Inspiration rider cancels
+the old choice, even if the new balance would still cover it. A pool with a
+duplicate ID or conflicting mirrored counts cannot authorize payment. Combat
+pips remain manual corrections, not an invitation to apply a rider.
+
+`Page._pFinishResourceAction()` refreshes the committed change and requests
+the result of a guarded save. The transient result shows the pool before and
+after payment. **Not saved** means the spend is already on the sheet. Retry
+saving or export a backup; do not use the ability again to save it. If the
+character changed during storage, inspect the original character first.
+There is no separate transaction log or automatic refund on a save failure.
+
+`Page._refreshResourceDisplays()` is the shared, render-only path. It updates the
 Overview and Features rows, activation availability, Combat resource/Fighter/
-action displays, Stamina number, custom-ability panel, and the active Play Mode
-view. It does not spend, save, or recursively call the full character renderer.
-The Combat method wrapper also uses it after its transaction has already saved,
-without saving a second time. Invalid pips and clamped Stamina adjustments do
-neither.
+action displays, Stamina number, feature and feat Use buttons, Overview
+favourites, custom-ability panel, and the active Play Mode view. It does not
+spend, save, or recursively call the full character renderer. Invalid pips
+and clamped Stamina adjustments do neither.
 
 Do not replace this targeted refresh with `Combat.render()`: that full renderer
 clears an armed spell rider and can dismiss a pending post-attack offer. Resource
@@ -100,6 +351,11 @@ corrections must preserve the ongoing attack flow. Augmented resource Use still
 goes through the existing resource-use transaction and feature activation path;
 cancellation spends and saves nothing. Pending state-end saves retain their
 separate resolution, persistence, and full-render lifecycle.
+
+**Scope:** Overview favourites use the same exact-ID payment paths as the
+corresponding cards. Play Mode's separate quick-feature, menu, ability and
+favourite shortcuts still call `useFeature` directly; they do not inherit
+these guarantees. Bespoke class handlers continue to own their own rules.
 
 ### Progression History
 
@@ -313,6 +569,18 @@ Save/load preserves the surviving pool and its valid owner.
 `setTempHp` and the optional `temp` argument to `setHp` remain direct
 replacement APIs for editing, clearing, and snapshot restoration. Companion
 grants use `setCompanionTempHp`, which likewise retains a higher existing pool.
+
+**Damage** uses `applyDamageDefenses` for the preview and `takeDamage` for
+the actual hit. It stages a rescue and starts saving before any follow-up
+choices. Later changes such as ending concentration save their own updated
+snapshot. Dismissing a prompt does not write the hit again. If a write
+fails, **Characters → Retry save** saves the current sheet, not the action.
+
+The HP Undo snapshot records current HP, temporary HP and its owner at the
+hit, including a successful zero-HP intervention. It applies once, only on
+the same character with that exact after-state. It does not restore a slot,
+an intervention use, a broken spell or its effects. Typing in an HP field
+is a correction: it clears Undo and does not count as damage.
 
 ```javascript
 hp: {
@@ -796,12 +1064,11 @@ preparedSpells: ["magic missile", "shield"],
 alwaysPreparedSpells: ["bless", "cure wounds"],  // Domain, etc.
 ritualSpells: ["detect magic", "identify"],
 
-// Concentration tracking
-concentration: {
-    spellName: "bless",
-    startTime: 1234567890,
-    durationMinutes: 10,
-},
+// Top-level concentration list (not a spellcasting slot)
+concentrations: [
+    {id: "spell:Bless", kind: "spell", name: "Bless", spellName: "Bless",
+     spellLevel: 1, spellSource: "XPHB", holderUid: "character:example", startedAt: 1234567890},
+],
 ```
 
 Persisted spells are object rows in `spellcasting.spellsKnown` /
@@ -1090,12 +1357,18 @@ Base `Artificer|EFA` item operations reuse ordinary inventory rows and the gener
 provenance system. They do not maintain a parallel feature ledger. The state API is:
 
 ```javascript
+getEfaArtificerTinkerStatus();
 getEfaArtificerTinkerOptions();
 previewEfaArtificerTinkerTransaction(request);
 commitEfaArtificerTinkerTransaction(request);
 reconcileEfaArtificerTinker({reason});
 applyEfaArtificerTinkerLongRestTransition();
 ```
+
+Use `getEfaArtificerTinkerStatus()` for the toolbar, Combat and inventory
+controls. Only `getEfaArtificerTinkerOptions()` resolves the creation catalog
+(`tinkersMagic.itemUids` and `items`); the picker and transaction preview
+still use that full, freshly resolved result.
 
 Tinker's Magic creates distinct generated rows owned by
 `Tinker's Magic|Artificer|EFA|1` with independent `featureSource: "EFA"`.
@@ -1381,43 +1654,21 @@ next intentional hover, focus, or score activation.
 
 ### Armor Class
 
-AC calculation is complex because it depends on armor type, class features, and active effects:
+Open **Armor Class** on Overview or **AC** in Play to see the sources of
+the current value. With Dexterity 18, Half Plate contributes 15, the armor
+limits the Dexterity bonus to +2, and the equipped shield adds +2. That's
+19 AC. Cast *Shield* in combat and the sheet shows the subtotal of 19,
+the separate spell bonus of +5 with one round left, and **Current AC 24**.
+Advancing the combat round expires the spell, leaving 19. The subtotal
+describes the other contributions now, not a saved prior character or a
+guarantee about the next round.
 
-```javascript
-getAc() {
-    // Start with base AC
-    let ac = 10;
-    let dexCap = Infinity;
-    
-    // Check equipped armor
-    const armor = this._getEquippedArmor();
-    if (armor) {
-        ac = armor.ac;
-        dexCap = armor.dexCap ?? Infinity;
-        
-        // Medium armor caps DEX at +2
-        if (armor.type === "medium") dexCap = 2;
-        // Heavy armor ignores DEX
-        if (armor.type === "heavy") dexCap = 0;
-    } else {
-        // Unarmored - check for Unarmored Defense
-        const unarmoredAc = this._getUnarmoredDefenseAc();
-        if (unarmoredAc > ac) ac = unarmoredAc;
-    }
-    
-    // Add DEX modifier (capped if applicable)
-    const dexMod = this.getAbilityMod("dex");
-    ac += Math.min(dexMod, dexCap);
-    
-    // Shield bonus
-    if (this._hasEquippedShield()) ac += 2;
-    
-    // Apply modifiers from items, features, active states
-    ac += this._getAcModifiers();
-    
-    return ac;
-}
-```
+`getAc()` owns the total. The sheet checks the components from
+`getAcBreakdown()` against it, including the actual medium armor cap from
+`_getMediumArmorMaxDex()`. If the sources are missing, disagree with the
+total, or describe the humanoid rather than a Wild Shape form, the sheet
+keeps the current AC and marks the breakdown unavailable. No timer is
+inferred from the name of an effect.
 
 Inventory-backed AC is synchronized through `CharacterSheetState.syncEquippedAcState()`.
 It rebuilds the armor and shield snapshots from the raw equipped inventory rows, then applies
@@ -2049,6 +2300,8 @@ When `true`, the conditional-modifier picker is suppressed and no conditional mo
 ```javascript
 {
     bonus,                  // Combined numeric bonus (deterministic)
+    standingBonusContributions, // Nonconditional {name, value} rows in this aggregate, not an extra payment
+    conditionalBonusContributions, // Selected nonzero flats: {id, name, value}, already included in bonus
     advantage,              // True if any non-conditional source grants advantage
     disadvantage,           // True if any non-conditional source grants disadvantage
     minimum,                // Floor (e.g. Silver Tongue "minimum 10")
@@ -2078,6 +2331,20 @@ On load, feature prose is re-parsed for bonus-die metadata so saves created befo
 A `Set<string>` of conditional modifier IDs (from `_buildConditionalModId`) that the caller has opted in. Only those are folded into `bonus` / `advantage` / `disadvantage`; the rest still surface in `conditionalsAvailable` for inspection. **Default is empty** — conditionals are gated off by default to prevent the "Dauntless Heritage applies to every save" class of bug.
 
 `getAdvantageState(type, opts)` and `getModifierBonus(type, opts)` forward `opts` unchanged.
+
+**Standing vs. selected bonuses.** A disabled ordinary modifier is ignored.
+A modifier with explicit `conditional` text is offered even if registered
+`enabled: false` (the text parser's default). Enabling it does not make it
+permanent. The skill, ability-check, save and initiative totals exclude those
+named bonuses and trailing circumstance qualifiers, including on reload.
+The picker shows the resolved flat amount, not a raw value or a mode sentinel.
+
+`_resolveSkillCheck` merges `conditionalBonusContributions` by source ID across
+the skill, effective ability and linked tool. It adds only these rows to the
+standing modifier. Saves and initiative add the difference between the selected
+and unselected aggregates; initiative queries Dexterity and initiative together.
+Direct ability and tool checks already use the aggregate, not the standing cache.
+Do not add selected amounts a second time or store picker choices on the actor.
 
 ### Registration vocabulary vs. query vocabulary
 

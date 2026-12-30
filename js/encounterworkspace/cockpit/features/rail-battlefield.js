@@ -214,7 +214,8 @@ export function installCockpitRailBattlefield (api, {onEdit, onAdd}) {
 		return EncounterWorkspaceState.getInitiativeOrder(state).find(it => it.id === activeId)?.initiative ?? null;
 	};
 
-	api.onTurnChanged(({before, after}) => {
+	api.onTurnChanged(({before, after, kind}) => {
+		if (kind === "jump") return;
 		const lair = after ? getEncounterBattlefieldTurnRows(after)[0] : null;
 		if (!lair) return;
 		const isCrossed = getIsRailLairTurnCrossed(

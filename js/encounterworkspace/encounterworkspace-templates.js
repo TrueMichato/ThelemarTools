@@ -1,4 +1,5 @@
 import {EncounterWorkspaceState, getEncounterEffectiveMonster} from "./encounterworkspace-state.js";
+import {getEncounterIsMinion} from "./encounterworkspace-minions.js";
 import {BestiaryQuickActionsOperations} from "../bestiary/bestiary-quick-actions-engine.js";
 import {getCreatureTransformationCandidates, resolveCreatureTransformation} from "../creature-transformations.js";
 import {createCreatureTransformationChanges, previewCreatureTransformationTargets} from "../bestiary/bestiary-transformation-workflow.js";
@@ -138,10 +139,7 @@ function getSkipReason (instance, template) {
 	if (getEncounterHasTemplate(instance, template.key)) return `already ${template.name}`;
 	const monster = getEncounterEffectiveMonster(instance);
 	if (template.key === "minion") {
-		const tags = Array.isArray(monster.type?.tags) ? monster.type.tags : [];
-		if (instance.statblockOperations.some(it => it.type === "minion")
-			|| tags.some(tag => `${tag?.tag ?? tag}`.toLowerCase() === "minion")
-			|| (monster.trait || []).some(it => `${it?.name}`.toLowerCase() === "minion")) return "already a minion";
+		if (getEncounterIsMinion(monster)) return "already a minion";
 	}
 	if (template.key === "legendary" && (monster.legendary?.length || instance.resources.abilities.some(it => it.id === "auto:legendary-actions"))) return "already legendary";
 	if (template.hpMultiplier && !Number.isFinite(monster.hp?.average)) return "has no fixed hit points";

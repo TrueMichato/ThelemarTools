@@ -48,6 +48,7 @@ Character Sheet gates so modal/global mocks do not race.
 
 ```bash
 npm run test:unit -- \
+  test/jest/charactersheet/CharacterSheetLibrary.test.js \
   test/jest/charactersheet/CharacterSheetCharacterLifecycle.test.js \
   test/jest/charactersheet/CharacterSheetManageCharacters.test.js \
   test/jest/charactersheet/CharacterSheetPersistenceBackend.test.js \
@@ -109,6 +110,38 @@ no fallback, dice, history, effects or expenditure. The picker takes
 `{cancelled, appliedConditionalIds}`; Page converts cancellation to `null` for
 casting consumers. Bypassing the helper must fail the real total/no-dice checks,
 not merely a spy-call assertion.
+
+### Spell rarity native consumers
+
+`CharacterSheetSpellRarityConsumers.test.js` drives real Page/State/Spells
+projection, cards, cached hovers and active-state hover callers.
+`TgttSpellRarityRendering.test.js` drives actual classic/2024 site headers and
+list tags. Use real source-qualified catalog spells, verify unrelated saved
+fields and tags survive, and cover unresolved identities and disabled settings.
+Bypassing catalog resolution or restoring broad header HTML reparsing must fail
+the native consumer assertions. A deliberately perturbed stale save demonstrates
+read-time cache repair, not an identified historical producer or original-user
+reproduction; keep that limitation explicit in browser evidence.
+
+### Lore and condition native consumers
+
+`CharacterSheetLoreSkillsUi.test.js` and `CharacterSheetConditionsModal.test.js`
+drive the actual Page handlers and State. Verify Lore intrinsic/effective text,
+tooltip and passive values, not only the existence of a skill. Condition cases
+must cover absent Priority controls, filtering a selected row out, immunity or
+State refusal, cancellation, repeat admission and close cleanup.
+
+`lore-conditions-ui.spec.ts` checks desktop, short desktop and mobile portrait/
+landscape layouts. Check the footer's viewport bounds and hit target before
+clicking Apply; automatic scrolling must not conceal a clipping regression.
+Exercise actual source actions, selection retention/clearing, Escape/focus,
+Combat delegation and persisted state after reload. Chromium emulation does
+not certify native iOS keyboard behavior.
+
+Bypassing the real Lore formatter/passive getter or condition mutation must
+fail native assertions. Removing scoped modal containment must fail the
+pre-click geometry check. Failures before those production boundaries are
+fixture failures, not causal evidence.
 
 ### Getting a character to test against
 

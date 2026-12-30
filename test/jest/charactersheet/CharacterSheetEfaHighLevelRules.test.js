@@ -66,7 +66,7 @@ function makeRest (state) {
 	const page = {
 		_lastRestSnapshot: null,
 		getState: () => state,
-		saveCharacter: jest.fn(),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 		rollDice: jest.fn(() => 1),
 		getMaterialsModule: () => null,
@@ -306,6 +306,7 @@ describe("Advanced Artifice and Magical Guidance short rests", () => {
 		const spoon = state.getInventory().find(row => row.item.name === "Ordinary Spoon");
 		state.setItemAttuned(spoon.id, true);
 		state.setResourceCurrent(resource.id, 0);
+		expect(state.getRestRecovery("short").rows.find(row => row.id === resource.id)).toMatchObject({next: 1, change: 1});
 		state.onShortRest();
 		expect(getFlash(state).current).toBe(1);
 
@@ -313,6 +314,7 @@ describe("Advanced Artifice and Magical Guidance short rests", () => {
 		const ring = state.getInventory().find(row => row.item.name === "Proof Ring");
 		state.setItemAttuned(ring.id, true);
 		state.setResourceCurrent(resource.id, 0);
+		expect(state.getRestRecovery("short").rows.find(row => row.id === resource.id)).toMatchObject({next: resource.max, change: resource.max});
 		state.onShortRest();
 		expect(getFlash(state).current).toBe(resource.max);
 	});
@@ -360,11 +362,11 @@ describe("Advanced Artifice and Magical Guidance short rests", () => {
 
 		createdElements.length = 0;
 		await rest._showShortRestDialog();
-		createdElements.find(element => element.textContent === "✓ Finish Short Rest").click();
+		await createdElements.find(element => element.textContent === "✓ Finish Short Rest")._handlers.click();
 		expect(getFlash(state).current).toBe(2);
 		expect(page.saveCharacter).toHaveBeenCalledTimes(1);
 
-		expect(rest._onUndoRest()).toBe(true);
+		expect(await rest._onUndoRest()).toBe(true);
 		expect(getFlash(state).current).toBe(1);
 	});
 });

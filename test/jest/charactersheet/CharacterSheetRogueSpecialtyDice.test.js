@@ -375,6 +375,7 @@ describe("Rogue Specialty d10 roll integration", () => {
 			expect.stringMatching(/d10.*Shadow Skulk/i),
 			expect.any(String),
 			expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Base +0")}),
 		);
 	});
 
@@ -395,6 +396,7 @@ describe("Rogue Specialty d10 roll integration", () => {
 			expect.stringMatching(/d10.*Graceful Leap/i),
 			expect.any(String),
 			expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Base +0")}),
 		);
 	});
 
@@ -418,6 +420,7 @@ describe("Rogue Specialty d10 roll integration", () => {
 			expect.stringMatching(/d10.*Poison Expert/i),
 			expect.any(String),
 			expect.stringMatching(/\+d10 from Poison Expert against poison/i),
+			expect.objectContaining({rollType: "SAVE", explanation: expect.stringContaining("Base +0: CON modifier +0")}),
 		);
 	});
 
@@ -452,6 +455,19 @@ describe("Rogue Specialty d10 roll integration", () => {
 });
 
 describe("linked tool custom skills", () => {
+	test.each(["", "investigation"])("the actual Roll button carries Shift into a 2014 exhausted check (paired: %s)", async skill => {
+		const state = new CharacterSheetState();
+		state.addToolProficiency("Thieves' Tools");
+		state.setExhaustionRules("2014");
+		state.setExhaustion(1);
+		const {page, controls} = await openToolCheckModal(state);
+		controls.get("#tool-check-skill").value = skill;
+		delete page._rollD20;
+		state.setD20RollSequence([12, 2]);
+		await controls.get("#tool-check-roll")._handlers.click({shiftKey: true});
+		expect(page._showDiceResult.mock.lastCall[1]).toBe(14);
+	});
+
 	test.each(["investigation", "stealth"])("the modal saves an unproficient %s skill with tool-only PB and no advantage", async skillKey => {
 		const state = new CharacterSheetState();
 		state.setAbilityBase("dex", 10);
@@ -482,6 +498,7 @@ describe("linked tool custom skills", () => {
 		expect(page._rollD20).toHaveBeenCalledWith(expect.objectContaining({stateAdvantage: false}));
 		expect(page._showDiceResult).toHaveBeenCalledWith(
 			expect.any(String), 12, expect.any(String), expect.any(String), expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Proficiency +2")}),
 		);
 		expect(state.getSkillBreakdown(key).components.filter(it => it.type === "proficiency")).toEqual([
 			expect.objectContaining({value: 2}),
@@ -530,6 +547,7 @@ describe("linked tool custom skills", () => {
 		expect(state.getSkillMod(key)).toBe(2);
 		expect(page._showDiceResult).toHaveBeenCalledWith(
 			expect.any(String), 12, expect.any(String), expect.any(String), expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Advantage: Tool and skill proficiency")}),
 		);
 	});
 
@@ -550,6 +568,7 @@ describe("linked tool custom skills", () => {
 		expect(page._rollD20).toHaveBeenCalledWith(expect.objectContaining({stateAdvantage: false}));
 		expect(page._showDiceResult).toHaveBeenCalledWith(
 			expect.any(String), 15, expect.any(String), expect.any(String), expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Now +5: Skeleton Key +1")}),
 		);
 	});
 
@@ -648,6 +667,7 @@ describe("linked tool custom skills", () => {
 		]));
 		expect(page._showDiceResult).toHaveBeenCalledWith(
 			expect.any(String), 14, expect.any(String), expect.any(String), expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Now +4: Fine Picks +2")}),
 		);
 		expect(state.hasToolSkillAdvantage(key)).toBe(false);
 	});
@@ -746,6 +766,7 @@ describe("linked tool custom skills", () => {
 			expect.stringMatching(/d10.*Skeleton Key/i),
 			expect.any(String),
 			expect.any(String),
+			expect.objectContaining({explanation: expect.stringContaining("Advantage: Tool and skill proficiency")}),
 		);
 	});
 

@@ -128,7 +128,7 @@ function getPage (state) {
 		getFilteredSpellData: () => [],
 		getSkillsList: () => [],
 		filterByAllowedSources: values => values,
-		saveCharacter: jest.fn().mockResolvedValue(undefined),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 }

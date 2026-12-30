@@ -286,6 +286,9 @@ describe("migrateJourney — area, weather and days", () => {
 			unresolved: [],
 		});
 		expect(m.unmapped.map(u => u.key)).toContain("suppliesGained");
+		const md = engineFor(m).timelineMarkdown();
+		expect(md).toMatch(/Incomplete history.*saved summary/);
+		expect(md).toContain("Intense (12)");
 	});
 
 	it("reverses the log to newest-first and marks the import", () => {
@@ -434,6 +437,57 @@ describe("migrateJourney — camp", () => {
 /* ---------- migrateJourney: Risk carry-over (old reconciliation cases) ---------- */
 
 describe("migrateJourney — Risk matches the old panel (old _reconcileRm cases)", () => {
+	it("does not invent a modifier from an overridden total or zero out recorded entries if the day total is absent", () => {
+		const m = migrateJourney(oldState({
+			riskModifier: undefined,
+			journey: {segments: [
+				{riskRoll: 5, riskRollOverride: 12, activities: {p1: {activity: "entertain", _rmAlwaysApplied: 1}}},
+				{activities: {p1: {activity: "map"}}},
+			]},
+		}));
+		const e = engineFor(m);
+		expect(e.seg(0).risk).toMatchObject({d12: 5, rm: null, total: 12, range: "intense"});
+		expect(e.rmBefore(1)).toBe(1);
+		expect(e.rmNow()).toBe(1);
+		expect(carryEntry(m.state)).toBeUndefined();
+	});
+
+	it("retains earlier DM evidence, not current bonuses, including through manual adoption and Risk reconciliation", () => {
+		const raw = oldState({
+			players: [{...P1}, {...P2, isFromPartyTracker: true}],
+			rollMode: "raw",
+			travelPace: "slow",
+			riskModifier: 4,
+			journey: {segments: [{
+				activities: {p1: [{activity: "navigate", rollResult: 13}], p2: [{activity: "scout", rollResult: 9}], gone: [{activity: "map", rollResult: 15}]},
+				stealthSlots: [{playerId: "p1", rollResult: 12}, {playerId: "p2", rollResult: 11}],
+				activityGroupRm: {scout: -1},
+				stealthGroupRm: -2,
+				riskRoll: 12,
+				riskRollTotal: 9,
+				rmAtRoll: -3,
+			}, {activities: {p2: [{activity: "navigate", rollResult: 9}]}}]},
+		});
+		const players = [{id: "p2", name: "New name", overrides: {skillBonuses: {perception: 8, survival: 5, stealth: 9}}}];
+		const m = migrateJourney(raw, {players});
+		const {state} = adoptManualPlayers(m.state, m.players, [{id: "other", name: "Ann"}]);
+		reconcileImportedRisk(state, 4, players);
+		const e = new JourneyEngine({state, players});
+		expect(e.slots(0, "p2")[0]).toMatchObject({d20: 9, total: null});
+		expect(e.slots(0, "gone")[0]).toMatchObject({d20: 15, total: null});
+		expect(e.slots(1, "p2")[0]).toMatchObject({d20: 9, total: 14});
+		expect(e.seg(0).stealth.rolls).toEqual({other: 12});
+		expect(e.seg(0).stealth.d20s).toEqual({p2: 11});
+		expect(e.jobsAt(0).map(j => [j.pid, j.who])).toEqual([["other", "Ann"], ["p2", "Bo"], ["gone", "gone"]]);
+		expect(e.segmentEntries(0).filter(x => x.kind === "roll").map(x => x.value)).toEqual([-1, -2]);
+		expect(e.rmBefore(1)).toBe(-3);
+		expect(e.rmNow()).toBe(4);
+		expect(m.notes.join(" ")).toMatch(/incomplete history/i);
+		e.setPlayers([]);
+		expect(e.rmBefore(1)).toBe(-3);
+		expect(e.seg(0).risk.total).toBe(9);
+	});
+
 	/* The old panel stored riskModifier after reconciling every group once. Each case below is the
 	 * saved state the old reconciliation produced; the import must read the same Risk. */
 	const hideTracks = (r1, r2, over = {}) => oldState({

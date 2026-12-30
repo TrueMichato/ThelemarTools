@@ -531,6 +531,12 @@ undo snapshot. A committed long rest therefore removes all exact-owner
 Tinker's rows, refills its use pool, removes the Drain slot, and resets
 Drain/Transmute use state through either entry point.
 
+Use `getEfaArtificerTinkerStatus()` for render-only availability (tools,
+remaining uses, charge slots and replicas). Share it and `getItemPowers()`
+only within a synchronous Inventory render, never across actions or loads.
+The full `getEfaArtificerTinkerOptions()` resolves the published catalog for
+item creation and preview; do not run it once per row.
+
 **Operate-mode interaction brief.** Players need quick, exact table-time
 operations rather than a second inventory manager. Inventory exposes one
 level-gated Tinker's Magic toolbar action and compact Charge/Drain/Transmute
@@ -1812,6 +1818,15 @@ accept manual responsibility for the once-per-turn limit.
 
 ## Active States / Toggle Abilities
 
+**AC attribution.** `getAc()` is authoritative. `getAcBreakdown()` keeps the
+aggregate `state` component for non-UI readers; its `sources` capture the exact
+`getBonusFromStates("ac")` contributions through `onBonus`. Only a uniquely
+matched active state supplies spell identity and a live `roundsRemaining`
+counter. `_getAcExplanation()` checks both sums and replaces the aggregate
+with named rows for Overview (hover and modal) and Play. Don't add the
+subtotal or aggregate again, infer expiry from a spell name, or treat the
+Party drawer's imported AC as a live effect.
+
 ### ACTIVE_STATE_TYPES
 
 Core states: `rage`, `resoluteStance`, `bladesong`, `sunShield`, `wildShape`, `hybridTransformation`, `crimsonRite`, `wardingFlare`, `coronaOfLight`, `dodge`, `recklessAttack`, `steadyAim`, `patientDefense`, `stepOfTheWind`, `flurryOfBlows`, `focusedAim`, `deflectMissiles`
@@ -2006,12 +2021,32 @@ Dice contributions retain the existing shape `{id, dice, source, conditional}`.
 existing save-state dice, exhaustion and critical modifiers once, and use the
 unchanged shared formatter/animation/result methods for history and attribution.
 
+### Damage intake and delayed decisions
+
+Overview and Combat consume the shared amount once. `_pApplyDamage` takes
+the DC input from `applyDamageDefenses().damage`, not the HP delta. Keep the
+editable, uncapped default (70 damage suggests 35). Save the hit and freeze
+HP Undo before awaiting the zero-HP offer, material reactions or the check.
+Only an accepted intervention updates that hit's Undo outcome. Backlash uses
+its own `takeDamage` through `_pApplyDamage` with `isMaterialReaction: true`
+to avoid recursively triggering materials.
+
+Page `_getConcentrationContext()` pairs `_getResourceActionOwner()` with
+the exact list of entry objects. Check both the load and the entries, not
+just the spell ID. `_promptConcentrationCheck` commits an ordinary failure
+before animation, publishes the roll once on animation completion or early
+close, and defers only an affordable Strain choice. A late track selection
+cannot charge after close. `_renderActiveStates` already updates Combat
+states, attacks, defenses and effects; use `_refreshConcentrationDisplays`,
+not `Combat.render()` (which clears an armed spell rider). Never capture a
+new HP after-state or autosave on unconditional prompt completion.
+
 ### Concentration Breaking Cascade
 
 When Rage (or any state with `breaksConcentration: true`) activates:
 1. Calls `breakConcentration()`
 2. Finds ALL states with `isSpellEffect && concentration`
-3. Removes conditions those states granted (via `grantsConditions`)
+3. Releases those states' managed conditions through `removeActiveState`, keeping independent grants
 4. Disables currently-concentrating custom abilities
 
 ### Concentration Is A List
@@ -2036,6 +2071,10 @@ on load. Entries are `{id, kind: "spell"|"power"|"ability", name, order, modeNam
   exceptions must use `getDamageConcentrationProtection()` from the real damage intake
   consumers; they must not alter `breakConcentration()`, replacement, incapacitation, death,
   or rest teardown. Source-specific providers fail closed for legacy source-less records.
+- For a deferred player Apply to Self, `_pFinishCast` passes the new concentration
+  entry to the result before presenting it. Recheck actor and object identity, not
+  just `spellName` or the reusable spell ID. Apply and Overview End use guarded
+  persistence with a targeted calculation refresh, not a full Combat rebuild.
 
 See `docs/charactersheet/17-talent-psionics.md` for the psionic side.
 
@@ -2127,18 +2166,25 @@ but remain persisted so their mechanics resume after the immunity ends.
 
 ### Self-Imposed Conditions on Custom Toggles (`addsConditions`)
 
-A state can carry `addsConditions: [...]`, applied on activation and released
-when the state ends (tracked per-state in `_managedConditions`, so ending a
-state never strips a condition the character already had independently).
+A state can carry `addsConditions: [...]` or a spell's `grantsConditions`.
+Pass timed grants to `addActiveState` without calling `addCondition` first.
+`_managedConditions` on each grant records the normalized name and source
+when the grant created the condition or shared another active grant's row.
+An existing manual row stays unclaimed. A removed chip releases all matching
+claims, so re-adding it is independent. Only a missing receipt list uses the
+legacy declaration fallback; `[]` is intentional. Never remove by spell
+condition name before removing the state. Iterate a snapshot during expiry:
+releasing the last grant can splice the condition's own active-state row.
 
-Two sources, resolved in this order by `_applyStateAddedConditions` /
-`_removeStateAddedConditions`:
+Declaration sources, resolved in this order by `_getDeclaredConditions`:
 
 1. `ACTIVE_STATE_TYPES[stateTypeId].addsConditions` — hand-authored state types.
 2. **Fallback:** `stateInstance.addsConditions` — for `stateTypeId: "custom"`,
    which is what every *generically detected* homebrew toggle produces. Custom
    states have no `ACTIVE_STATE_TYPES` entry, so without this fallback they
    could never impose a condition.
+3. `stateInstance.grantsConditions` — names of conditions a spell grants;
+   `spellSource` is the spell's printing, not the condition's source.
 
 For custom states the array is derived from the feature text by
 `CharacterSheetState.parseSelfImposedConditions(text)`: it normalizes
@@ -2364,8 +2410,9 @@ purely through this hook.
 
 ### Death Save Roll Mode & Nat-Range Override
 
-`CharacterSheetState#getDeathSaveRollMode()` returns `{advantage, disadvantage}`
-consumed by the death-save roll handler in `charactersheet-combat.js` (e.g.
+`CharacterSheetState#getDeathSaveRollMode()` describes standing mode. Sheet
+and Combat player rolls use `rollDeathSave` in `charactersheet-d20.js` to
+merge death-save and all-save sources, strain, keys and exhaustion (e.g.
 XPHB Champion Survivor's Defy Death, L18, sets `advantage: true` via a
 declarative `deathSave:advantage` named modifier). Separately,
 `calc.hasChampionSurvivorDefyDeath` + `calc.championSurvivorDeathSaveNatRange`
@@ -2603,6 +2650,12 @@ A Divine Soul Sorcerer's affinity grants ONE always-prepared spell (Good → cur
 `CharacterSheetSpells.getScribableSpells({allSpells, className, classSource, subclass, subclassChoice, maxLevel, existingIds})` builds the scribable pool via `CharacterSheetClassUtils.spellIsAvailableForClass`, so it honours expanded/granted lists (e.g. a Divine Soul Sorcerer can scribe Cleric spells). Resolve the scribing class's **full** subclass with `resolveFullSubclass` before calling so lazy `additionalSpells` are present.
 
 ## Inventory Item Format
+
+Inventory `_pWithItemChoice` binds a pending consumable, gear, healing staff
+or manual recharge to the live character, generation and stored row, not a
+projected item. Recheck after prompts and before payment. Consume the stack
+before healing or applying dish effects. `_pSaveItemStatus` distinguishes
+the local effect from persistence. Socket buttons carry `gemInstanceId`.
 
 ### Items (`_data.inventory[]`)
 ```javascript
@@ -3072,6 +3125,56 @@ Magic weapon bonuses are THREE separate fields on the item:
 
 Catalog items use the existing `effects[]` lifecycle for passive mechanics. `addItem()` normalizes high-confidence prose-only passives into the same schema; item-owned alternative AC formulas use `{type: "acFormula", value, addDex, requireUnarmored}` and are registered/removed with `sourceFeatureId: "item:<inventoryId>"`.
 
+Registration also normalizes older saved rows, merging derived effects without
+replacing authored effects. Reconcile on load, equip/unequip (including aliases),
+attunement and replacement. `_isItemEffectsActive(row, effect)` is per-effect:
+ordinary effects require equipped plus any required attunement; explicit
+`activation: "carried"` effects require possession plus any required attunement,
+not wielding.
+Use raw `reqAttune` only when normalized `requiresAttunement` is absent: an
+explicit normalized `false` preserves materialized waivers such as the Ioun
+Blade's bond-borne waiver. Never let a carried
+effect activate unrelated equipped-only effects on the same item.
+
+The curated registry matches exact source-qualified item/variant identity.
+Warning's DMG initiative effect is carried; XDMG's is additionally conditional
+on the weapon being within reach. Its DMG `conditionImmunity:surprised` effect
+uses `unlessIncapacitated`, so it bypasses permanent defensive-array
+registration and is evaluated live by both condition display and admission.
+Natural-sleep exceptions, alarm and nearby allies remain DM-adjudicated; do not
+infer sleep provenance or mutate other actors. Eyes of the Eagle uses the
+ordinary conditional `skill:perception` advantage pipeline, never a standing
+passive adjustment. `CharacterSheetWarningEagle.test.js` drives actual catalog
+expansion, raw/normalized/legacy rows and native initiative/skill/condition
+consumers.
+
+`combat:*` item effects share the live State projection
+`getItemCombatEffectStatuses()` / `getItemCombatEffects()`; Inventory delegates
+its combat bucket to it, and `getItemDefenses()` reads it rather than stale
+cached combat effects. Typed suppression metadata (`suppressOnDamageUntilTurnStart`,
+`suppressWhenImmobile`, `suppressWhileIncapacitated`, `suppressionConditions`)
+keeps Cloak of Displacement's source-specific rules beside its registry entry.
+Persisted `item.combatEffectStates[effectType]` separates damage suppression from
+manual external-effect suppression. Actual `takeDamage()` arms the former before
+temporary HP absorbs damage; native `applyTurnStartEffects()` resets it. The
+explicit Combat turn-start button resets only this item state, never healing or
+other feature benefits. Item eligibility is still the shared equip/attune gate.
+`renderCombatEffects()` determines emptiness from the rendered panel, not
+active bonuses: suppressed items still need their restore controls.
+
+Sentinel's unconditional `skill:perception` advantage feeds normal skill rolls
+and passive scores. Spellguard's `combat:disadvantage:spellAttacksAgainst` goes
+only to incoming-defense readouts, never the wielder's d20 aggregates. Incoming
+attacks belong to another actor, so Combat states the handoff instead of claiming
+to alter its dice. `CharacterSheetItemIncomingDefenses.test.js` covers real
+DMG/XDMG entries, damage/temp HP/immunity, live condition differences, reloads,
+native turn reset and independent external-effect suppression.
+Page `_pApplyDamage()` refreshes `renderCombatEffects()` alongside its initial
+HP/condition refresh, including temp-HP-only hits. Keep this targeted refresh
+when editing the intake pipeline; a full Combat render can discard pending
+choices. `CharacterSheetDamageIntake.test.js` guards the canonical entry point,
+not a test-only manual render after `takeDamage()`.
+
 Active mechanics are normalized into `itemPowers[]`:
 
 ```javascript
@@ -3092,6 +3195,20 @@ Active mechanics are normalized into `itemPowers[]`:
 `getItemPowers({activeOnly})` is the shared read API for Inventory, Combat, and Play Mode. It adds current charge balance and explicit unavailable reasons for unequipped, unattuned, or undercharged items. `invokeItemPower(itemId, powerId, {confirmed})` is the sole charge transaction; destructive powers require confirmation before mutation. `attachedSpells` and named entry blocks with unambiguous activation prose are derived automatically. Ambiguous bespoke prose remains reference-only rather than receiving a misleading control.
 
 Current generic coverage includes attached spells with charge costs, action/bonus/reaction/on-hit named powers, shared item charge pools/recharge display, alternative unarmored AC, and conditional save advantage. Staff of Power, Gae Bolg, and Robe of the Archmagi are the regression fixtures in `CharacterSheetItemPowers.test.js`.
+
+The Pearl of Power uses the source-qualified `slotRecovery` power transaction,
+including on-person confirmation and ordinary/Pact selection. DMG can convert
+an expended higher slot into a temporary ordinary level-3 slot; XDMG cannot.
+`recoveredAsLower` counts converted deficits to prevent a second claim. Normal
+casting and pip consumers spend temporary slots without clamping them away.
+
+Winged Boots use `timeBank` (DMG) or `durationMinutes` plus charges (XDMG), not
+passive flight. Timed speed is excluded from Inventory's cached speed bonuses
+and merged live in State. `advanceGameTimeMinutes()` settles expiry and bank
+recovery; `onDawn()` separately restores dawn uses/recharges. Inventory exposes
+explicit elapsed-time and dawn declarations. Keep altitude/descent manual,
+never substitute wall-clock time, and do not count rest time twice. See
+`CharacterSheetItemRecoveryFlight.test.js` and the component/spellcasting docs.
 
 ### Item materials (TGTT)
 
@@ -3114,9 +3231,10 @@ An item may carry `material: {name, source}` — a **non-destructive reference**
   Many carry an `appliesTo` gate — Darkmetal's `+1 AC` is `["shield"]` only.
 - Axes are **tri-state**: `number` / `"na"` (cannot apply) / `null` (Varies).
   `magicCapacity` also accepts `"infinity"` / `"-infinity"`.
-- `CharacterSheetMaterials.stepDamageDie` uses an **11-step ladder** (`1d4 … 3d10`) with
-  negative steps. `CharacterSheetUpgrades.increaseDamageDie` is a *different*, narrower
-  ladder capped at `1d12` — do not merge them.
+- `CharacterSheetMaterials.stepDamageDie` uses the **11-step ladder** (`1d4 … 3d10`) with
+  negative steps. Sheet upgrades delegate after extracting the bare die. Keep the fallback
+  in `js/itembuilder/itembuilder-composition-rules.js` aligned with Parser: Item Pack uses
+  those pure helpers without loading the Sheet, Parser or an installed catalog.
 - ⚠️ `_data.ac.armor` / `_data.ac.shield` are snapshots stamped at `equip()` time.
   `_onItemMaterialChanged()` must call `_refreshEquippedAcSlots()` or an equipped item's
   material change never reaches AC / Dex cap / STR penalty.
@@ -4998,15 +5116,63 @@ Close | Refresh | **Copy JSON** | Download JSON | Save to Homebrew. In-dialog va
 
 ## Rest Mechanics
 
+### Rest commit and one-step Undo
+
+Both dialogs and the separate elixir transaction use `CharacterSheetRest._pCommitRest`.
+Bind the dialog to State, its raw `_data` object, both character IDs, navigation
+generation and a raw fingerprint. Never inspect with `toJson()`; it reconciles
+grants and omits the pending zero-HP offer. `_captureRestSnapshot` is a private
+pre-commit copy, **not** a published Undo point. Check for changes across the
+save starting just after Page's synchronous serialization, then render and
+`_sealRestSnapshot` before launching independent follow-ups. Rollback/Undo
+restores raw live-format fields in place, not via save-file migrations.
+
+`await _onUndoRest()` requires the same load and post-rest fingerprint and
+checks both stored copies. Page rechecks `expectedRecordJson` under the write
+lock before staging the Undo rescue. Only an acknowledged save consumes a
+safe Undo; never compensate for a conflict by blindly saving another snapshot.
+See `CharacterSheetRestSafety`, `CharacterSheetRestUndo` and the Page storage
+controls in `CharacterSheetCharacterLifecycle`.
+
+### Passive recovery and commitment
+
+`state.getRestRecovery(restType)` supplies detached automatic counter, slot
+and charge rows. Read the [row contract and exclusions](../../../../docs/charactersheet/04-state-management.md#rest-recovery-calculation).
+Never call `getResources()`, `toJson()` or a manual recharge preview to paint
+the dialog. `Rest._getRestInspection()` isolates older option readers that
+reconcile equipment, class choices or companion summaries. Dialog choices
+must still apply against the original owner, not this inspection copy.
+
+`recoverResources()` returns the feature IDs already credited. Pass that
+set to `recoverFeatureUses()`; use `isFeatUsePool` for the exact feat link.
+`restoreInnateSpells(..., {fromRest:true})` leaves resource-backed spells to
+their writer. `recoverRestSlots` distinguishes the two slot pools;
+`_rechargeItemsOnRest` invokes `rechargeItemCharges` once per eligible
+wrapper. Keep the returned roll amount distinct from the capped `restored`.
+`CharacterSheetRestRecovery` and `CharacterSheetRestSafety` cover both paths.
+
+`_getRestPreview` renders native disclosures in place. Update the Hit Die
+draft output, not the surrounding modal. Dialog confirmation requests
+`includeRolls` to retain a zero-gain item roll. `_showRestResult` runs only
+after persistence and publishes actual balance changes, item rolls, material
+feedback and reminders before optional follow-ups. Do not report projected
+amounts as gains. `test/e2e/specs/character-rest-recovery.spec.ts` exercises
+the real controls, failed Undo retry and independent saved-state readback;
+the character factory's direct rest shortcuts do not cover this dialog.
+
 ### Fighter Second Wind recovery
+
+`Page._reconcileClassFeatures()` runs the Fighter ensure before Overview's
+first read. Load strips stale synthetic duplicates but keeps one marked
+Second Wind mirror with the exact `featureId`; do not regenerate its row ID.
 
 `ensureFighterFeatureUses()` derives edition from the Fighter class source,
 not the feature's printing. XPHB/TGTT Second Wind has `recharge: "long"` and
 `shortRestRecovery: 1` on both feature uses and its mirrored resource; PHB
 retains full short-rest recovery of its single use. Action Surge is unchanged.
 Both State recovery and the Rest dialog normalize older metadata before
-recovering. `mirrorsFeatureUses: true` prevents the dialog from adding the
-same partial recovery twice. Never follow the generic short-rest loop with
+recovering. The recovered feature ID set prevents a second credit even without
+`mirrorsFeatureUses: true`. Never follow the generic short-rest loop with
 `restoreSecondWind()`; that method deliberately remains a full/manual reset.
 
 ### True Name and manual Illrigger recovery
@@ -5025,6 +5191,9 @@ stores its one-until-dusk counter in the existing inventory
 `resetTrueNameRecovery(id)`/`onDusk()` recharge it; a rest alone does not.
 The Interdiction panel rerenders HP/resources after the corresponding controls.
 See `CharacterSheetTrueName.test.js` for real State and Combat-handler coverage.
+`CharacterSheetTrueNameCatalog.test.js` additionally expands the indexed
+Illrigger variant metadata through the native Renderer and item normalizer for
+melee/ranged weapons and reloads sparse source-qualified-type exports.
 
 ### Optional XPHB Simulacrum Paid Repair
 
@@ -5133,14 +5302,14 @@ This does not change the generic modal front door or other sheet layouts.
 EFA Experimental Elixir is the reference state/controller transaction layered
 over the existing rest and undo contracts. The controller calls
 `prepareEfaExperimentalElixirLongRestDraft()` before mutation, then
-`commitEfaExperimentalElixirLongRestDraft()` captures the ordinary full-state
+`await commitEfaExperimentalElixirLongRestDraft()` captures the ordinary full-state
 rest snapshot, runs `state.onLongRest()`, and commits the exact-owner batch
-replacement. Invalid selected production fails before the rest; any later
-failure restores the captured snapshot. Missing exact held
+replacement. Invalid selected production fails before the rest; later failures
+use the same guarded rollback. Missing exact held
 `Alchemist's Supplies|XPHB` demotes requested production to a committed empty
-replacement rather than blocking the rest. Existing `_onUndoRest()` therefore
+replacement rather than blocking the rest. A safe `await _onUndoRest()` therefore
 restores the prior generated-item wrapper IDs, generated IDs, metadata, and all
-other pre-rest state through the same load boundary.
+other pre-rest state.
 
 Slot-funded vial creation stays state-owned:
 `commitEfaExperimentalElixirSpellSlotVial()` reuses the canonical exact-focus
@@ -5152,7 +5321,23 @@ in combat, and restores the full state snapshot if item creation fails.
 Recognizes recharge types: `restLong`, `dawn`, `dusk`, `midnight` (on long rest), `restShort` (short rest only). Parses `rechargeAmount` dice notation (e.g., `"1d6 + 1"`) and rolls if present.
 
 ## Exhaustion Penalty Routing
-**File**: `CharacterSheetState._getExhaustionD20Penalty` (~L9544) is the single source of truth for the per-d20 penalty. Magnitude depends on `settings.exhaustionRules`: `"thelemar"` and `"2014"` use `-1 × exhaustion`; `"2024"` uses `-2 × exhaustion`.
+**Flat penalties**: `CharacterSheetState._getExhaustionD20Penalty()` returns the amount to subtract: twice the level for `"2024"`, the level for `"thelemar"`, and zero for `"2014"`.
+
+**Player d20s outside skills**: `charactersheet-d20.js` is a UI-side adapter to
+the pure Party tiers. `getD20Sources` collects raw reasons and removals;
+resolve once with `CharacterSheetClassUtils.resolveD20Mode`, without passing
+the event a second time. Initiative is `check:dex` plus `initiative`. Page
+passes `exhaustionDisadvantage` into concentration before removals; don't
+infer the roll from a passive getter. An optional single-die reroll uses
+`replaceLowerD20`; a whole-save reroll keeps its resolved mode. Keep raw
+`rollD20()` neutral for companions and scripted effects. See
+`docs/charactersheet/player-d20-audit.md` for actual entry points and limits.
+
+**Player skill dice**: `_rollSkillCheck` maps Sheet `"2014"` explicitly to `EXHAUSTION_RULES.PHB` (`"standard"`) for the pure Party engine's `getExhaustionEffects(...).disadvantage.checks`. Do not pass `"2014"` directly: unknown settings there default to Thelemar. Pass `overrideAbility` to both skill aggregation and `getAdvantageState`; conditional active effects come through the picker, not a second ungated pass. A `cancelled` result contributes both sides. Combine them with the linked tool, check, exhaustion and keys before removals, then let `_rollD20` resolve the mode once. Do not write disadvantage into passive scores or the save.
+
+**Skill explanations**: `_previewSkillCheck` and `_rollSkillCheck` share `_getSkillCheckProbe` and `_resolveSkillCheck`. Preview with an empty conditional-ID set, no event and `resolveD20Mode`; the receipt uses the actual IDs, keys and rolled mode. `aggregateModifiers` and `getAdvantageState` expose directional `modeSources` (`{effect, source}`); never infer direction from the mixed `sources` list. `_explainSkillCheck` compares `getSkillBreakdown(skill, {overrideAbility})` components against the real flat roll modifier via `js/shared/check-explanation.js`. The projection validates, not applies, adjustments. Only the page imports it; no state, storage or DOM in the shared module. Use `{view, skill, recorded: {...facts}}` for historical evidence and `typedTotal` for a final called total. Sheet history keeps the text from roll time, not a live reference.
+
+**Sheet roll receipts**: Page `_explainD20` shares that validator and formatter. `getD20Sources(..., {explain: true})` collects direction from the actual state matchers, keys, strain and exhaustion before removals. Raw ability checks itemize the chosen aggregate, saves use `getSaveBreakdown` plus selected flats, and both weapon handlers pass the standing breakdown and actual paid rows to `getAttackRollReceipt`. Capture before interventions or consuming riders. Keep bonus dice out of the flat sum. Never rebuild a log entry from today's character or reuse the initial mode as a reroll explanation.
 
 **Invariant — displayed bonuses are unaffected by exhaustion.** Display methods (`getSaveMod`, `getSkillModWithAbility`, `getInitiative`, party-tracker `getSaveBonus`/`getSkillBonus`) return the pure modifier with no exhaustion subtraction. The penalty is applied **once**, at the roll level, by `_rollAbilityCheck`, `_rollSavingThrow`, `_rollSkillCheck`, `_rollAttack`, and `_rollInitiative` — all of which read the canonical `state._getExhaustionD20Penalty()`. Do NOT add exhaustion to any new display getter or you will reintroduce the double-application bug.
 
@@ -5257,7 +5442,27 @@ Applied via `combatTradition` effect type during feature calculations. Cleared a
 - `CharacterSheetCombatActionEffects.test.js` — 90 tests: effect pipeline, modal rendering, dice rolling, choice modals, Patient Defense preview, FoHaH choice integration
 - `CharacterSheetCombatMethodsSurvey.test.js` — 81 tests: all 17 traditions parsed, stance integration, subclass grants, degree progression, DC calculation, stamina pool
 
+### Single-use features
+
+`_getSingleUseRecharge` matches the definition source, not just the acquiring
+class (TGTT Glamour borrows XGE Enthralling Performance). `_getCuratedFeatureUses`
+and `_reconcileSingleUseFeature` use it for fresh grants, load and recalculation.
+Respect expenditure on either side of the exact `featureId` link. A pool tracks
+the free activation or creation, not target count, yield, duration, damage or
+paid repeats. Keep named shared consumers and genuine scaling separate.
+For these grants, `_isFeatureUsePool` distinguishes the activation mirror from
+another pool owned by the same feature. Never infer use from a separate yield.
+Custom/manual copies and ambiguous links are not candidates for legacy repair.
+`_isPassiveClassGrant` excludes prepared counts and infusion lifetimes. See
+`CharacterSheetFeatureUseLimits.test.js` and the Gnoll Quick Build safety case.
+
 ## Custom Abilities
+
+For a linked limited use (`resourceSource`) or toggle activation (`resourceCost`), check
+the whole cost against the exact pool ID, then use `setResourceCurrent` to synchronize
+feature, feat and innate spell uses. `CharacterSheetState.isFeatUsePool(resource, feat)`
+identifies the matching feat's own uses, not a separately granted pool or die.
+Manual restoration is one point. Stamina uses its own setter.
 
 ### Data Structure
 ```javascript
@@ -5318,9 +5523,11 @@ Helpers (pure, no DOM): `BUFF_CATEGORY_ORDER` (5 categories), `BUFF_CATEGORY_MET
 Pipeline prefers `registryEffects` over parsed `buffs`; respects concentration cascade; disables already-active buffs with a badge.
 
 ## Lore Skills (TGTT)
-**Files**: state in `charactersheet-state.js` (L6448–6492), UI in `charactersheet.js` (`_renderLoreSkillsSection` ~L2849).
+**Files**: state in `charactersheet-state.js`, UI in `charactersheet.js::_renderLoreSkillsSection`.
 
-TGTT variant rule: character-defined narrow knowledge skills with a flat per-skill bonus (PB added on top at roll time, no ability scaling). `_data.loreSkills = [{name, bonus}]`. API: `getLoreSkills()`, `setLoreSkillBonus(name, bonus)` (floored at 0), `removeLoreSkill(name)`. Skills with `isLoreSkill: true` are filtered out of the main Skills table (charactersheet.js L2754–2755) and rendered in their own section beneath it. Non-TGTT characters never see the section.
+TGTT variant rule: character-defined narrow knowledge skills with proficiency plus a flat per-skill bonus, without ability scaling. API: `getLoreSkills()`, `setLoreSkillBonus(name, bonus)` (floored at 0), `removeLoreSkill(name)`. Skills with `isLoreSkill: true` are filtered out of the main Skills table and rendered in their own section beneath it. Non-TGTT characters never see the section.
+
+Rows use `getSkillBreakdown()` and `_formatModWithEffective(breakdown.canonical ?? breakdown.total, breakdown.total)` for the same intrinsic/effective display as other skills. Do not substitute `getSkillMod()` for the intrinsic number or store temporary penalties in the editable bonus. The tooltip uses the real breakdown; passives use `getPassiveScore()`, including passive modifiers, advantage/disadvantage and stance bonuses. This is presentation over existing State/roll mechanics, not a second Lore calculation.
 
 ## Conditional Modifiers (Unified Pipeline)
 **Files**: helpers + aggregator in `charactersheet-state.js` (L28518–28750), picker + roll sites in `charactersheet.js` (L8960–9610), settings checkbox in `charactersheet.html` (~L256) wired in `_initDicePicker` (~L8336).
@@ -5334,8 +5541,9 @@ Both flow through the same gating + picker pipeline:
 - `getModifiersForType` synthesizes a `conditional` field on registry sub-typed entries when queried via base type (e.g. `save:dex`), so both encodings appear identical to the aggregator
 - `aggregateModifiers(type, {appliedConditionalIds = new Set()})` gates conditionals off by default, surfaces them in `result.conditionalsAvailable: [{id, name, conditional, advantage?, disadvantage?, bonus?, target?}]`, dedupes via `_buildConditionalModId`
 - `getAdvantageState(type, opts)` / `getModifierBonus(type, opts)` forward opts unchanged
-- Roll handlers (`_rollAbilityCheck`, `_rollSavingThrow`, `_rollSkillCheck`, `_rollAttack`) probe → `_pPickConditionalModifiers` modal → re-aggregate → emit `⚡ Name (effect, condition)` lines in the result note via `_formatAppliedConditionalsNote`
-- `_rollAttack` is `async` and only adds the picker's bonus delta (not the full re-aggregated bonus) to avoid double-counting registry mods already folded into `attack.attackBonus`
+- A disabled ordinary row is off. Explicit `conditional` text still reaches the picker when `enabled: false` (parser default); neither flag state puts it into a standing check, skill, save or initiative total. `_isRollOnlyFlat` also excludes trailing qualifiers from those caches. Pre-adjustment initiative saves subtract the **old** named total to avoid turning a cached conditional into a manual grant.
+- Roll handlers probe → `_pPickConditionalModifiers` modal → re-aggregate. `_resolveSkillCheck` merges selected `conditionalBonusContributions` by source ID across skill, effective check and linked tool. The receipt names selected flats in **Now**, not declined flats. `_rollSavingThrow` and both initiative handlers add only the selected-minus-probe delta; Indomitable retains the chosen save modifier. Direct ability and tool rolls already use the full aggregate instead of the cache.
+- Page and Combat `_rollAttack` add the picked rows' `bonus` values to `getAttackBonusBreakdown().total`, not the full re-aggregated bonus. Use `isWeaponAttack` on both passes of the resolved `attack:melee|ranged:<ability>` query for standard weapons. Do not union an unqualified query: it can pick up other abilities. `rollAttackBonusDice` rolls active dice and selected dice by picker ID separately; Combat keeps the result in `postCtx.bonusDice` through Fortune.
 - Escape hatch: `settings.skipConditionalPrompt` suppresses the picker; conditionals simply don't apply (no "always apply" mode by design — that would re-introduce the Dauntless Heritage bug)
 
 ## Initiative-triggered resource recovery

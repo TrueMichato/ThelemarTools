@@ -37,11 +37,18 @@ class CharacterSheetExport {
 	}
 
 	static _getCharacterImportData (rawData) {
-		let data = rawData;
-		if (data && typeof data === "object" && data.character && typeof data.character === "object" && (data.character.name || data.character.classes || data.character.race)) {
-			data = data.character;
-		}
-		if (!data || typeof data !== "object" || (!data.name && !data.classes && !data.race)) {
+		const isRecord = value => value != null && typeof value === "object" && !Array.isArray(value);
+		const isNamed = value => isRecord(value) && typeof value.name === "string" && value.name.trim();
+		let data = isRecord(rawData) && Object.hasOwn(rawData, "character") ? rawData.character : rawData;
+		if (isRecord(data) && data.version && Object.hasOwn(data, "data")) data = data.data;
+
+		// Never let envelope metadata stand in for a character, or let State unwrap a
+		// different payload from the one checked against the loaded rules.
+		if (!isRecord(data) || Object.hasOwn(data, "character") || (Object.hasOwn(data, "version") && Object.hasOwn(data, "data"))
+			|| (data.name != null && typeof data.name !== "string")
+			|| (data.classes !== undefined && (!Array.isArray(data.classes) || !data.classes.every(isNamed)))
+			|| (data.race != null && typeof data.race !== "string" && !isNamed(data.race))
+			|| (!isNamed(data) && !data.classes && !data.race)) {
 			throw new Error("Invalid character data structure");
 		}
 		return data;
@@ -49,18 +56,25 @@ class CharacterSheetExport {
 
 	async _importCharacterData (rawData, {replaceExisting = false} = {}) {
 		const data = CharacterSheetExport._getCharacterImportData(rawData);
-		let importedState = this._state;
-
+		const missing = this._page.getMissingClassRules?.(data);
+		if (missing?.length) {
+			await this._page.pShowMissingClassRules(data, missing);
+			return null;
+		}
+		// Migrations can reject malformed nested data after loadFromJson has reset
+		// its receiver. Stage replacements off the live sheet just like new imports.
+		const StateClass = this._state.constructor;
+		let importedState = new StateClass({isDetached: true});
+		if (importedState.fromJSON(data) === false) throw new Error("Unable to load character data");
 		const isRetryingImport = this._pendingImportedCharacterId
 			&& this._pendingImportedCharacterId === this._page._currentCharacterId;
 		if (replaceExisting || isRetryingImport) {
 			this._page._beginCharacterNavigation?.();
 			if (this._state.fromJSON(data) === false) throw new Error("Unable to load character data");
 			if (this._page._currentCharacterId) this._state.setId(this._page._currentCharacterId);
+			this._page._reconcileClassFeatures();
+			importedState = this._state;
 		} else {
-			const StateClass = this._state.constructor;
-			importedState = new StateClass();
-			if (importedState.fromJSON(data) === false) throw new Error("Unable to load character data");
 			const added = await this._page.addCharacter(importedState);
 			if (added === false) return null;
 			if (added === true && this._page._currentCharacterId !== importedState.getId()) return importedState;
@@ -111,6 +125,9 @@ class CharacterSheetExport {
 				syncFooterForFormat();
 			}});
 
+		const jsonPreview = ee`<textarea class="ve-form-control mt-2" rows="12" readonly style="font-family: monospace; font-size: 0.8rem;"></textarea>`;
+		jsonPreview.value = jsonStr;
+
 		const jsonSection = ee`<div>
 			<div class="charsheet__export-info mb-3">
 				<p class="ve-muted mb-1"><strong>💾 JSON Export</strong> - Create a backup file to:</p>
@@ -122,7 +139,7 @@ class CharacterSheetExport {
 			</div>
 			<details class="charsheet__export-preview">
 				<summary class="charsheet__export-preview-summary">Preview raw data</summary>
-				<textarea class="ve-form-control mt-2" rows="12" readonly style="font-family: monospace; font-size: 0.8rem;">${jsonStr}</textarea>
+				${jsonPreview}
 			</details>
 		</div>`;
 
@@ -211,10 +228,11 @@ class CharacterSheetExport {
 		</div>`.appendTo(modalInner);
 	}
 
-	async _showImportDialog () {
+	async _showImportDialog ({focusRestoreTarget = null} = {}) {
 		this._pendingImportedCharacterId = null;
-		const {eleModalInner: modalInner, eleModalFooter: modalFooter, doClose} = await CharacterSheetModal.pGetShow({
+		const {eleModalInner: modalInner, eleModalFooter: modalFooter, doClose, pGetResolved} = await CharacterSheetModal.pGetShow({
 			title: "📥 Import Character",
+			focusRestoreTarget,
 			isMinHeight0: true,
 			hasFooter: true,
 		});
@@ -295,11 +313,11 @@ class CharacterSheetExport {
 				}
 
 				try {
-					const data = CharacterSheetExport._getCharacterImportData(JSON.parse(jsonStr));
-					if (!await this._importCharacterData(data, {replaceExisting})) return;
+					const imported = await this._importCharacterData(JSON.parse(jsonStr), {replaceExisting});
+					if (!imported) return;
 
 					doClose(true);
-					JqueryUtil.doToast({type: "success", content: `Imported ${data.name || "character"} successfully!`});
+					JqueryUtil.doToast({type: "success", content: `Imported ${imported.getName() || "character"} successfully!`});
 				} catch (err) {
 					// eslint-disable-next-line no-console
 					console.error("Import error:", err);
@@ -311,6 +329,7 @@ class CharacterSheetExport {
 			${btnCancel}
 			${btnImport}
 		</div>`.appendTo(modalFooter);
+		return {pGetResolved, fileInput};
 	}
 
 	/**

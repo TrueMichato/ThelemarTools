@@ -35,6 +35,40 @@ function harness (name = "Continual Flame", level = null) {
 afterEach(() => jest.restoreAllMocks());
 
 describe("production cast material resolution", () => {
+	it("rejects an edited supply even when the new quantity would still cover the cost", async () => {
+		const {state, spell, cast, add, spells, page} = harness();
+		add(Materials.buildCatalog([spell])[0], 3);
+		const id = state.getInventory()[0].id;
+		const slots = state.getSpellSlotsCurrent(2);
+		const show = spells._showCastResult.bind(spells);
+		jest.spyOn(spells, "_showCastResult").mockImplementation(async (...args) => {
+			const result = await show(...args);
+			state.setItemQuantity(id, 2);
+			return result;
+		});
+		await cast();
+		expect(state.getInventory()[0].quantity).toBe(2);
+		expect(state.getSpellSlotsCurrent(2)).toBe(slots);
+		expect(page.saveCharacter).not.toHaveBeenCalled();
+	});
+
+	it.each([false, true])("validates the shared variant stack and charges only a committed result (edited=%s)", async edited => {
+		const {state, spells, page} = harness("Continual Flame");
+		state.addItem({id: "supply", name: "Dust", source: "Ar8", variantComponent: {spellEffects: [{match: {any: true}, effects: [{type: "noSlot"}]}]}}, 3);
+		page._rollHistory = {addRoll: jest.fn()};
+		const choose = jest.spyOn(InputUiUtil, "pGetUserEnum").mockImplementation(async ({values}) => {
+			if (edited) state.setItemQuantity("supply", 2);
+			return values[1];
+		});
+		const slots = state.getSpellSlotsCurrent(2);
+		await spells._castSpell(state.getSpells()[0].id, {withMetamagic: false});
+		expect(choose).toHaveBeenCalledTimes(1);
+		expect(state.getSpellSlotsCurrent(2)).toBe(slots);
+		expect(state.getInventory()[0].quantity).toBe(2);
+		expect(page.saveCharacter).toHaveBeenCalledTimes(edited ? 0 : 1);
+		if (!edited) expect(page._rollHistory.addRoll.mock.calls[0][0].resultNote).toMatch(/no slot.*Dust 3 → 2/i);
+	});
+
 	it("cancels missing materials before costs/effects and offers an explicitly DM-labelled per-cast override", async () => {
 		const {state, cast, permission, page} = harness();
 		const before = state.toJson();
@@ -74,7 +108,8 @@ describe("production cast material resolution", () => {
 	});
 
 	it("overrides only Clone's missing reusable vessel, still consuming owned diamond preparation", async () => {
-		const {state, spell, cast, add, permission} = harness("Clone");
+		const {state, spell, cast, add, permission, page} = harness("Clone");
+		page._rollHistory = {addRoll: jest.fn()};
 		const diamond = Materials.buildCatalog([spell]).find(item => item.value === 100000);
 		add(diamond);
 		permission.mockResolvedValue(true);
@@ -83,6 +118,7 @@ describe("production cast material resolution", () => {
 		expect(permission.mock.calls[0][0].htmlDescription).toContain("Sealable Clone Vessel");
 		expect(state.getInventory()).toEqual([]);
 		expect(state.getSpellSlotsCurrent(8)).toBe(0);
+		expect(page._rollHistory.addRoll.mock.calls[0][0].resultNote).toMatch(/Diamond.*1 → 0.*DM permission/i);
 	});
 
 	it("does not grant material permission around incapacitation or armor restrictions", async () => {

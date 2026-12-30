@@ -298,6 +298,21 @@ describe("Breaking a bond is confirmed", () => {
 		expect(state.getItems().find(i => i.id === row.id).attuned).toBe(false);
 	});
 
+	test("a pending confirmation cannot end a namesake's bond after a character switch", async () => {
+		const state = newState();
+		const inv = makeInventory(state);
+		const row = addAttuned(state, makeStone());
+		const save = inv._page.saveCharacter = jest.fn();
+		const {restore} = stubConfirm(true);
+		try {
+			const pending = inv._toggleAttuned(row.id);
+			state.loadFromJson({...state.toJson(), id: "namesake"});
+			await pending;
+			expect(state.getItems().find(i => i.id === row.id).attuned).toBe(true);
+			expect(save).not.toHaveBeenCalled();
+		} finally { restore(); }
+	});
+
 	test("REGRESSION: un-attuning an ordinary item is not gated behind a confirmation", async () => {
 		const state = newState();
 		const inv = makeInventory(state);

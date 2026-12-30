@@ -2,6 +2,20 @@ import {expect, Locator, Page} from "@playwright/test";
 import {CharacterSheetPage} from "./CharacterSheetPage";
 
 type Surface = "overview" | "combat" | "play";
+type PowerRuntime = typeof globalThis & {charSheet: {
+	_inventory: {_allItems: {name: string; source: string}[]};
+	getState(): {
+		addItem(item: object): void;
+		setItemCharges(id: string, charges: number): void;
+		setConcentration(name: string, level: number): void;
+		startCombat(): void;
+		getActionEconomyState(): {action: boolean};
+		getConcentrationLabel(): string;
+		getSpellSlotsCurrent(level: number): number;
+	};
+	renderCharacter(): void;
+	saveCharacter(): Promise<boolean>;
+}};
 
 export class ItemPowerStatusPage {
 	private readonly sheet: CharacterSheetPage;
@@ -118,6 +132,50 @@ export class ItemPowerStatusPage {
 		await this.showSurface("overview");
 		await this.sheet.tabInventory.click();
 		await this.page.locator(`.charsheet__item[data-item-id="${itemId}"] .charsheet__item-${control}`).click();
+	}
+
+	async prepareChargedStaff (): Promise<string> {
+		return this.page.evaluate(async () => {
+			const cs = (globalThis as PowerRuntime).charSheet;
+			const staff = cs._inventory._allItems.find(item => item.name === "Staff of Power" && item.source === "DMG");
+			if (!staff) throw new Error("Staff of Power|DMG is not loaded");
+			const id = "charged-staff";
+			const state = cs.getState();
+			state.addItem({...staff, id, equipped: true, attuned: true, requiresAttunement: true, quantity: 1});
+			state.setItemCharges(id, 3);
+			state.startCombat();
+			state.setConcentration("Detect Magic", 1);
+			cs.renderCharacter();
+			if (!await cs.saveCharacter()) throw new Error("Could not save the charged staff fixture");
+			return id;
+		});
+	}
+
+	async chooseStaffSpell (decision: "cancel" | "confirm"): Promise<void> {
+		await this.showSurface("combat");
+		const row = this.page.locator("#charsheet-combat-item-powers .cs-combat-item-power").filter({hasText: "Levitate"});
+		await expect(row).toContainText("2 charges");
+		await row.getByRole("button", {name: "Cast"}).click();
+		const confirm = this.page.getByRole("button", {name: "Cast and break concentration"});
+		await expect(confirm).toBeVisible();
+		if (decision === "cancel") await this.page.keyboard.press("Escape");
+		else await confirm.click();
+		await expect(confirm).toBeHidden();
+		if (decision === "confirm") {
+			await expect(this.page.getByText(/Staff of Power charges 3 → 1.*Saved/).first()).toBeVisible();
+			await expect(row.getByRole("button", {name: "Cast"})).toBeDisabled();
+		}
+	}
+
+	async powerTurn () {
+		return this.page.evaluate(() => {
+			const state = (globalThis as PowerRuntime).charSheet.getState();
+			return {
+				concentration: state.getConcentrationLabel(),
+				actionAvailable: state.getActionEconomyState().action,
+				slots: state.getSpellSlotsCurrent(1),
+			};
+		});
 	}
 
 	async expectNoSyntheticStates (itemName = "Boots of Speed", powerName = "Boots of Speed Speed"): Promise<void> {

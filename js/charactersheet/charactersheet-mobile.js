@@ -49,8 +49,9 @@ class CharacterSheetMobile {
 		this._tabSheetSignature = "";
 		this._tabObserver = null;
 		this._elStatusStrip = null;
-		this._elFirstRun = null;
 		this._statusObserver = null;
+		this._chromeResizeObserver = null;
+		this._boundPositionChrome = this._positionBottomChrome.bind(this);
 		this._statusModels = null;
 		this._statusSyncQueued = false;
 		this._boundSyncStatus = null;
@@ -138,7 +139,6 @@ class CharacterSheetMobile {
 		this._initLongPress();
 		this._initFab();
 		this._initTabOverflow();
-		this._initFirstRunState();
 		this._initStatusStrip();
 		this._initHeaderToggle();
 		this._initTouchFeedback();
@@ -178,9 +178,6 @@ class CharacterSheetMobile {
 		this._elContextMenuBackdrop = null;
 		this._elFab = null;
 		this._elFabBackdrop = null;
-		this._elFirstRun?.remove();
-		this._elFirstRun = null;
-		document.body.classList.remove("charsheet-mobile__is-empty");
 
 		// Disconnect header observer
 		this._headerObserver?.disconnect();
@@ -219,10 +216,7 @@ class CharacterSheetMobile {
 
 		// Clear header toggle data
 		const secondaryRow = document.getElementById("charsheet-header-secondary");
-		if (secondaryRow) {
-			delete secondaryRow.dataset.mobileToggle;
-			secondaryRow.classList.remove("charsheet-mobile--expanded");
-		}
+		if (secondaryRow) delete secondaryRow.dataset.mobileToggle;
 		document.getElementById("charsheet-header")?.classList.remove("charsheet-mobile__header--expanded");
 
 		this._mobileInitialized = false;
@@ -1364,45 +1358,6 @@ class CharacterSheetMobile {
 	}
 
 	// =========================================================================
-	// First Run — one productive choice before the populated shell exists
-	// =========================================================================
-
-	_initFirstRunState () {
-		if (this._elFirstRun) return;
-		const header = document.getElementById("charsheet-header");
-		if (!header) return;
-
-		const el = document.createElement("section");
-		el.className = "charsheet-mobile__first-run";
-		el.hidden = true;
-		el.setAttribute("aria-labelledby", "charsheet-mobile-first-run-title");
-		el.innerHTML = `
-			<h2 id="charsheet-mobile-first-run-title">Start your character</h2>
-			<p>Create a character with the guided builder, or bring in an existing character file.</p>
-			<div class="charsheet-mobile__first-run-actions">
-				<button type="button" class="ve-btn ve-btn-primary" data-mobile-first-run-action="create">Create Character</button>
-				<button type="button" class="ve-btn ve-btn-default" data-mobile-first-run-action="import">Import Character</button>
-			</div>
-		`;
-		el.addEventListener("click", e => {
-			const action = e.target.closest("[data-mobile-first-run-action]")?.dataset.mobileFirstRunAction;
-			if (action === "create") document.getElementById("charsheet-btn-new")?.click();
-			if (action === "import") document.getElementById("charsheet-btn-import")?.click();
-			requestAnimationFrame(() => this._syncFirstRunState());
-		});
-		header.insertAdjacentElement("afterend", el);
-		this._elFirstRun = el;
-		this._syncFirstRunState();
-	}
-
-	_syncFirstRunState () {
-		if (!this._elFirstRun || !this._page?.hasCurrentCharacter) return;
-		const isEmpty = !this._page.hasCurrentCharacter();
-		this._elFirstRun.hidden = !isEmpty;
-		document.body.classList.toggle("charsheet-mobile__is-empty", isEmpty);
-	}
-
-	// =========================================================================
 	// Status Strip — the play loop, promoted into persistent chrome
 	// =========================================================================
 
@@ -1571,6 +1526,27 @@ class CharacterSheetMobile {
 		this._elStatusStrip = this._createStatusStrip();
 		document.body.appendChild(this._elStatusStrip);
 
+		window.visualViewport?.addEventListener("resize", this._boundPositionChrome);
+		window.visualViewport?.addEventListener("scroll", this._boundPositionChrome);
+		this._positionBottomChrome();
+
+		// Text scaling can grow either bar independently. Border boxes already
+		// include the tab bar's safe-area padding.
+		if (window.ResizeObserver) {
+			const tabs = document.getElementById("charsheet-tabs");
+			this._chromeResizeObserver = new ResizeObserver(entries => {
+				this._positionBottomChrome();
+				for (const entry of entries) {
+					const key = entry.target === tabs ? "--cs-tabbar-height" : "--cs-status-height";
+					const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.getBoundingClientRect().height;
+					if (height) document.body.style.setProperty(key, `${height}px`);
+					else document.body.style.removeProperty(key);
+				}
+			});
+			if (tabs) this._chromeResizeObserver.observe(tabs, {box: "border-box"});
+			this._chromeResizeObserver.observe(this._elStatusStrip, {box: "border-box"});
+		}
+
 		// One debounced observer over the sheet rather than one per source: the
 		// numbers this mirrors are re-rendered wholesale by their owning modules,
 		// so watching individual nodes would miss the replacements. The strip
@@ -1580,7 +1556,6 @@ class CharacterSheetMobile {
 			this._statusSyncQueued = true;
 			requestAnimationFrame(() => {
 				this._statusSyncQueued = false;
-				this._syncFirstRunState();
 				this._syncTabOverflow();
 				this._syncStatusStrip();
 			});
@@ -1595,6 +1570,17 @@ class CharacterSheetMobile {
 		document.addEventListener("change", this._boundSyncStatus);
 
 		this._syncStatusStrip();
+	}
+
+	_positionBottomChrome () {
+		// Large text can make Chromium's fixed-position viewport much wider
+		// and taller than the phone. Follow the visible edges, including pans.
+		const viewport = window.visualViewport;
+		if (!viewport) return;
+		const style = document.body.style;
+		style.setProperty("--cs-mobile-left", `${viewport.offsetLeft}px`);
+		style.setProperty("--cs-mobile-right", `${viewport.offsetLeft + viewport.width}px`);
+		style.setProperty("--cs-mobile-bottom", `${viewport.offsetTop + viewport.height}px`);
 	}
 
 	_createStatusStrip () {
@@ -1701,6 +1687,15 @@ class CharacterSheetMobile {
 	}
 
 	_teardownStatusStrip () {
+		window.visualViewport?.removeEventListener("resize", this._boundPositionChrome);
+		window.visualViewport?.removeEventListener("scroll", this._boundPositionChrome);
+		document.body.style.removeProperty("--cs-mobile-left");
+		document.body.style.removeProperty("--cs-mobile-right");
+		document.body.style.removeProperty("--cs-mobile-bottom");
+		this._chromeResizeObserver?.disconnect();
+		this._chromeResizeObserver = null;
+		document.body.style.removeProperty("--cs-tabbar-height");
+		document.body.style.removeProperty("--cs-status-height");
 		this._statusObserver?.disconnect();
 		this._statusObserver = null;
 		if (this._boundSyncStatus) {
@@ -1727,23 +1722,13 @@ class CharacterSheetMobile {
 		if (secondaryRow.dataset.mobileToggle) return;
 		secondaryRow.dataset.mobileToggle = "true";
 
-		// Hook into the existing More button — the desktop handler toggles
-		// charsheet__header-row--collapsed. We listen for that class change and
-		// sync our mobile-specific expanded class.
-		// Use a state guard to prevent infinite loop (our toggle triggers another mutation).
-		let lastKnownCollapsed = secondaryRow.classList.contains("charsheet__header-row--collapsed");
-		this._headerObserver = new MutationObserver(() => {
-			const isDesktopCollapsed = secondaryRow.classList.contains("charsheet__header-row--collapsed");
-			if (isDesktopCollapsed === lastKnownCollapsed) return;
-			lastKnownCollapsed = isDesktopCollapsed;
-			secondaryRow.classList.toggle("charsheet-mobile--expanded", !isDesktopCollapsed);
-			// The same toggle also unfolds the management controls that mobile
-			// hides from the primary row (XP, Level Up, Multiclass, Quick Build,
-			// Roll Log, Alt View, Note). Reusing it keeps one control in charge
-			// of "show me the management chrome" instead of adding a second.
-			document.getElementById("charsheet-header")
-				?.classList.toggle("charsheet-mobile__header--expanded", !isDesktopCollapsed);
-		});
+		// The page may already have restored More, or expanded it on desktop.
+		const sync = () => {
+			const expanded = !secondaryRow.classList.contains("charsheet__header-row--collapsed");
+			document.getElementById("charsheet-header")?.classList.toggle("charsheet-mobile__header--expanded", expanded);
+		};
+		sync();
+		this._headerObserver = new MutationObserver(sync);
 		this._headerObserver.observe(secondaryRow, {attributes: true, attributeFilter: ["class"]});
 	}
 

@@ -188,6 +188,12 @@ Regression smell: if `spellAttackBonus`/`spellSaveDc` calc fields contain an exh
 
 Two-direction CSS coupling: if you add a new dual-display surface, check that its container has room for the parenthetical (`inline-flex; align-items: baseline; gap` on the pill) and that the parenthetical font scales sanely under `[data-textsize]` (see **E4**).
 
+Lore rows follow the same contract using `getSkillBreakdown()`'s
+`canonical ?? total` and `total`, not `getSkillMod()` as an intrinsic shortcut.
+Use `getPassiveScore()` for their passive column so passive modifiers and
+advantage/disadvantage are included. Do not write temporary penalties into the
+stored Lore bonus.
+
 ### B9. Custom Modifier Double-Count — Sub-Type Matching
 
 **Symptom**: A custom modifier "+1 to all d20 rolls" applies as **+2** to ability checks (or saves, or attacks) — the general bucket is being counted once, the per-roll-type bucket is being counted again.
@@ -397,6 +403,26 @@ items.forEach(item => buildElement(item).appendTo(container));
 3. **Keep the parenthetical small enough to be subordinate**: global `.charsheet__mod-effective` at `0.75em` is comfortable in normal-text surfaces (skills, saves, spell DC); scope a tighter `0.6em` override (`.charsheet__ability-mod .charsheet__mod-effective`) only where the parent is bumped large.
 
 Safe by inspection: `.charsheet__skill-mod` (has `max-width: 110px`, parent stays at base font), `.charsheet__save-row` (base font), `.charsheet__ability-hero-mod` (only bumped to 2xl), spell DC/atk cells (no fixed pill width). Re-audit any new pill that participates in dual-display.
+
+### E5. Condition Picker Crashes or Hides Apply
+
+**Symptom**: Add Condition fails to open without Priority sources, Apply is
+below a short viewport, or filtering leaves an invisible condition selected.
+
+**Root Cause**: An unconditional listener on an absent optional control,
+empty-array truthiness, actions following overflowing content, and selection/
+listener state surviving filtering or close.
+
+**Fix**: Keep actions in the native modal footer and scroll only the list.
+Guard optional Priority controls and check source-array length. Reconcile
+selection immediately after filtering and recheck visibility/immunity at
+Apply; surface State refusal, admit only one mutation, and clean up listeners
+in the modal close callback.
+
+Verify actual Page/State clicks, cancellation, repeat admission and reload.
+Check Apply's bounds and hit target before clicking at short desktop and
+mobile sizes; scrolling the button into view can conceal the layout defect.
+Source popovers keep their existing anchored behavior and outside dismissal.
 
 ---
 

@@ -4,9 +4,9 @@ import {h} from "./journeytracker-ui-dom.js";
 import {PARTY_TRACKER_HREF, e, ui, hooks, party, toast, schedule, reduceMotion, fmt, boardIdx, editable, callModel, callSeg, beatOf, riskTarget, stationIds, actName,
 	tokensFor, place, carry, doNext, doUndo, doRiskRoll, closeSpot, advanceSpot, autoCall, stepSpot, peekNext, changeCall, relTime, plain,
 	openDrawer, closeDrawer, closePop, wx, pl, HELP_SEEN_KEY, actionLabel, grantActionA, segName} from "./journeytracker-ui-core.js";
-import {appEl, renderHeader, renderRail, renderFlow, renderBanner, renderStealth, renderBoard, renderSupplies, riskChip, disc} from "./journeytracker-ui-board.js";
-import {renderDawn} from "./journeytracker-ui-dawn.js";
-import {renderSpot, renderNightEvent} from "./journeytracker-ui-spot.js";
+import {appEl, renderHeader, renderFlow, renderBanner, renderStealth, renderBoard, renderSupplies, riskChip, disc} from "./journeytracker-ui-board.js";
+import {renderDawn, restCard} from "./journeytracker-ui-dawn.js";
+import {checkPop, renderSpot, renderNightEvent} from "./journeytracker-ui-spot.js";
 import {renderRiskCol} from "./journeytracker-ui-risk.js";
 import {renderDayEnd} from "./journeytracker-ui-dayend.js";
 import {lookPop} from "./journeytracker-ui-look.js";
@@ -17,6 +17,7 @@ import {renderImportReport} from "./journeytracker-ui-import.js";
 let scrim, drawer, popLayer;
 let drawerShown = null;
 const rootEl = () => document.getElementById("jt-root");
+const narrowScreen = matchMedia("(width <= 899px)");
 
 /* ================================ DRAWERS ================================ */
 const todayLog = (s) => s.log.filter(l => l.t === `Day ${s.day}` || l.t.startsWith(`Day ${s.day} ·`)).slice(0, 12);
@@ -60,6 +61,17 @@ function tlJobs (d) {
 		h("ul", {}, rows.map(([name, jobs]) => h("li", {}, h("span", {class: "tl__sn"}, name), " ", jobsText(jobs)))));
 }
 
+function openTimelineDay (day, returnFk) {
+	openDrawer("timeline", returnFk);
+	ui.focusNext = `tl-day-${day}`;
+}
+
+function tlFlags (day) {
+	// A cached older engine still has the original location-only Timeline.
+	const locations = e.archivedEncounterLocations?.(day) ?? day.unresolved?.map(u => u.where);
+	return locations?.length ? h("p", {class: "tl__meta tl__locations"}, `⚡ Left flagged: ${locations.join("; ")}`) : null;
+}
+
 function timelineBody () {
 	const s = e.s;
 	const md = e.timelineMarkdown();
@@ -78,15 +90,16 @@ function timelineBody () {
 			h("ul", {class: "tl__log"}, (log.length ? log : [{t: "", text: "Nothing logged yet today."}]).map(l => h("li", {}, h("span", {class: "muted"}, l.t.replace(/^Day \d+ · /, "")), " ", plain(l.text))))),
 		s.timeline.length ? null : h("p", {class: "muted"}, "Finished days appear here, newest first."),
 		...[...s.timeline].reverse().map(d => h("section", {class: "tl__day inset"},
-			h("h3", {class: "tl__dh"}, `Day ${d.day}`, d.date && d.date !== `Day ${d.day}` ? h("span", {class: "muted"}, ` · ${d.date}`) : null),
+			h("h3", {class: "tl__dh", "data-fk": `tl-day-${d.day}`, tabindex: "-1"}, `Day ${d.day}`, d.date && d.date !== `Day ${d.day}` ? h("span", {class: "muted"}, ` · ${d.date}`) : null),
 			h("ul", {class: "tl__segs"},
 				d.segments.map(sg => (sg.dropped ? h("li", {}, h("span", {class: "tl__sn"}, h("s", {}, sg.name)), h("span", {class: "muted"}, "lost to rest stops"), h("span"))
 					: sg.kind === "rest" ? h("li", {}, h("span", {class: "tl__sn"}, "⛺ Rest stop"), h("span", {class: "muted"}, "a short pause"), h("span", {class: "muted"}, "no roll"))
-						: h("li", {}, h("span", {class: "tl__sn"}, sg.name), h("span", {class: "muted"}, `${PACE[sg.pace]?.label || ""} · ${wx(sg.weather).label || ""}`), sg.range ? riskChip({range: sg.range, total: sg.total}) : h("span", {class: "muted"}, "no roll")))),
-				d.camp || d.fire ? h("li", {}, h("span", {class: "tl__sn"}, "Camp"), h("span", {class: "muted"}, d.fire || ""), d.camp ? riskChip(d.camp) : h("span", {class: "muted"}, "no roll")) : null),
+						: h("li", {}, h("span", {class: "tl__sn"}, sg.name), h("span", {class: "muted"}, `${PACE[sg.pace]?.label || ""} · ${sg.history?.weather?.label ?? wx(sg.weather).label}`), sg.range ? riskChip({range: sg.range, total: sg.total}) : h("span", {class: "muted"}, "no roll")))),
+				d.camp || d.fire ? h("li", {}, h("span", {class: "tl__sn"}, "Camp"), h("span", {class: "muted"}, [d.fire, d.campWeather?.label].filter(Boolean).join(" · ")), d.camp ? riskChip(d.camp) : h("span", {class: "muted"}, "no roll")) : null),
+			d.segments.some(sg => !sg.dropped && (!sg.history || sg.history.uncertain)) ? h("p", {class: "tl__meta"}, "Incomplete history · some original checks are unknown.") : null,
 			tlJobs(d),
 			h("p", {class: "tl__meta muted"}, `Encounters ${d.encounters} · Risk at end ${fmt(d.rmEnd)} · used ${usedText(d.used)}`),
-			d.unresolved?.length ? h("p", {class: "tl__meta"}, `⚡ Left flagged: ${d.unresolved.map(u => u.where).join(", ")}`) : null,
+			tlFlags(d),
 			d.note ? h("blockquote", {class: "tl__note"}, d.note) : null)),
 	];
 }
@@ -103,6 +116,19 @@ export function downloadText (text, filename, type = "application/json") {
 const DRAWER_TITLE = {help: "Shortcuts & help", setup: "Setup", timeline: "Timeline"};
 const DRAWER_BODY = {help: helpBody, setup: setupBody, timeline: timelineBody};
 
+function saveNotice ({saving, error}, kind, retry) {
+	if (saving) return h("p", {class: "setup__banner", role: "status"}, kind === "manual" ? "Saving manual party… Play still uses the saved list." : "Saving display names… Play still uses the saved names.");
+	if (!error) return null;
+	return h("div", {class: "banner banner--warn party-change", role: "alert"},
+		h("p", {}, error, " Your edits are still in this tab."),
+		h("button", {class: "btn btn--sm", "data-fk": `${ui.drawer === "setup" ? "set-" : ""}${kind}-retry`, onclick: retry}, "Retry save"));
+}
+
+const saveNotices = () => [
+	saveNotice(party.manualStatus(), "manual", party.retryManual),
+	saveNotice(party.displayStatus(), "display", party.retryDisplayNames),
+].filter(Boolean);
+
 function renderDrawer () {
 	const open = !!ui.drawer;
 	scrim.classList.toggle("is-open", open);
@@ -114,6 +140,7 @@ function renderDrawer () {
 	drawer.replaceChildren(
 		h("div", {class: "drawer__head"}, h("h2", {class: "drawer__h", id: "drawer-h"}, DRAWER_TITLE[ui.drawer]),
 			h("button", {class: "btn btn--icon btn--ghost", "data-fk": "drawer-close", "aria-label": "Close", onclick: closeDrawer}, "✕")),
+		...(ui.drawer === "setup" ? saveNotices() : []),
 		h("div", {class: `drawer__body drawer__body--${ui.drawer}`}, (DRAWER_BODY[ui.drawer] || (() => []))()));
 	drawer.querySelector(".drawer__body").scrollTop = keep;
 	drawerShown = ui.drawer;
@@ -140,22 +167,76 @@ function supplyPop (P) {
 				onchange: (ev) => commit(ev.target.value)}),
 			h("button", {class: "btn btn--icon", "aria-label": `One more ${it.name}`, "data-fk": "sup-plus", onclick: () => e.setSupply(it.id, it.count + 1)}, "+"),
 			h("span", {class: "muted"}, it.unit)),
-		h("p", {class: "muted pop__note"}, `Uses ${need} a day${it.heatDoubles ? " (double in Extreme Heat)" : ""} → about ${e.daysLeft(it)} days.`),
+		h("p", {class: "muted pop__note"}, `Expedition stock only. Uses ${need} a day${it.heatDoubles ? " (double in Extreme Heat)" : ""} → about ${e.daysLeft(it)} days.`),
 		h("button", {class: "btn btn--sm", "data-fk": "pop-done", onclick: closePop}, "Done")];
 }
 
-function syncPop () {
-	const st = party.status();
-	const roster = st.source === "roster";
+const partyNames = names => names.length ? `${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}` : "empty list";
+
+function partyOptions (choice, inPop = false) {
+	const manual = e.s.party.source === "manual" && !choice.paused;
+	const {saving, error} = party.manualStatus();
+	const canKeep = choice.pending && !choice.paused && !choice.kept;
+	const canLink = choice.hasRoster && (manual || choice.pending);
+	const choose = (action, text) => h("button", {class: "btn btn--sm",
+		"data-fk": `${inPop ? "sync" : "party"}-${action}`,
+		disabled: saving || !!error,
+		onclick: async ev => {
+			const current = e;
+			ev.currentTarget.disabled = true;
+			const result = await party.decide(choice, action);
+			if (current !== e) return;
+			if (result.error) {
+				ui.partyError = result.error;
+				schedule();
+				return;
+			}
+			ui.partyError = null;
+			if (action !== "keep") { ui.sel = null; closeSpot(false); }
+			ui.pop = null;
+			ui.focusNext = inPop ? "sync-btn" : "next-btn";
+			toast(action === "keep" ? "Kept the current party" : action === "manual" ? "Using the manual party" : "Using the live party");
+		}}, text);
 	return [
-		h("h3", {class: "pop__h", id: "pop-h"}, roster ? "Party Tracker link" : "Manual party"),
-		roster
-			? h("p", {class: "pop__note"}, h("span", {class: "sync__dot", "aria-hidden": "true"}, "● "), `Synced ${relTime(e.s.party.syncedAt)} · ${e.players.length} heroes. Changes on the Party Tracker show up here automatically.`)
-			: h("p", {class: "pop__note"}, `Using a manual party of ${e.players.length}. When the Party Tracker has a party, it takes over here automatically.`),
-		roster && e.s.party.notice ? h("p", {class: "pop__note"}, h("strong", {}, "Last change: "), e.s.party.notice) : null,
+		canLink ? h("p", {}, h("strong", {}, "Live in this browser: "), partyNames(choice.roster)) : null,
+		manual ? null : h("p", {}, h("strong", {}, "Manual party: "), partyNames(choice.manual)),
+		h("div", {class: "banner__actions"},
+			canKeep ? choose("keep", manual ? "Keep manual party" : "Keep current party") : null,
+			canLink ? choose("roster", "Use live party") : null,
+			manual ? null : choose("manual", "Use manual party"),
+			choice.paused && !inPop ? h("a", {class: "btn btn--sm btn--ghost", href: PARTY_TRACKER_HREF, "data-fk": "party-open-pt", target: "_blank", rel: "noopener"}, "Open Party Tracker") : null),
+		ui.partyError ? h("p", {role: "alert"}, ui.partyError) : null,
+	];
+}
+
+function partyChange (choice) {
+	const manual = e.s.party.source === "manual";
+	const reason = choice.paused ? "Journey paused." : manual ? "A live party is available." : choice.roster.length ? "Party Tracker has a different party." : "The live party is unavailable.";
+	const detail = choice.paused ? manual ? "The saved manual party is missing or has changed. Choose a party to continue."
+		: "Journey can’t match the saved party. Restore it in Party Tracker or choose a party to continue."
+		: manual ? "Your manual party is still in play."
+			: `Still using ${partyNames(e.players.map(p => p.name))}. These stats are no longer live and won’t survive a reload or journey switch.`;
+	return h("section", {class: "banner banner--warn party-change", "aria-label": "Party change"},
+		h("p", {role: "status"}, h("strong", {}, reason), ` ${detail}`),
+		partyOptions(choice));
+}
+
+function syncPop () {
+	const choice = party.choice();
+	if (!choice) return null;
+	const roster = e.s.party.source === "roster";
+	const info = choice.paused ? "Play is paused until you restore or choose a party."
+		: !roster ? "Manual party. Edit heroes in Setup. This list is shared by journeys in this browser."
+			: choice.pending ? "Last known party in this tab. Stats are not live. Reloading or switching journeys will pause play if the party is still missing."
+				: `Live in this browser. Last read ${relTime(e.s.party.syncedAt)}. Party Tracker shares HP and skill bonuses. Journey applies status to Survival and Stealth only.`;
+	return [
+		h("h3", {class: "pop__h", id: "pop-h"}, "Journey party"),
+		h("p", {class: "pop__note"}, info),
+		roster && !choice.pending && e.s.party.notice ? h("p", {class: "pop__note"}, h("strong", {}, "Last change: "), e.s.party.notice) : null,
+		partyOptions(choice, true),
 		h("div", {class: "pop__row"},
-			h("a", {class: "btn btn--sm", href: PARTY_TRACKER_HREF, "data-fk": "open-pt"}, "Open Party Tracker"),
-			roster ? null : h("button", {class: "btn btn--sm btn--ghost", "data-fk": "edit-manual", onclick: () => openDrawer("setup", "sync-btn")}, "Edit the party"))];
+			h("a", {class: "btn btn--sm", href: PARTY_TRACKER_HREF, "data-fk": "open-pt", target: "_blank", rel: "noopener"}, "Open Party Tracker"),
+			roster || choice.paused ? null : h("button", {class: "btn btn--sm btn--ghost", "data-fk": "edit-manual", onclick: () => openDrawer("setup", "sync-btn")}, "Edit the party"))];
 }
 
 function placePop (P) {
@@ -164,12 +245,12 @@ function placePop (P) {
 	toks.sort((a, b) => (!!a.slot - !!b.slot));
 	return [
 		h("h3", {class: "pop__h", id: "pop-h"}, `Who goes to ${actName(i, P.act)}?`),
-		toks.length ? null : h("p", {class: "pop__note muted"}, "No heroes in the party yet — add some in Setup."),
+		toks.length ? null : h("p", {class: "pop__note muted"}, e.s.party.source === "roster" ? "No present heroes. Mark characters present in Party Tracker when they return." : "No heroes in the party yet — add some in Setup."),
 		h("ul", {class: "pop__list"}, toks.map(t => {
 			const p = pl(t.pid);
 			const here = t.slot?.activity === P.act;
 			const multi = actionLabel(i, t.pid, t.k);
-			return h("li", {}, h("button", {class: "pop__pick", disabled: here, onclick: () => { ui.pop = null; place(i, t.pid, t.k, P.act); }},
+			return h("li", {}, h("button", {class: "pop__pick", "data-fk": `pick-${t.pid}-${t.k}`, disabled: here, onclick: () => { ui.pop = null; place(i, t.pid, t.k, P.act); }},
 				disc(p, "sm"),
 				h("span", {class: "display"}, p.short), multi ? h("span", {class: "muted"}, multi) : null,
 				h("span", {class: "muted pop__where"}, here ? "already here" : t.slot ? `move from ${actName(i, t.slot.activity)}` : "idle")));
@@ -200,7 +281,7 @@ function extraPop (P) {
 			h("button", {class: "btn btn--sm btn--ghost", "data-fk": "xa-setup", onclick: () => openDrawer("setup", "extra-btn")}, "Every step? Set it in Setup"))];
 }
 
-const POP_BODY = {supply: supplyPop, sync: syncPop, look: lookPop, place: placePop, journeys: journeysPop, extra: extraPop};
+const POP_BODY = {supply: supplyPop, sync: syncPop, look: lookPop, place: placePop, journeys: journeysPop, extra: extraPop, why: checkPop};
 
 function renderPop () {
 	popLayer.replaceChildren();
@@ -225,6 +306,7 @@ function syncFlowH () {
 	const app = appEl();
 	const f = app.querySelector(".flow");
 	app.style.setProperty("--jt-flow-h", `${f && getComputedStyle(f).position === "sticky" ? f.offsetHeight : 0}px`);
+	app.style.setProperty("--jt-assign-h", `${app.querySelector(".assigning")?.offsetHeight || 0}px`);
 }
 function validateUi () {
 	if (ui.view != null) {
@@ -232,7 +314,7 @@ function validateUi () {
 		if (!st || st === "upcoming" || ui.view === e.activeIndex()) ui.view = null;
 	}
 	const bi = boardIdx();
-	if (ui.sel && (!editable(bi) || !e.player(ui.sel.pid))) ui.sel = null;
+	if (ui.sel && (!editable(bi) || e.seg(bi).risk || !e.player(ui.sel.pid))) ui.sel = null;
 	if (ui.sel && ui.sel.k >= Math.max(e.jobCapacity(bi, ui.sel.pid), e.slots(bi, ui.sel.pid).length)) ui.sel = null;
 	if (ui.spot) {
 		const m = callModel(ui.spot);
@@ -245,6 +327,7 @@ function render () {
 	const app = appEl();
 	if (!app || !e) return;
 	const bi0 = ui.lastBi;
+	const wasDawn = rootEl().classList.contains("is-dawn");
 	const oldRects = new Map();
 	app.querySelectorAll("[data-tok]").forEach(el => oldRects.set(el.dataset.tok, el.getBoundingClientRect()));
 	const ae = document.activeElement;
@@ -256,8 +339,15 @@ function render () {
 	const bi = boardIdx();
 	const isCamp = bi === "camp";
 	const dawn = e.isDawn;
+	const narrow = narrowScreen.matches;
 	const dayEnd = !dawn && isCamp && editable("camp") && beatOf("camp") === "dayend";
 	const spot = dawn ? null : renderSpot();
+	// Focus moves into the explanation and back, so the focused-input restoration below cannot keep this draft.
+	if (spot && ui.spot === ui.lastSpotKey && (ui.pop?.type === "why" || popLayer.querySelector(".popover--why"))) {
+		const input = spot.querySelector("#spot-in");
+		const previous = app.querySelector("#spot-in");
+		if (input && previous) input.value = previous.value;
+	}
 	const compact = !!spot || dayEnd;
 	/* Camp is night: a distinct ground, with a firelight glow that follows the fire's state. */
 	const fs = e.fireState();
@@ -266,19 +356,24 @@ function render () {
 	root.classList.toggle("is-camp-night", night);
 	root.classList.toggle("is-dawn", dawn);
 	root.dataset.fire = night ? (fs.lit ? (fs.key === "critSuccess" ? "bright" : fs.key === "fail" ? "dim" : "lit") : "off") : "";
-	app.replaceChildren(
-		renderHeader(), renderRail(), renderFlow(),
-		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, renderImportReport(), renderDawn()), renderRiskCol()) : h("div", {class: "layout"},
+	const choice = party.choice();
+	const banner = choice?.pending && !choice.kept ? partyChange(choice) : null;
+	const content = choice?.paused ? [renderImportReport(), banner] : [
+		...renderFlow(narrow, narrow && dawn && ui.itineraryOpen ? restCard() : null),
+		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, renderImportReport(), renderDawn(narrow, openTimelineDay)), renderRiskCol()) : h("div", {class: "layout"},
 			h("div", {class: "maincol"},
+				banner,
 				renderImportReport(),
 				renderBanner(bi),
 				dayEnd ? renderDayEnd() : null,
 				renderNightEvent(),
 				renderStealth(bi),
 				spot,
-				renderBoard(bi, {compact}),
+				renderBoard(bi, {compact, narrow}),
 				renderSupplies()),
-			renderRiskCol()));
+			renderRiskCol()),
+	];
+	app.replaceChildren(renderHeader(narrow), ...(ui.drawer === "setup" ? [] : saveNotices()), ...content.filter(Boolean));
 	renderDrawer();
 	renderPop();
 	const rc = app.querySelector(".riskcol");
@@ -294,33 +389,36 @@ function render () {
 	if (fk === "pop-first") target = popLayer.querySelector("input, select, button:not(:disabled), a[href], [tabindex='0']");
 	else if (fk === "drawer-close") target = drawer.querySelector("[data-fk='drawer-close']");
 	else if (fk) target = document.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
+	if (narrow && ui.sel && target?.matches(".place .token__main")) target = app.querySelector(".assigning button") || target;
 	if (target && !target.disabled) {
 		target.focus({preventScroll: true});
 		if (target.matches("input:not([type='file'])")) target.select?.();
-		const fl = app.querySelector(".flow");
-		const under = fl && getComputedStyle(fl).position === "sticky" ? fl.getBoundingClientRect().bottom + 12 : 0;
 		const spotEl = target.closest(".spot");
 		const behavior = reduceMotion ? "auto" : "smooth";
-		if (target.closest(".drawer, .popover")) {
-			target.scrollIntoView?.({block: "nearest", behavior});
+		// The site can scroll the viewport wrapper instead of window. Honor both sticky offsets via scroll-margin.
+		if (target.matches(".tl__dh")) {
+			target.closest(".tl__day").scrollIntoView({block: "start"});
+		} else if (narrow && fk === "itinerary-btn" && ui.itineraryOpen) {
+			app.querySelector("#jt-itinerary").scrollIntoView({block: "start"});
+		} else if (narrow && fk === "next-btn" && (bi0 !== bi || dawn !== wasDawn)) {
+			app.querySelector(".flow__context").scrollIntoView({block: "start"});
+		} else if (narrow && target.matches(".token__main, .assigning button")) {
+			target.scrollIntoView({block: "start"});
+		} else if (narrow && rc?.contains(target)) {
+			target.scrollIntoView({block: "center", behavior});
 		} else if (spotEl) {
-			/* Keep the whole spotlight (incl. its roll strip) just below the sticky flow bar. */
-			const sr = spotEl.getBoundingClientRect();
-			if (sr.top < under || sr.top > innerHeight * 0.45) scrollBy({top: sr.top - under, behavior});
-		} else if (rc && rc.contains(target)) {
+			(spotEl.offsetHeight > innerHeight - app.querySelector(".flow").offsetHeight ? target : spotEl).scrollIntoView({block: "nearest", behavior});
+		} else if (rc && rc.contains(target) && !narrow) {
 			/* Inside the Risk column: nudge only that column, and only as far as needed, so the big Risk number stays in view. */
 			const cr = rc.getBoundingClientRect(); const r = target.getBoundingClientRect();
 			if (r.bottom > cr.bottom) rc.scrollBy({top: r.bottom - cr.bottom + 12, behavior});
 			else if (r.top < cr.top) rc.scrollBy({top: r.top - cr.top - 12, behavior});
-		} else {
-			const r = target.getBoundingClientRect();
-			if (r.top < under || r.bottom > innerHeight) scrollBy({top: r.top - (under + innerHeight) / 2 + r.height / 2, behavior});
-		}
+		} else if (!target.closest(".flow")) target.scrollIntoView({block: "nearest", behavior});
 	} else if (focus && (document.activeElement === document.body || !document.activeElement?.isConnected)) {
 		const el = document.querySelector(`[data-fk="${CSS.escape(focus.fk)}"]`);
 		if (el && !el.disabled) {
 			el.focus({preventScroll: true});
-			if (focus.value != null && el.matches("input, textarea") && el.value !== focus.value && el.type !== "number") el.value = focus.value;
+			if (focus.value != null && el.matches("input, textarea") && el.value !== focus.value && (el.type !== "number" || focus.fk.startsWith("set-p-"))) el.value = focus.value;
 		}
 	}
 
@@ -330,7 +428,7 @@ function render () {
 		const [pid, k] = el.dataset.tok.split(":");
 		now.set(el.dataset.tok, e.slots(bi, pid)[+k]?.activity || "idle");
 	});
-	if (!reduceMotion && bi0 === bi && ui.placementsBi === bi) {
+	if (!narrow && !reduceMotion && bi0 === bi && ui.placementsBi === bi) {
 		app.querySelectorAll(".board [data-tok]").forEach(el => {
 			const tok = el.dataset.tok;
 			const before = ui.placements.get(tok);
@@ -401,18 +499,20 @@ function trapPopTab (ev) {
 function onKeyDown (ev) {
 	if (ev.defaultPrevented) return;
 	const tgt = ev.target;
-	/* A modal <dialog> (the DM Screen import picker) handles its own keys; Esc there must not also close the drawer behind it. */
-	if (tgt.closest?.("dialog[open]")) return;
+	/* Even when Tab moves focus to browser chrome, a modal must keep live shortcuts paused. */
+	if (tgt.closest?.("dialog[open]") || rootEl()?.querySelector("dialog[open]")) return;
 	const typing = !!tgt.matches?.("input:not([type='file']), textarea, select, [contenteditable]");
 	if (ev.key === "Tab" && ui.pop && trapPopTab(ev)) return;
 	if (ev.key === "Escape") {
 		if (ui.pop) { closePop(); ev.preventDefault(); return; }
 		if (ui.drawer) { closeDrawer(); ev.preventDefault(); return; }
-		if (ui.sel) { ui.sel = null; schedule(); return; }
+		if (ui.itineraryOpen && !typing) { ui.itineraryOpen = false; ui.focusNext = "itinerary-btn"; schedule(); return; }
+		if (ui.sel) { ui.focusNext = `tok-${ui.sel.pid}-${ui.sel.k}`; ui.sel = null; schedule(); return; }
 		if (ui.spot) { ev.preventDefault(); closeSpot(); return; }
 		if (typing) tgt.blur();
 		return;
 	}
+	if (party.choice()?.paused) return;
 	if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "z") {
 		if (typing) return;
 		ev.preventDefault(); doUndo(); return;
@@ -467,11 +567,13 @@ export function initChrome () {
 		ui.pop = null; schedule();
 	});
 	addEventListener("resize", () => { syncFlowH(); if (ui.pop) schedule(); });
+	narrowScreen.addEventListener("change", () => { ui.itineraryOpen = false; schedule(); });
 	document.addEventListener("keydown", onKeyDown);
 
-	let seen = true;
-	try { seen = !!localStorage.getItem(HELP_SEEN_KEY); } catch { /* storage blocked: don't nag */ }
-	if (!seen) openDrawer("help", "help-btn");
+	try {
+		ui.firstVisit = !localStorage.getItem(HELP_SEEN_KEY);
+		if (ui.firstVisit) localStorage.setItem(HELP_SEEN_KEY, "1");
+	} catch { /* Storage blocked: help is still available on demand. */ }
 	render();
 	setInterval(() => { if (!ui.pop && !ui.spot && !ui.drawer && !document.activeElement?.matches?.("input, textarea, select")) schedule(); }, 60000);
 }

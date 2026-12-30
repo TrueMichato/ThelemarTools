@@ -4953,6 +4953,15 @@ class _DataUtilPropConfigSingleSource extends _DataUtilPropConfig {
 	static async loadUnmergedJSON () { return DataUtil.loadRawJSON(this.getDataUrl()); }
 }
 
+// Only shells with the matching renderer opt in. Node data tools use the bare catalog path.
+class _DataUtilPropConfigCrafting extends _DataUtilPropConfigSingleSource {
+	static _PAGE = UrlUtil.PG_CRAFTING;
+	static _FILENAME = "crafting.json";
+	static _query = globalThis.document?.currentScript?.dataset?.craftingQuery || "";
+
+	static getDataUrl () { return super.getDataUrl() + this._query; }
+}
+
 class _DataUtilPropConfigMultiSource extends _DataUtilPropConfig {
 	static _DIR = null;
 	static _PROP = null;
@@ -5042,6 +5051,7 @@ class _DataUtilBrewHelper {
 			// TODO(Future) better offline detection?
 			return (await DataUtil.loadJSON(url));
 		} catch (e) {
+			delete DataUtil._loading[url];
 			setTimeout(() => { throw e; });
 			return {};
 		}
@@ -5385,6 +5395,10 @@ globalThis.DataUtil = class {
 	static async pDoMetaMerge (ident, data, options) {
 		DataUtil._mutAddProps(data);
 
+		// A book set owns its raw responses, dependency promises and copy lookup.
+		// Never share a URL lock or a mutated parent with another candidate.
+		if (options?.brewContext) return DataUtil._pDoMetaMerge(ident, data, options);
+
 		const isFresh = !DataUtil._merging[ident];
 
 		DataUtil._merging[ident] ||= DataUtil._pDoMetaMerge(ident, data, options);
@@ -5425,7 +5439,7 @@ globalThis.DataUtil = class {
 
 					const dependencyData = await Promise.all(
 						DataUtil._getLoadGroupedSourceIds({prop: dataProp, sourceIds})
-							.map(sourceId => DataUtil.pLoadByMeta(dataProp, sourceId)),
+							.map(sourceId => DataUtil.pLoadByMeta(dataProp, sourceId, options?.brewContext)),
 					);
 
 					const flatDependencyData = dependencyData.map(dd => dd[dataProp]).flat().filter(Boolean);
@@ -5433,7 +5447,13 @@ globalThis.DataUtil = class {
 					// isn't in the (dependency-only) `flatDependencyData`. That miss is expected here and
 					// resolved by the `internalCopies` pass below, so tolerate it silently -- otherwise
 					// every internal `_copy` produces a bogus "missing parent" diagnostic on this pass.
-					await Promise.all(data[dataProp].map(entry => DataUtil._pDoMetaMerge_handleCopyProp(dataProp, flatDependencyData, entry, {...options, isErrorOnMissing: !isHasInternalCopies, isIgnoreMissing: isHasInternalCopies || options?.isIgnoreMissing})));
+					const copyOptions = {
+						...options,
+						isErrorOnMissing: !isHasInternalCopies,
+						isIgnoreMissing: isHasInternalCopies || options?.isIgnoreMissing,
+						dependencyIndex: {isBuilt: false},
+					};
+					await Promise.all(data[dataProp].map(entry => DataUtil._pDoMetaMerge_handleCopyProp(dataProp, flatDependencyData, entry, copyOptions)));
 				}));
 				delete data._meta.dependencies;
 			}
@@ -5456,7 +5476,7 @@ globalThis.DataUtil = class {
 
 					sourceIds.forEach(sourceId => loadedSourceIds.add(sourceId));
 
-					const includesData = await Promise.all(sourceIds.map(sourceId => DataUtil.pLoadByMeta(dataProp, sourceId)));
+					const includesData = await Promise.all(sourceIds.map(sourceId => DataUtil.pLoadByMeta(dataProp, sourceId, options?.brewContext)));
 
 					const flatIncludesData = includesData.map(dd => dd[dataProp]).flat().filter(Boolean);
 					return {dataProp, flatIncludesData};
@@ -5474,7 +5494,7 @@ globalThis.DataUtil = class {
 			await Promise.all(Object.entries(data._meta.otherSources).map(async ([dataProp, sourceIds]) => {
 				const additionalData = await Promise.all(Object.entries(sourceIds).map(async ([sourceId, findWith]) => ({
 					findWith,
-					dataOther: await DataUtil.pLoadByMeta(dataProp, sourceId),
+					dataOther: await DataUtil.pLoadByMeta(dataProp, sourceId, options?.brewContext),
 				})));
 
 				additionalData.forEach(({findWith, dataOther}) => {
@@ -5487,6 +5507,7 @@ globalThis.DataUtil = class {
 
 		if (data._meta && !Object.keys(data._meta).length) delete data._meta;
 
+		if (options?.brewContext) return data;
 		DataUtil._merged[ident] = data;
 	}
 
@@ -5626,8 +5647,11 @@ globalThis.DataUtil = class {
 		"classFluff": "fluff-index.json",
 		"subclassFluff": "fluff-index.json",
 	};
-	static async pLoadByMeta (prop, source) {
+	static async pLoadByMeta (prop, source, brewContext) {
 		// TODO(future) expand support
+		const pLoadExternal = () => brewContext
+			? brewContext.pLoadSource(source)
+			: DataUtil._pLoadByMeta_pGetPrereleaseBrew(source);
 
 		switch (prop) {
 			// region Predefined multi-source
@@ -5638,7 +5662,7 @@ globalThis.DataUtil = class {
 				const data = await DataUtil[prop].pLoadSingleSource(source);
 				if (data) return data;
 
-				return DataUtil._pLoadByMeta_pGetPrereleaseBrew(source);
+				return pLoadExternal();
 			}
 			// endregion
 
@@ -5653,7 +5677,7 @@ globalThis.DataUtil = class {
 				const index = await DataUtil.loadJSON(`${baseUrlPart}/${DataUtil._MULTI_SOURCE_PROP_TO_INDEX_NAME[prop]}`);
 				if (index[source]) return DataUtil.loadJSON(`${baseUrlPart}/${index[source]}`);
 
-				return DataUtil._pLoadByMeta_pGetPrereleaseBrew(source);
+				return pLoadExternal();
 			}
 			// endregion
 
@@ -5667,7 +5691,7 @@ globalThis.DataUtil = class {
 			case "itemMastery": {
 				const data = await DataUtil.item.loadRawJSON();
 				if (SourceUtil.isSiteSource(source)) return data;
-				return DataUtil._pLoadByMeta_pGetPrereleaseBrew(source);
+				return pLoadExternal();
 			}
 			case "race":
 			case "subrace": {
@@ -5675,7 +5699,7 @@ globalThis.DataUtil = class {
 				//   Consider a large-scale migration in future.
 				const data = await DataUtil.race.loadJSON({isAddBaseRaces: true});
 				if (SourceUtil.isSiteSource(source)) return data;
-				return DataUtil._pLoadByMeta_pGetPrereleaseBrew(source);
+				return pLoadExternal();
 			}
 			// endregion
 
@@ -5686,7 +5710,7 @@ globalThis.DataUtil = class {
 					const data = await (impl.loadJSON ? impl.loadJSON() : DataUtil.loadJSON(impl.getDataUrl()));
 					if (SourceUtil.isSiteSource(source)) return data;
 
-					return DataUtil._pLoadByMeta_pGetPrereleaseBrew(source);
+					return pLoadExternal();
 				}
 
 				throw new Error(`Could not get loadable URL for \`${JSON.stringify({key: prop, value: source})}\``);
@@ -5744,7 +5768,14 @@ globalThis.DataUtil = class {
 		const url = await brewUtil.pGetSourceUrl(source);
 		if (!url) return null;
 
-		return DataUtil.loadJSON(url);
+		try {
+			return await DataUtil.loadJSON(url);
+		} catch (e) {
+			// A retry needs fresh bytes; the failed merge may have already mutated them.
+			delete DataUtil._loading[url];
+			delete DataUtil._merging[url];
+			throw e;
+		}
 	}
 
 	/* -------------------------------------------- */
@@ -5838,7 +5869,10 @@ globalThis.DataUtil = class {
 
 			if (hashCurrent === hash) throw new Error(`${hashCurrent} _copy self-references! This is a bug!`);
 
-			const entParent = (impl._mergeCache = impl._mergeCache || {})[hash] || DataUtil.generic._pMergeCopy_search(impl, page, entryList, entry, options);
+			const caches = options?.brewContext?.copyCaches;
+			if (caches && !caches.has(impl)) caches.set(impl, {});
+			const cache = caches ? caches.get(impl) : (impl._mergeCache ||= {});
+			const entParent = cache[hash] || DataUtil.generic._pMergeCopy_search(cache, page, entryList, hash, options?.dependencyIndex);
 
 			if (!entParent) {
 				if (!options.isIgnoreMissing || options.isErrorOnMissing) {
@@ -5867,6 +5901,7 @@ globalThis.DataUtil = class {
 				}
 
 				if (options.isErrorOnMissing) {
+					if (entry._copy.source) options.brewContext?.failures.add(entry._copy.source);
 					throw new Error(`Could not find "${page}" entity "${entry._copy.name}" ("${entry._copy.source}") to copy in copier "${entry.name}" ("${entry.source}")`);
 				}
 				return;
@@ -5885,28 +5920,17 @@ globalThis.DataUtil = class {
 			return DataUtil.generic.copyApplier.getCopy(impl, MiscUtil.copyFast(entParent), entry, templates, options);
 		}
 
-		static _pMergeCopy_search (impl, page, entryList, entry, options) {
-			const entryHash = UrlUtil.URL_TO_HASH_BUILDER[page](entry._copy);
-
-			// Index the entire list, rather than stopping at the first match.
-			//
-			// `_pMergeCopy` only calls this on a cache miss, so stopping early leaves the cache
-			// partially built, and the next miss re-walks the list from the start -- rebuilding hashes
-			// for entries it has already seen. Over a homebrew-inflated entry list that makes `_copy`
-			// resolution quadratic in hash-building.
-			//
-			// Walking to the end means the first miss populates the cache for every entry, so every
-			// subsequent lookup is served by the `impl._mergeCache` hit in `_pMergeCopy`.
-			//
-			// `||=` preserves the existing "earlier = better" precedence, so the entry returned for
-			// `entryHash` is still the first one in `entryList` which matches it.
-			impl._mergeCache ||= {};
+		static _pMergeCopy_search (cache, page, entryList, entryHash, dependencyIndex) {
+			// A same-file parent can miss the dependency pass hundreds of times. Its
+			// fixed list was already indexed in full; do not cache misses across passes.
+			if (dependencyIndex?.isBuilt) return;
 			for (const ent of entryList) {
 				const hash = UrlUtil.URL_TO_HASH_BUILDER[page](ent);
-				impl._mergeCache[hash] ||= ent;
+				cache[hash] ||= ent; // First parent wins.
 			}
+			if (dependencyIndex) dependencyIndex.isBuilt = true;
 
-			return impl._mergeCache[entryHash];
+			return cache[entryHash];
 		}
 
 		static async _pMergeCopy_pGetTemplates (entry) {
@@ -7938,25 +7962,10 @@ globalThis.DataUtil = class {
 		static _FILENAME = "itemupgrades.json";
 	};
 
-	static craftingMaterial = class extends _DataUtilPropConfigSingleSource {
-		static _PAGE = UrlUtil.PG_CRAFTING;
-		static _FILENAME = "crafting.json";
-	};
-
-	static craftingRecipe = class extends _DataUtilPropConfigSingleSource {
-		static _PAGE = UrlUtil.PG_CRAFTING;
-		static _FILENAME = "crafting.json";
-	};
-
-	static craftingRule = class extends _DataUtilPropConfigSingleSource {
-		static _PAGE = UrlUtil.PG_CRAFTING;
-		static _FILENAME = "crafting.json";
-	};
-
-	static itemMaterial = class extends _DataUtilPropConfigSingleSource {
-		static _PAGE = UrlUtil.PG_CRAFTING;
-		static _FILENAME = "crafting.json";
-	};
+	static craftingMaterial = class extends _DataUtilPropConfigCrafting {};
+	static craftingRecipe = class extends _DataUtilPropConfigCrafting {};
+	static craftingRule = class extends _DataUtilPropConfigCrafting {};
+	static itemMaterial = class extends _DataUtilPropConfigCrafting {};
 
 	static combatmethod = class extends _DataUtilPropConfigSingleSource {
 		static _PAGE = UrlUtil.PG_COMBAT_METHODS;
@@ -8653,6 +8662,10 @@ function StorageUtilBase () {
 
 	this.getPageKey = function (key, page) { return `${key}_${page || UrlUtil.getCurrentPage()}`; };
 
+	// The raw roster belongs to PartyTrackerStore, even if an old index or an input file lists it.
+	const getDumpEntries = obj => Object.entries(obj).filter(([key]) => key !== "partyRoster.v1");
+	const getPresentKeys = meta => getDumpEntries(meta).filter(([, isPresent]) => isPresent).map(([key]) => key);
+
 	// region Synchronous
 	this.syncGet = function (key) {
 		const rawOut = this._getSyncStorage().getItem(key);
@@ -8691,13 +8704,12 @@ function StorageUtilBase () {
 	};
 
 	this._syncGetPresentKeys = function () {
-		const meta = this.syncGet(this._META_KEY) || {};
-		return Object.entries(meta).filter(([, isPresent]) => isPresent).map(([key]) => key);
+		return getPresentKeys(this.syncGet(this._META_KEY) || {});
 	};
 
 	this.syncSetFromDump = function (dump) {
 		const keysToRemove = new Set(this._syncGetPresentKeys());
-		Object.entries(dump).map(([k, v]) => {
+		getDumpEntries(dump).map(([k, v]) => {
 			keysToRemove.delete(k);
 			return this.syncSet(k, v);
 		});
@@ -8711,10 +8723,66 @@ function StorageUtilBase () {
 		return !!storage.pIsAsyncFake;
 	};
 
-	this.pSet = async function (key, value) {
-		this._pTrackKey(key).then(null);
-		const storage = await this._getAsyncStorage();
-		return storage.setItem(key, value);
+	// IndexedDB returns separate copies of the key map. Keep each write or whole dump under one lock.
+	const pWithTrackedKeys = async (pFn, {isRestore = false} = {}) => {
+		this._lockTrackedKeys ||= new VeLock({name: "storage"});
+		await this._lockTrackedKeys.pLock();
+		try {
+			const storage = await this._getAsyncStorage();
+			const pRun = async partyLock => pFn(storage, {...await storage.getItem(this._META_KEY)}, partyLock);
+			// Keep another tab from committing between a provisional index entry and its cleanup.
+			if (storage !== globalThis.localforage || !globalThis.navigator?.locks?.request) return await pRun();
+			const pWithMetadata = partyLock => navigator.locks.request(this._META_KEY, () => pRun(partyLock));
+			if (!isRestore) return await pWithMetadata();
+
+			// Match the editor's lock order. Never queue behind a page which might itself be loading the file.
+			return await navigator.locks.request(VeCt.STORAGE_PARTY_TRACKER, {ifAvailable: true}, lock => {
+				if (!lock) throw Object.assign(new Error("State not loaded. Finish saving or export your draft, close the Party Tracker editor, then load the file from another page."), {code: "partyRestore"});
+				return pWithMetadata(lock);
+			});
+		} finally {
+			this._lockTrackedKeys.unlock();
+		}
+	};
+
+	const pSetTracked = async (storage, meta, key, value) => {
+		if (meta[key] === 1) return storage.setItem(key, value);
+
+		// A failed first save must not leave an unindexed value which conflicts with the caller's retry.
+		meta[key] = 1;
+		await storage.setItem(this._META_KEY, {...meta});
+		try {
+			return await storage.setItem(key, value);
+		} catch (error) {
+			try {
+				// Another tab may have saved this or other keys. Never roll back data or restore a stale map.
+				const latest = {...await storage.getItem(this._META_KEY)};
+				if (latest[key] === 1 && await storage.getItem(key) == null) {
+					delete latest[key];
+					await storage.setItem(this._META_KEY, latest);
+				}
+			} catch (cleanupError) {
+				throw new AggregateError([error, cleanupError], "Storage write and key tracking cleanup both failed.", {cause: cleanupError});
+			}
+			throw error;
+		}
+	};
+
+	const pRemoveTracked = async (storage, meta, key, partyLock) => {
+		let result;
+		if (partyLock && key === VeCt.STORAGE_PARTY_TRACKER) {
+			const {PartyTrackerStore} = await import("./partytracker/partytracker-store.js");
+			await PartyTrackerStore.pPruneForRestore(storage, partyLock);
+		} else result = await storage.removeItem(key);
+		if (Object.hasOwn(meta, key)) {
+			delete meta[key];
+			await storage.setItem(this._META_KEY, meta);
+		}
+		return result;
+	};
+
+	this.pSet = function (key, value) {
+		return pWithTrackedKeys((storage, meta) => pSetTracked(storage, meta, key, value));
 	};
 
 	this.pGet = async function (key) {
@@ -8722,48 +8790,75 @@ function StorageUtilBase () {
 		return storage.getItem(key);
 	};
 
-	this.pRemove = async function (key) {
-		this._pTrackKey(key, true).then(null);
-		const storage = await this._getAsyncStorage();
-		return storage.removeItem(key);
+	this.pRemove = function (key) {
+		return pWithTrackedKeys((storage, meta) => pRemoveTracked(storage, meta, key));
 	};
 
 	this.pGetForPage = async function (key, {page = null} = {}) { return this.pGet(this.getPageKey(key, page)); };
 	this.pSetForPage = async function (key, value, {page = null} = {}) { return this.pSet(this.getPageKey(key, page), value); };
 	this.pRemoveForPage = async function (key, {page = null} = {}) { return this.pRemove(this.getPageKey(key, page)); };
 
-	this._pTrackKey = async function (key, isRemove) {
-		const storage = await this._getAsyncStorage();
-		const meta = (await this.pGet(this._META_KEY)) || {};
-		if (isRemove) delete meta[key];
-		else meta[key] = 1;
-		return storage.setItem(this._META_KEY, meta);
+	this.pGetDump = function ({onIncompleteJourneys} = {}) {
+		return pWithTrackedKeys(async (storage, meta) => {
+			// Older writes could lose tracking metadata. Probe known slots only on export;
+			// restore must still prune only tracked keys.
+			const journeyKey = "journeyTracker.v1";
+			const indexKey = `${journeyKey}.index`;
+			const index = await storage.getItem(indexKey);
+			const keys = new Set([
+				...getPresentKeys(meta),
+				"charsheet-characters",
+				VeCt.STORAGE_PARTY_TRACKER,
+				VeCt.STORAGE_DMSCREEN,
+				"encounterWorkspaceState_encounterworkspace.html",
+				"HOMEBREW_2_STORAGE",
+				journeyKey,
+				indexKey,
+				`${journeyKey}.manualParty`,
+				`${journeyKey}.dmImport`,
+				`${journeyKey}.displayNames`,
+			]);
+			const journeys = Array.isArray(index?.ids) ? index.ids : [];
+			let isIncomplete = index != null && (!journeys.length || !journeys.some(journey => journey?.id === index.current));
+			const namedKeys = [];
+			for (const journey of journeys) {
+				const id = journey?.id;
+				if (typeof id !== "string" || !/^[a-z0-9_-]+$/i.test(id)) {
+					isIncomplete = true;
+					continue;
+				}
+				const key = id === "main" ? journeyKey : `${journeyKey}.${id}`;
+				keys.add(key);
+				// The switcher can list a new, untouched journey before it has a saved state.
+				if (journey.name) namedKeys.push(key);
+			}
+
+			const out = {};
+			await Promise.all([...keys].map(async key => {
+				const value = key === indexKey ? index : await storage.getItem(key);
+				if (value != null) out[key] = value;
+			}));
+			if (index == null && Object.keys(out).some(key => key === journeyKey || key.startsWith(`${journeyKey}.`))) isIncomplete = true;
+			if (isIncomplete || namedKeys.some(key => !Object.hasOwn(out, key))) onIncompleteJourneys?.();
+			return out;
+		});
 	};
 
-	this.pGetDump = async function () {
-		const out = {};
-		await Promise.all(
-			(await this._pGetPresentKeys()).map(async (key) => out[key] = await this.pGet(key)),
-		);
-		return out;
-	};
-
-	this._pGetPresentKeys = async function () {
-		const meta = (await this.pGet(this._META_KEY)) || {};
-		return Object.entries(meta).filter(([, isPresent]) => isPresent).map(([key]) => key);
-	};
-
-	this.pSetFromDump = async function (dump) {
-		const keysToRemove = new Set(await this._pGetPresentKeys());
-		await Promise.all(
-			Object.entries(dump).map(([k, v]) => {
-				keysToRemove.delete(k);
-				return this.pSet(k, v);
-			}),
-		);
-		await Promise.all(
-			[...keysToRemove].map(k => this.pRemove(k)),
-		);
+	this.pSetFromDump = function (dump, opts = {}) {
+		return pWithTrackedKeys(async (storage, meta, partyLock) => {
+			const keysToRemove = new Set(getPresentKeys(meta));
+			const entries = getDumpEntries(dump);
+			if (storage === globalThis.localforage && !partyLock
+				&& (keysToRemove.has(VeCt.STORAGE_PARTY_TRACKER) || Object.hasOwn(dump, VeCt.STORAGE_PARTY_TRACKER))) {
+				throw Object.assign(new Error("State not loaded. Restoring a party requires Web Locks. Use HTTPS in a supported browser."), {code: "partyRestore"});
+			}
+			if (Object.hasOwn(opts, "sync")) this.syncSetFromDump(opts.sync);
+			for (const [key, value] of entries) {
+				keysToRemove.delete(key);
+				await pSetTracked(storage, meta, key, value);
+			}
+			for (const key of keysToRemove) await pRemoveTracked(storage, meta, key, partyLock);
+		}, {isRestore: true});
 	};
 	// endregion
 }

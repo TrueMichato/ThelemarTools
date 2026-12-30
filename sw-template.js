@@ -6,6 +6,7 @@ import { CacheFirst, NetworkFirst, Strategy, StrategyHandler } from "workbox-str
 import { ExpirationPlugin, CacheExpiration } from "workbox-expiration";
 
 import { createCacheKey } from "workbox-precaching/utils/createCacheKey";
+import {STANDALONE_ASSET_QUERY} from "./node/standalone-assets.js";
 
 /*
 this comment will attempt to explain the caching strategy employed by this service worker
@@ -116,7 +117,15 @@ https://stackoverflow.com/questions/52423473
 */
 
 // the self value is replaced with key:value pair of file:hash, to allow workbox to carry files over between caches if they match
-precacheAndRoute(self.__WB_PRECACHE_MANIFEST);
+precacheAndRoute(self.__WB_PRECACHE_MANIFEST, {
+	// Workbox stores bare paths. Never give a newer page this worker's older modules.
+	urlManipulation: ({url}) => {
+		if (url.search !== STANDALONE_ASSET_QUERY) return [];
+		if (!/\.(?:js|css)$/.test(url.pathname) && !url.pathname.endsWith("/data/crafting.json")) return [];
+		url.search = "";
+		return [url];
+	},
+});
 
 class RevisionCacheFirst extends Strategy {
 	// explicitly set `credentials` option as a workaround to enable basic auth in third-party installs
@@ -406,7 +415,8 @@ addEventListener("activate", event => {
 	event.waitUntil((async () => {
 		const cacheNames = await caches.keys();
 		for (const cacheName of cacheNames) {
-			if (!/\d+\.\d+\.\d+/.test(cacheName)) continue;
+			// Workbox includes the scope URL, which can contain an IP such as 127.0.0.1.
+			if (cacheName.startsWith("workbox-precache-") || !/\d+\.\d+\.\d+/.test(cacheName)) continue;
 
 			await caches.delete(cacheName);
 			console.log(`Deleted legacy cache "${cacheName}"`);

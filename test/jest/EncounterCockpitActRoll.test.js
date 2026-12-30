@@ -76,18 +76,18 @@ describe("Encounter cockpit Act — roll tab and tray", () => {
 		expect(getCockpitTrayCounts(rolled)).toEqual({total: 1, passed: 0, failed: 0, skipped: 0});
 	});
 
-	test("outcome steps: full damage + condition on a fail, half on a pass, nothing for a minion on a pass", async () => {
+	test("outcome steps retain failed/passed-save causes for the damage reducer", async () => {
 		let state = await pGetCockpitState([["Goblin", 3]]);
 		state = EncounterWorkspaceState.validate({...state, instances: state.instances.map(it => it.id === "c3" ? {...it, templates: [{key: "minion"}]} : it)});
 		const rolled = {results: [{id: "c1", success: false}, {id: "c2", success: true}, {id: "c3", success: true}]};
 		const outcome = {damage: {expr: "8d6", amount: null}, damageType: "fire", halfOnSuccess: true, condition: "prone", rounds: 2};
 		expect(getCockpitOutcomeSteps(state, rolled, outcome, {amount: 27})).toEqual([
-			{kind: "damage", ids: ["c1"], amount: 27, isHalf: false},
-			{kind: "damage", ids: ["c2"], amount: 13, isHalf: true},
+			{kind: "damage", ids: ["c1"], amount: 27, isHalf: false, damageContext: {kind: "failedSave"}},
+			{kind: "damage", ids: ["c2", "c3"], amount: 13, isHalf: true, damageContext: {kind: "passedSave"}},
 			{kind: "condition", ids: ["c1"], condition: "prone", rounds: 2},
 		]);
 		expect(getCockpitOutcomeSteps(state, rolled, {...outcome, halfOnSuccess: false, condition: null}, {amount: 27})).toEqual([
-			{kind: "damage", ids: ["c1"], amount: 27, isHalf: false},
+			{kind: "damage", ids: ["c1"], amount: 27, isHalf: false, damageContext: {kind: "failedSave"}},
 		]);
 		// Creatures removed since the roll are skipped.
 		expect(getCockpitOutcomeSteps(state, {results: [{id: "gone", success: false}]}, outcome, {amount: 5})).toEqual([]);

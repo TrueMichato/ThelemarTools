@@ -1384,22 +1384,17 @@ export class CharacterSheetPage {
 					unresolved: report.unresolved,
 				})}`);
 			}
-			// Spawn records the subclass on level 1, while this Fighter's subclass opportunity is at level 3.
-			state.recordLevelChoice({
-				level: 3,
-				class: {name: "Fighter", source: "XPHB"},
-				choices: {subclass: {name: champion.name, shortName: champion.shortName, source: champion.source}},
-			});
-			await cs._saveCurrentCharacter();
-			cs._renderCharacter();
+			const history: Array<{level: number; choices?: {subclass?: {name: string; source: string}; feat?: {name: string}}}> = state.getLevelHistory();
 			return {
-				oldFeat: state.getLevelHistory().find((entry: any) => entry.level === 4)?.choices?.feat?.name,
+				acquisitions: history.flatMap(({level, choices}) => choices?.subclass ? [[level, choices.subclass.name, choices.subclass.source]] : []),
+				oldFeat: history.find(entry => entry.level === 4)?.choices?.feat?.name,
 				unresolved: report.unresolved,
 				unhandledPrompts: report.unhandledPrompts,
 			};
 		});
 		expect(result.unresolved).toEqual([]);
 		expect(result.unhandledPrompts).toEqual([]);
+		expect(result.acquisitions).toEqual([[3, "Champion", "XPHB"]]);
 		expect(result.oldFeat).toBeTruthy();
 		expect(result.oldFeat).not.toBe("Skill Expert");
 		return result.oldFeat;
@@ -1664,6 +1659,31 @@ export class CharacterSheetPage {
 		await this.page.locator("#charsheet-respec-cancel").click();
 	}
 
+	async getSavedRespecSkills (): Promise<string[]> {
+		return this.page.evaluate(async () => {
+			const sheet = Reflect.get(globalThis, "charSheet");
+			const storage = Reflect.get(globalThis, "StorageUtil");
+			const rows: Array<{id: string; skillProficiencies: Record<string, number>}> = await storage.pGet("charsheet-characters");
+			const saved = rows.find(row => row.id === sheet._currentCharacterId);
+			if (!saved) throw new Error("The active character was not saved.");
+			return Object.entries(saved.skillProficiencies).filter(([, level]) => level >= 1).map(([skill]) => skill).sort();
+		});
+	}
+
+	async expectRespecSkillReview (skill: string): Promise<void> {
+		const review = this.page.locator("#charsheet-level-history > .charsheet__progression-review");
+		const summary = review.locator("summary");
+		await expect(summary).toBeVisible();
+		await summary.focus();
+		await summary.press("Enter");
+		await expect(review).toHaveAttribute("open", "");
+		const text = (await review.locator("ul").innerText()).toLowerCase().replace(/\s/g, "");
+		expect(text).toContain(`gain${skill.toLowerCase().replace(/\s/g, "")}proficiency`);
+		await expect(summary).toBeFocused();
+		await summary.press("Enter");
+		await expect(review).not.toHaveAttribute("open", "");
+	}
+
 	async applyRespecDraft (): Promise<void> {
 		const apply = this.page.locator("#charsheet-respec-apply");
 		if (!await apply.isEnabled()) {
@@ -1687,14 +1707,20 @@ export class CharacterSheetPage {
 		}
 		const {validation} = await this.getRespecValidationSnapshot();
 		expect(validation.canApply).toBe(true);
+		const losses: string[] = await this.page.evaluate(() => {
+			const engine = Reflect.get(globalThis, "charSheet")._respec._engine;
+			return engine.getChangeReview().losses.map((row: {summary: string}) => row.summary);
+		});
 		await apply.click();
-		if (validation.carriedForwardIssues.length) {
-			const heading = this.page.getByRole("heading", {name: "Apply Respec With Remaining Issues", exact: true});
+		const remaining = validation.carriedForwardIssues.length;
+		if (remaining || losses.length) {
+			const heading = this.page.getByRole("heading", {name: remaining ? "Apply Respec With Remaining Issues" : "Confirm Respec Changes", exact: true});
 			await expect(heading).toBeVisible();
 			const modal = this.page.locator(".ve-ui-modal__overlay:visible").filter({has: heading});
-			await expect(modal).toContainText(`${validation.carriedForwardIssues.length} unchanged issue`);
+			if (remaining) await expect(modal).toContainText(`${remaining} unchanged issue`);
+			for (const loss of losses) await expect(modal).toContainText(loss);
 			for (const issue of validation.carriedForwardIssues) await expect(modal).toContainText(issue.message);
-			await modal.getByRole("button", {name: /Apply Changes and Keep Issues$/}).click();
+			await modal.getByRole("button", {name: remaining ? /Apply Changes and Keep Issues$/ : /Apply Changes$/}).click();
 			await expect(modal).toBeHidden();
 		}
 		await expect(this.page.locator("#charsheet-respec-undo")).toBeEnabled();
@@ -1702,6 +1728,7 @@ export class CharacterSheetPage {
 
 	async undoAppliedRespec (): Promise<void> {
 		await this.page.locator("#charsheet-respec-undo").click();
+		await expect(this.page.locator("#charsheet-level-history")).toHaveAttribute("aria-busy", "false");
 		await expect(this.page.locator("#charsheet-respec-undo")).toBeDisabled();
 	}
 

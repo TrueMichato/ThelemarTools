@@ -1,5 +1,6 @@
 /** P3c — end combat: summary with XP, then a clear "what's next" (another saved encounter, DM Screen, resume). */
 import {h} from "../dom.js";
+import {getCockpitHandoff} from "../handoff-model.js";
 import {getEncounterCombatSummary, withEncounterCombatEnded, withEncounterCombatStatus} from "../../encounterworkspace-party.js";
 import {getFlowEndModel} from "./flow-model.js";
 import {isolateFlowKeys} from "./flow-util.js";
@@ -135,7 +136,7 @@ export function installFlowEnd (api) {
 				),
 				h("button.ewc-end__opt", {type: "button", "data-ewc-flow": "end-next-dm", onclick: () => { close(); api.actions.pSendToDmScreen(); }},
 					h("b", null, "Send to the DM Screen"),
-					h("span", null, "Queue the selection, or everyone still standing, for its initiative tracker."),
+					h("span", null, getCockpitHandoff(api.getCtx()).description),
 				),
 				ended ? h("button.ewc-end__opt", {type: "button", "data-ewc-flow": "end-next-resume", onclick: () => pResume()},
 					h("b", null, `Resume ${state.sourceList?.name || "this fight"}`),

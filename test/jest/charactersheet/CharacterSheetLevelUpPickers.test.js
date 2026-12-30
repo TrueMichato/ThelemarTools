@@ -23,6 +23,8 @@
 import "./setup.js";
 import "../../../js/charactersheet/charactersheet-class-utils.js";
 import "../../../js/charactersheet/charactersheet-state.js";
+import {CharacterSheetLevelUp} from "../../../js/charactersheet/charactersheet-levelup.js";
+import {CharacterSheetQuickBuild} from "../../../js/charactersheet/charactersheet-quickbuild.js";
 
 import {readFileSync} from "fs";
 import {fileURLToPath} from "url";
@@ -278,39 +280,52 @@ describe("Bug #18 — Moloch's Blessing skill choice queues at the level it's ga
 		// surfaces it now rather than letting it slip to the next level-up.
 		expect(state.hasPendingFeatureChoices()).toBe(true);
 	});
-});
 
-describe("Bug #18 — apply flushes pending feature choices (source guards)", () => {
-	const SRC = read("js/charactersheet/charactersheet-levelup.js");
-
-	it("single-class _applyLevelUp drains pending feature choices before the final save", () => {
-		// The flush must appear inside _applyLevelUp, before its saveCharacter() call,
-		// so the Moloch's Blessing choice queued during the newFeatures loop surfaces at L3.
-		const applyStart = SRC.indexOf("async _applyLevelUp (");
-		expect(applyStart).toBeGreaterThan(-1);
-		const applyBody = SRC.slice(applyStart, SRC.indexOf("async showMulticlass"));
-		const flushIdx = applyBody.indexOf("await this._processFeatSpellChoices();");
-		const saveIdx = applyBody.lastIndexOf("await this._page.saveCharacter();");
-		expect(flushIdx).toBeGreaterThan(-1);
-		// The last flush precedes the final save.
-		expect(applyBody.lastIndexOf("await this._processFeatSpellChoices();")).toBeLessThan(saveIdx);
-	});
-
-	it("multiclass _applyMulticlass also drains pending feature choices before its save", () => {
-		const mcStart = SRC.indexOf("async _applyMulticlass (");
-		expect(mcStart).toBeGreaterThan(-1);
-		const mcBody = SRC.slice(mcStart);
-		const flushIdx = mcBody.indexOf("await this._processFeatSpellChoices();");
-		const saveIdx = mcBody.indexOf("await this._page.saveCharacter();");
-		expect(flushIdx).toBeGreaterThan(-1);
-		expect(flushIdx).toBeLessThan(saveIdx);
-	});
-});
-
-describe("Bug #18 — QuickBuild already flushes (no regression expected)", () => {
-	const QB_SRC = read("js/charactersheet/charactersheet-quickbuild.js");
-
-	it("processes pending feature choices at the end of its apply", () => {
-		expect(QB_SRC).toMatch(/processPendingFeatureChoices\(\)/);
+	it.each(["Level Up", "Add Class", "Quick Build"])("%s resolves the new feature's skill on the detached award before the headless save callback", async route => {
+		const state = new CharacterSheetState();
+		const cls = {name: "Illrigger", source: "IllriggerRevised", classFeatures: []};
+		const adding = route === "Add Class";
+		state.addClass(adding ? {name: "Fighter", source: "PHB", level: 2} : {...cls, level: 2});
+		const features = [{name: "Moloch's Blessing", source: cls.source, level: adding ? 1 : 3, description: MOLOCH_DESC}];
+		const events = [];
+		const page = {
+			getState: () => state,
+			getClasses: () => [cls],
+			getFilteredSpellData: () => [],
+			processPendingFeatureChoices: async ({state: candidate}) => {
+				expect(candidate).not.toBe(state);
+				const [choice] = candidate.getPendingFeatureChoices();
+				expect(choice.featureName).toBe("Moloch's Blessing");
+				expect(candidate.fulfillFeatureChoice(choice.id, "deception", [])).toBe(true);
+				events.push("pick");
+			},
+			saveCharacter: async candidate => {
+				expect(state.getSkillProficiency("deception")).toBe(0);
+				expect(candidate.getSkillProficiency("deception")).toBe(1);
+				events.push("save");
+			},
+		};
+		const levelUp = new CharacterSheetLevelUp(page);
+		if (route === "Quick Build") {
+			const qb = new CharacterSheetQuickBuild(page);
+			qb._fromLevel = 2;
+			qb._targetLevel = 3;
+			qb._levelAnalysis = [{
+				characterLevel: 3,
+				className: cls.name,
+				classSource: cls.source,
+				classLevel: 3,
+				classData: cls,
+				features,
+				optionalFeatureGains: [],
+				featureOptions: [],
+				expertiseGrants: [],
+				languageGrants: [],
+			}];
+			await qb._applyQuickBuild();
+		} else if (adding) await levelUp._applyMulticlass(cls, features, {}, {});
+		else await levelUp._applyLevelUp({classEntry: state.getClasses()[0], classData: cls, newLevel: 3, newFeatures: features});
+		expect(events).toEqual(["pick", "save"]);
+		expect(state.getSkillProficiency("deception")).toBe(1);
 	});
 });

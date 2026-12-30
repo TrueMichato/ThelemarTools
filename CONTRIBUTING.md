@@ -1,27 +1,22 @@
-# Contributing
+# Contributing to ThelemarTools
 
-## Homebrew
+The [standalone site](https://truemichato.github.io/ThelemarTools/) is maintained on [`character-sheet-wip`](https://github.com/TrueMichato/ThelemarTools/tree/character-sheet-wip), not `main` or the upstream 5etools repository. Start with the [local setup and tool guides](README.md#run-a-local-copy) and [product brief](PRODUCT.md). The private Campaign Hub is separate. Local play must not depend on an account or a running Hub.
 
-Homebrew contributions (conversions, original content) should be made against the [homebrew repository](https://github.com/TheGiddyLimit/homebrew/). See the guidance there for more information.
+## Changes and feedback
 
-## Typo Fixes/Etc.
+GitHub Issues and Discussions are disabled, and there is no public ThelemarTools support or feature-request channel. Do not send fork-specific reports to upstream maintainers.
 
-Small fixes and tweaks, especially typos, should be reported via the "typos etc." channel in our [Discord](https://discord.gg/5etools). If you do not use Discord, opening an issue on GitHub is acceptable.
+For a code or documentation change, branch from `character-sheet-wip` and target that branch in **TrueMichato/ThelemarTools** for review. Keep the change focused. Describe the steps to reproduce the old behavior, the new result and the checks you ran. Use fictional examples, not real players' saves or campaign data.
 
-## Feature Requests and New Features
+- Preserve existing URLs, deep links, save keys, import formats and source identifiers. Keep Thelemar-specific rules distinct from the base rules.
+- Change generator inputs, not just their outputs. For the homepage these are [the page config](node/generate-pages/generate-pages-page-generator-config.js) and [the index template](node/generate-pages/template/page/template-page-index.hbs). `npm run gen:pages` writes **all** generated pages; review the diff and include only intended outputs.
+- Run the relevant tests, for example `npm run test:unit -- --runInBand test/jest/HomepageCharacterSheetTile.test.js`. For UI changes check keyboard access, day/night modes and narrow and wide screens. Update the affected guide.
 
-All feature requests should be done via the `/featurerequest` bot command in our [Discord](https://discord.gg/5etools).
+## Homebrew and attribution
 
-Should you wish to directly contribute code towards a new feature, preferably get in touch via [Discord](https://discord.gg/5etools) first. If the feature is deemed acceptable, and significant/distinct enough that it makes sense for a third party to undertake the work, then a pull request can be opened on GitHub.
+Thelemar homebrew is part of this product. See the [Thelemar guide](docs/charactersheet/13-tgtt-thelemar-homebrew.md) and [homebrew index](homebrew/index.json). Identify the source and edition, respect existing optional-rule settings, and check what happens without the pack. For upstream-only changes, follow the [upstream project's own guidance](https://github.com/5etools-mirror-3/5etools-src/blob/main/CONTRIBUTING.md).
 
-In general, the following should be noted:
-
-- Features which place an additional long-term maintenance burden on the project will not be accepted.
-- Features which significantly deviate from the D&D 5e canon (for example, complex custom random generators; support for system forks or significant homebrew) will not be accepted.
-
-## Bug Reports
-
-Bugs should be reported via the `/bugreport` bot command in our [Discord](https://discord.gg/5etools).
+Preserve the [MIT notice](LICENSE.md) and [third-party credits and trademark notice](README.md#credits-and-licenses). Only contribute content you have permission to distribute, including in generated files.
 
 ## Git Hooks
 
@@ -33,14 +28,7 @@ This fork installs pre-commit and pre-push git hooks via Husky to keep regressio
 
 ### Data Sources and Versioning
 
-Only "official" (that is, published by WotC) data is to be included in the site. Anything else should be added to the homebrew repository. Some exceptions to this rule are:
-- All Adventurers League (AL) -specific content is to be kept in the homebrew repository. While much of this content broadly falls under the "published by WotC" umbrella, a good deal of it doesn't. For the sake of consistency/cleanliness, all AL content is to be considered homebrew.
-- Anything published in the Dragon+ magazine.
-- Anything vetoed by the maintainers of this repository.
-
-Prioritise RAW above all else. Aim to provide a 1:1 copy of the original data. Obvious typos (for instance, mathematical errors in creature stat blocks) may be corrected at the discretion of the maintainer(s).
-
-Aim to use the latest version of any published material. Older versions which are sufficiently different (and relevant to community interests) can be moved to the homebrew repository.
+For the inherited reference data, follow the rules as written for the identified source. Preserve edition distinctions and older identifiers used by saved characters. The conventions below describe this reference layer, not an exclusion of homebrew from ThelemarTools.
 
 The primary source for an entity should be that under which it was first released. Exceptions to this rule include:
 - The entity was originally released in a "partial" or "pre-release" form. For example, races from WGE were later re-released in ERLW.
@@ -176,18 +164,9 @@ Avoid binding ALT-modified events, as these are not available under macOS or var
 
 Do `npm run serve:dev` to launch a local dev server that serves the project files on [`http://localhost:5050/index.html`](http://localhost:5050/index.html).
 
-### Version bump
+### Versions
 
-Do `npm run version-bump -- [OPTION]`, where `[OPTION]` is one of the following:
-
-- `major` to increment the major version (`1.2.3` will become `2.0.0`)
-- `minor` to increment the minor version (`1.2.3` will become `1.3.0`)
-- `patch` to increment the patch version (`1.2.3` will become `1.2.4`)
-- a version number (like `1.2.3`)
-
-It will first run the tests and fail to increase the version if the tests fail.
-It will then automatically replace the version in the files where it needs to be replaced, create a commit with the message `chore(version): bump` and create a tag (in the form `v1.2.3`) at the commit.
-This feature can be easily disabled by doing `npm config set git-tag-version false`.
+Inherited 5etools version numbers are not standalone release identifiers. Do not bump versions or push upstream tags as part of a contribution. Use the [product branch history](https://github.com/TrueMichato/ThelemarTools/commits/character-sheet-wip/) to identify the revision you worked on.
 
 ### Service Worker
 

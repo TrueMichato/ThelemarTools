@@ -1,5 +1,6 @@
 import "../../js/parser.js";
 import "../../js/utils.js";
+import "../../js/hist.js";
 import "../../js/render.js";
 import "../../js/utils-dataloader.js";
 import {DataLoaderDereferencerFacade} from "../../js/utils-dataloader/utils-dataloader-dereferencing.js";
@@ -211,6 +212,55 @@ describe("DataLoader dereference diagnostics", () => {
 		const merged = out.feat.find(it => it.name === "Child Internal Feat");
 		expect(merged._copy).toBeUndefined();
 		expect(merged.entries).toEqual(["base entry"]);
+	});
+
+	it("indexes a dependency list only once for internal misses without hiding a later parent", async () => {
+		const parent = {name: "Internal", source: "PASS", entries: ["internal"]};
+		const external = {name: "External", source: "DEP", entries: ["first"]};
+		const load = jest.spyOn(DataUtil, "pLoadByMeta")
+			.mockResolvedValueOnce({feat: [external, {...external, entries: ["duplicate"]}]})
+			.mockResolvedValueOnce({feat: [{name: "Next", source: "DEP", entries: ["next"]}]});
+		const hash = jest.spyOn(UrlUtil.URL_TO_HASH_BUILDER, UrlUtil.PG_FEATS);
+		const child = (name, target) => ({name, source: "PASS", _copy: {name: target.name, source: target.source}});
+		try {
+			const out = await DataUtil.pDoMetaMerge(CryptUtil.uid(), {
+				_meta: {dependencies: {feat: ["DEP"]}, internalCopies: ["feat"]},
+				feat: [parent, child("A", parent), child("B", parent), child("C", external)],
+			}, {isSkipMetaMergeCache: true});
+			expect(out.feat.map(it => it.entries[0])).toEqual(["internal", "internal", "internal", "first"]);
+			expect(hash.mock.calls.filter(([entry]) => entry === external)).toHaveLength(1);
+			const next = await DataUtil.pDoMetaMerge(CryptUtil.uid(), {
+				_meta: {dependencies: {feat: ["DEP"]}},
+				feat: [child("D", {name: "Next", source: "DEP"})],
+			}, {isSkipMetaMergeCache: true});
+			expect(next.feat[0].entries).toEqual(["next"]);
+			expect(BrewDiagnostics.getRecords()).toEqual([]);
+		} finally {
+			hash.mockRestore();
+			load.mockRestore();
+		}
+	});
+
+	it.each([
+		["class", {}],
+		["subclass", {className: "Fighter", shortName: "Parallel"}],
+		["subclassFeature", {className: "Fighter", subclassShortName: "Parallel", subclassSource: "DEP", level: 3}],
+	])("keeps the edition in the identity of a %s parent", async (prop, extra) => {
+		const versions = ["PHB", "XPHB"].map(classSource => ({
+			...extra,
+			name: "Parallel",
+			source: prop === "class" ? classSource : "DEP",
+			classSource,
+			entries: [classSource],
+		}));
+		const load = jest.spyOn(DataUtil, "pLoadByMeta").mockResolvedValue({[prop]: versions});
+		try {
+			const out = await DataUtil.pDoMetaMerge(CryptUtil.uid(), {
+				_meta: {dependencies: {[prop]: ["DEP"]}},
+				[prop]: versions.map(({entries, ...target}) => ({...target, name: "Child", shortName: "Child", _copy: target})),
+			}, {isSkipMetaMergeCache: true});
+			expect(out[prop].map(it => it.entries)).toEqual([["PHB"], ["XPHB"]]);
+		} finally { load.mockRestore(); }
 	});
 
 	// Regression: `pDoMetaMerge` is often called without an options object (e.g. `_loadJson` ->

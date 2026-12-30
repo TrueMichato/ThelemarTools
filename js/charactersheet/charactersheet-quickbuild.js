@@ -1,4 +1,6 @@
 import {CharacterSheetArtificerPlanPicker} from "./charactersheet-artificer-plan-picker.js";
+import {CharacterSheetLevelUp} from "./charactersheet-levelup.js";
+import {CharacterSheetProgressionReview} from "./charactersheet-progression-review.js";
 
 /**
  * Character Sheet Quick Build
@@ -71,6 +73,8 @@ class CharacterSheetQuickBuild {
 	 * Entry point from the header "Quick Build" button
 	 */
 	async showQuickBuild () {
+		if (this._isActive || this._isApplying) return;
+		const context = this._page.getCharacterCommitContext?.();
 		const totalLevel = this._state.getTotalLevel();
 		if (totalLevel >= 20) {
 			JqueryUtil.doToast({type: "warning", content: "Character is already at maximum level (20)."});
@@ -81,6 +85,7 @@ class CharacterSheetQuickBuild {
 			return;
 		}
 
+		this._draft = {context, save: !this._page._isTemporaryCharacter?.()};
 		this._fromLevel = totalLevel;
 		this._targetLevel = Math.min(20, totalLevel + 1);
 
@@ -105,10 +110,21 @@ class CharacterSheetQuickBuild {
 	 * @param {number} opts.targetLevel - Target level to build to
 	 * @param {?Object} [opts.subclass] - Preselected subclass from Builder
 	 * @param {?Object|string} [opts.subclassChoice] - Preselected subclass choice from Builder
+	 * @param {*} [opts.context] - Starting actor pinned before the delayed handoff
+	 * @param {{save?: boolean, onBuilt?: Function}} [options] - Spawner finalization
 	 */
-	async showFromBuilder ({classData, targetLevel, subclass = null, subclassChoice = null}) {
+	async showFromBuilder ({classData, targetLevel, subclass = null, subclassChoice = null, context = this._page?.getCharacterCommitContext?.()}, {save = true, onBuilt = null} = {}) {
+		if (this._isActive || this._isApplying) throw new Error("Quick Build is already open.");
+		const draft = this._draft = {context, save, onBuilt};
+		const check = () => {
+			if (draft !== this._draft || (context && (context.state !== this._state || !context.isCurrent() || this._state.getTotalLevel() !== 1))) {
+				throw new Error("The starting character changed. Open Quick Build again.");
+			}
+		};
+		check();
 		const classKey = `${classData.name}_${classData.source}`;
 		const existingClass = this._state.getClasses().find(c => c.name === classData.name && c.source === classData.source);
+		if (context && !existingClass) throw new Error("The starting class changed. Open Quick Build again.");
 		let normalizedSubclassChoice = CharacterSheetClassUtils.normalizeSubclassChoice(subclassChoice)
 			|| CharacterSheetClassUtils.normalizeSubclassChoice(existingClass?.subclassChoice);
 		let resolvedSubclass = subclass || existingClass?.subclass || null;
@@ -123,6 +139,7 @@ class CharacterSheetQuickBuild {
 				zIndex: 10002,
 				htmlDescription: `<div>${prompt?.description || "Choose your subclass path."}</div>`,
 			});
+			check();
 			// A cancelled handoff must not leave a preselected subclass whose required
 			// nested choice can no longer be opened from the Quick Build subclass step.
 			if (!normalizedSubclassChoice) resolvedSubclass = null;
@@ -228,25 +245,21 @@ class CharacterSheetQuickBuild {
 				continue;
 			}
 
-			// Get the subclass (may have been selected in an earlier level's choice).
-			// Resolve a shallow `{name, source}` ref (from existing state or a fresh
-			// selection) to the canonical full subclass so its
-			// `optionalfeatureProgression` (Arcane Shot "AS", Maneuvers "MV:B") is
-			// visible to `_getOptionalFeatureGains` — without this, picking a subclass
-			// at L3 never surfaces its optional-feature picks in the rebuilt wizard.
-			const subclass = this._resolveSubclassFull(
-				this._getSubclassForClass(className, classSource, classLevel),
-				className, classSource,
-			);
+			// Saves retain spell grants and tables, not the subclass's feature UIDs.
+			// Use the same source-qualified lookup as reload; a spell-ready snapshot
+			// would otherwise match every edition sharing its short name.
+			const subclassLevel = CharacterSheetClassUtils.getSubclassLevel(classData);
+			const selected = classLevel < subclassLevel ? null : this._getSubclassForClass(className, classSource, classLevel);
+			const subclass = selected?.subclassFeatures != null
+				? selected
+				: CharacterSheetClassUtils.findSubclassForReconciliation(selected, classData);
 
 			// Get features for this class level
 			const features = this._getLevelFeatures(classData, classLevel, subclass);
 
-			// Check what choices this level requires
-			// Only prompt for subclass selection at the *first* gainSubclassFeature level,
-			// not at every level that grants a subclass feature (e.g. Sorcerer 3/6/14/18)
-			const needsSubclass = classLevel === CharacterSheetClassUtils.getSubclassLevel(classData)
-				&& !this._hasSubclass(className, classSource);
+			// A rebuild can remove the picker, never the acquisition.
+			const acquiresSubclass = classLevel === subclassLevel;
+			const needsSubclass = acquiresSubclass && !this._hasSubclass(className, classSource);
 
 			const improvement = CharacterSheetClassUtils.getImprovementOpportunity(classData, classLevel, {
 				grantBoth: !!this._state.shouldGrantBothAsiAndFeat?.(characterLevel),
@@ -343,6 +356,7 @@ class CharacterSheetQuickBuild {
 				classData,
 				subclass,
 				features,
+				acquiresSubclass,
 				needsSubclass,
 				hasAsi,
 				improvement,
@@ -432,8 +446,9 @@ class CharacterSheetQuickBuild {
 	// ==========================================
 
 	_hasSubclass (className, classSource) {
-		// Check if user already selected a subclass for this class in selections
-		if (this._selections.subclasses[`${className}_${classSource}`]) return true;
+		const key = `${className}_${classSource}`;
+		const selected = this._selections.subclasses[key];
+		if (selected) return !CharacterSheetClassUtils.hasNamedSubclassChoice(selected) || !!this._selections.subclassChoices[key];
 		// Check if existing character has a subclass for this class
 		const existing = this._state.getClasses().find(c => c.name === className && c.source === classSource);
 		return !!existing?.subclass;
@@ -807,7 +822,7 @@ class CharacterSheetQuickBuild {
 		this._overlay.querySelector("#quickbuild-next").addEventListener("click", () => this._nextStep());
 
 		// Escape key closes the wizard
-		this._escapeHandler = (e) => { if (e.key === "Escape") this._closeWizard(); };
+		this._escapeHandler = (e) => { if (e.key === "Escape" && !this._isApplying) this._closeWizard(); };
 		document.addEventListener("keydown", this._escapeHandler);
 
 		// Render initial step
@@ -816,6 +831,7 @@ class CharacterSheetQuickBuild {
 	}
 
 	async _closeWizard ({force = false} = {}) {
+		const draft = this._draft;
 		if (!force && this._currentStep > 0) {
 			const confirm = await InputUiUtil.pGetUserBoolean(/** @type {*} */ ({
 				title: "Close Quick Build?",
@@ -824,8 +840,13 @@ class CharacterSheetQuickBuild {
 				textNo: "Cancel",
 				zIndex: 10000,
 			}));
-			if (!confirm) return;
+			if (!confirm || draft !== this._draft) return;
 		}
+		if (draft) {
+			draft.closed = true;
+			draft.preview = draft.prepared = draft.onBuilt = null;
+		}
+		this._reviewHost = null;
 		if (this._escapeHandler) {
 			document.removeEventListener("keydown", this._escapeHandler);
 			this._escapeHandler = null;
@@ -893,6 +914,7 @@ class CharacterSheetQuickBuild {
 	}
 
 	_goToStep (step) {
+		if (this._isApplying) return;
 		this._currentStep = step;
 		this._renderStepIndicators();
 		this._renderCurrentStep();
@@ -1022,7 +1044,7 @@ class CharacterSheetQuickBuild {
 	}
 
 	async _nextStep () {
-		if (this._isApplying) return;
+		if (this._isApplying || this._draft?.closed || this._draft?.committed) return;
 		const currentStep = this._steps[this._currentStep];
 		if (currentStep?.validate && !currentStep.validate()) return;
 
@@ -1045,18 +1067,31 @@ class CharacterSheetQuickBuild {
 			return;
 		}
 
-		if (this._currentStep >= this._steps.length - 1) {
+		if (currentStep?.id === "target" && this._steps.length === 1) {
+			JqueryUtil.doToast({type: "warning", content: "Choose a higher target level and check that the class rules are loaded."});
+			return;
+		}
+		if (currentStep?.id === "review") {
 			// Final step — apply the build. Disable the Finish button for the duration so a
 			// second click can't kick off a concurrent apply pass (belt-and-braces with the
 			// _isApplying lock inside _applyQuickBuild).
 			const nextBtn = this._overlay?.querySelector("#quickbuild-next");
+			const draft = this._draft;
 			if (nextBtn) nextBtn.disabled = true;
 			try {
-				await this._applyQuickBuild();
+				const invalid = this._steps.findIndex(step => step.validate && !step.validate());
+				if (~invalid) {
+					this._goToStep(invalid);
+					this._overlay.querySelector("#quickbuild-content")?.querySelector("input, select, button")?.focus();
+					return;
+				}
+				if (await this._applyQuickBuild() && draft === this._draft) await this._closeWizard({force: true});
+			} catch (error) {
+				if (draft !== this._draft || draft?.closed) return;
+				this._showBatchError(error).focus();
 			} finally {
 				if (nextBtn) nextBtn.disabled = false;
 			}
-			this._closeWizard({force: true});
 		} else {
 			this._goToStep(this._currentStep + 1);
 		}
@@ -1280,8 +1315,8 @@ class CharacterSheetQuickBuild {
 		const targetNew = this._targetLevel - this._fromLevel;
 		const totalNew = totalAllocated - this._fromLevel;
 
-		if (totalAllocated > 20) {
-			JqueryUtil.doToast({type: "warning", content: "Total allocated levels cannot exceed 20."});
+		if (!Number.isInteger(this._targetLevel) || targetNew < 1 || totalAllocated > 20) {
+			JqueryUtil.doToast({type: "warning", content: "Choose a higher target level, up to level 20."});
 			return false;
 		}
 
@@ -1297,6 +1332,11 @@ class CharacterSheetQuickBuild {
 
 		// Resolve class data
 		this._resolveClassData();
+		const missing = this._classAllocations.find(a => !a.classData && a.targetLevel > a.currentLevel);
+		if (missing) {
+			JqueryUtil.doToast({type: "warning", content: e_({tag: "span", txt: `Restore the rules for ${missing.className} [${missing.classSource}] before advancing this class.`})});
+			return false;
+		}
 		return true;
 	}
 
@@ -1382,6 +1422,7 @@ class CharacterSheetQuickBuild {
 					if (typeof subclassLink === "string") nameSpan.innerHTML = subclassLink;
 					else nameSpan.append(subclassLink);
 					item.addEventListener("click", async () => {
+						const draft = this._draft;
 						let subclassChoice = null;
 						if (CharacterSheetClassUtils.hasNamedSubclassChoice(sc)) {
 							const choiceOptions = CharacterSheetClassUtils.getNamedSubclassChoiceOptions(sc);
@@ -1394,7 +1435,7 @@ class CharacterSheetQuickBuild {
 								zIndex: 10002,
 								htmlDescription: `<div>${prompt?.description || "Choose your subclass path."}</div>`,
 							});
-							if (!subclassChoice) return;
+							if (!subclassChoice || draft !== this._draft || draft?.closed || !item.isConnected) return;
 						}
 
 						list.querySelectorAll(".charsheet__quickbuild-option").forEach(el => el.classList.remove("selected"));
@@ -1502,9 +1543,8 @@ class CharacterSheetQuickBuild {
 
 	_validateSubclassStep (subclassLevels) {
 		for (const analysis of subclassLevels) {
-			const key = `${analysis.className}_${analysis.classSource}`;
-			if (!this._selections.subclasses[key]) {
-				JqueryUtil.doToast({type: "warning", content: `Please select a subclass for ${analysis.className}.`});
+			if (!this._hasSubclass(analysis.className, analysis.classSource)) {
+				JqueryUtil.doToast({type: "warning", content: `Complete the subclass selection for ${analysis.className}.`});
 				return false;
 			}
 		}
@@ -1790,7 +1830,7 @@ class CharacterSheetQuickBuild {
 			.filter(f => !CharacterSheetClassUtils.isInterdictBoonEntry(f));
 		if (categoryFilter && categoryFilter.length) {
 			// Class-level featProgression (e.g. Fighting Style): constrain to the given categories.
-			feats = CharacterSheetClassUtils.filterFeatsByCategory(feats, categoryFilter);
+			feats = CharacterSheetClassUtils.filterFeatsByCategory(feats, categoryFilter, {isClassGrant: true});
 		} else if (!isEpicBoon) feats = feats.filter(f => f.category !== "EB");
 		feats = CharacterSheetClassUtils.getEligibleFeats(feats, this._state, {
 			featCatalog: this._page.getFeats() || [],
@@ -2651,6 +2691,8 @@ class CharacterSheetQuickBuild {
 						className: analysis.className,
 						classSource: analysis.classSource,
 						totalLevel: analysis.characterLevel,
+						// The granting feature (e.g. Fighting Style) isn't on the live sheet yet.
+						grantedFeatures: analysis.features,
 						ownedFeats: this._getProjectedQuickBuildFeats({excludeSelection: slot}),
 						featCatalog: this._page.getFeats() || [],
 					},
@@ -2671,7 +2713,7 @@ class CharacterSheetQuickBuild {
 		}
 		for (const analysis of classFeatLevels) {
 			const levelKey = `${analysis.className}_${analysis.classLevel}`;
-			const slots = this._selections.classFeatProgression[levelKey] || [];
+			const slots = this._ensureClassFeatProgressionSlots(analysis, levelKey);
 			for (const slot of slots) {
 				if (!slot.feat) {
 					JqueryUtil.doToast({type: "warning", content: `Please choose a ${slot.progressionName} for ${analysis.className} level ${analysis.classLevel}.`});
@@ -4691,6 +4733,14 @@ class CharacterSheetQuickBuild {
 				<p class="ve-muted">Review your selections before building. Click "Build Character" to apply all changes.</p>
 			</div>
 		`}));
+		this._reviewHost = e_({tag: "div", clazz: "mb-3"});
+		step.append(this._reviewHost);
+		try {
+			this._displayBatch(this._getBatch(this._draft, this._getBatchKey()));
+		} catch (error) {
+			this._showBatchError(error);
+			return content.append(step);
+		}
 
 		// Helper to create hoverable entity link
 		const makeHoverLink = (entity, page) => {
@@ -4718,7 +4768,9 @@ class CharacterSheetQuickBuild {
 		const classSummary = e_({outer: `<div class="charsheet__quickbuild-section mb-3"><h5>📊 Classes</h5></div>`});
 		this._classAllocations.forEach(alloc => {
 			const levelsGained = alloc.targetLevel - (alloc.currentLevel || 0);
-			const subclass = this._selections.subclasses[`${alloc.className}_${alloc.classSource}`];
+			const subclass = alloc.classData && alloc.targetLevel >= CharacterSheetClassUtils.getSubclassLevel(alloc.classData)
+				? this._selections.subclasses[`${alloc.className}_${alloc.classSource}`]
+				: null;
 			const row = e_({outer: `<div class="ve-small mb-1"></div>`});
 			const subclassHtml = subclass ? ` — <span class="text-info">${makeSubclassHoverLink(subclass)}</span>` : "";
 			row.innerHTML = `
@@ -4927,43 +4979,15 @@ class CharacterSheetQuickBuild {
 			step.append(expertiseSummary);
 		}
 
-		// HP summary
-		const conMod = this._state.getAbilityMod("con");
-		let totalHp = 0;
-		for (const analysis of this._levelAnalysis) {
-			const hitDie = CharacterSheetClassUtils.getClassHitDie(analysis.classData);
-			const levelKey = `${analysis.className}_${analysis.classLevel}`;
-			if (this._selections.hpMethod === "average") {
-				totalHp += Math.max(1, Math.ceil(hitDie / 2) + 1 + conMod);
-			} else {
-				const rolledGain = this._selections.hpRolls[levelKey] != null
-					? this._selections.hpRolls[levelKey] + conMod
-					: (Math.ceil(hitDie / 2) + 1 + conMod);
-				totalHp += Math.max(1, rolledGain);
-			}
-		}
-
-		const hpSummary = e_({outer: `
-			<div class="charsheet__quickbuild-section mb-3">
-				<h5>❤️ Hit Points</h5>
-				<div class="ve-small">
-					Method: <strong>${this._selections.hpMethod === "average" ? "Average" : "Rolled"}</strong><br>
-					HP Gained: <strong>+${totalHp}</strong>
-					(${this._state.getMaxHp()} → ${this._state.getMaxHp() + totalHp})
-				</div>
-			</div>
-		`});
-		step.append(hpSummary);
-
-		// Features gained - enhanced with hover links and styled cards
-		const featureSummary = e_({outer: `<div class="charsheet__quickbuild-section mb-3"><h5>⭐ Features Gained</h5></div>`});
+		// These are rule references; the disclosure above reports actual grants.
+		const featureSummary = e_({outer: `<div class="charsheet__quickbuild-section mb-3"><h5>⭐ Feature reference</h5></div>`});
 		const allFeatures = [];
 		const seenFeatureKeys = new Set();
 
 		for (const analysis of this._levelAnalysis) {
 			(analysis.features || []).forEach(f => {
 				if (f.gainSubclassFeature) return; // Skip placeholder features
-				const featureKey = `${f.name}|${f.source || ""}`;
+				const featureKey = `${analysis.className}|${analysis.classSource}|${analysis.classLevel}|${f.name}|${f.source || ""}`;
 				if (seenFeatureKeys.has(featureKey)) return;
 				seenFeatureKeys.add(featureKey);
 				allFeatures.push({
@@ -5054,45 +5078,182 @@ class CharacterSheetQuickBuild {
 		if (this._isApplying) return;
 		this._isApplying = true;
 		try {
-			await this._applyQuickBuildInner();
+			return await this._applyQuickBuildInner();
 		} finally {
 			this._isApplying = false;
 		}
 	}
 
-	async _applyQuickBuildInner () {
-		const featIssues = this._getQuickBuildFeatSelectionIssues();
-		if (featIssues.length) {
-			JqueryUtil.doToast({type: "danger", content: featIssues[0]});
-			return;
+	_getBatchKey () {
+		// The catalog is already pinned once per allocation, not once per level.
+		const levels = this._levelAnalysis.map(({classData, subclass, ...level}) => level);
+		return JSON.stringify([this._fromLevel, this._targetLevel, this._classAllocations, levels, this._selections]);
+	}
+
+	_getBatch (draft, key) {
+		const {context} = draft;
+		if (context && (context.state !== this._state || !context.isCurrent())) throw new Error("The character changed. Reopen Quick Build.");
+		if (draft.prepared?.key === key) return draft.prepared;
+		if (draft.preview?.key === key) return draft.preview;
+		draft.prepared = draft.preview = null;
+		if (!this._levelAnalysis.length || this._targetLevel > 20 || this._targetLevel - this._fromLevel !== this._levelAnalysis.length) {
+			throw new Error("Check the class allocations and rules on Target Level. No levels were applied.");
 		}
+		if (this._isActive) {
+			const plan = this._buildLevelPlan();
+			if (plan.length !== this._levelAnalysis.length || plan.some((level, index) => {
+				const row = this._levelAnalysis[index];
+				return level.className !== row.className || level.classSource !== row.classSource || level.classLevel !== row.classLevel || level.classData !== row.classData;
+			})) throw new Error("The class allocation changed. Return to Target Level and review your choices.");
+		}
+		const featIssues = this._getQuickBuildFeatSelectionIssues();
+		if (featIssues.length) throw new Error(`Review ASI / Feats and Class Feats: ${featIssues[0]}`);
 		const knownLevels = this._levelAnalysis.filter(level => level.isKnownCaster);
 		const knownIssue = knownLevels.length
 			? this._getKnownSpellSelectionIssue(knownLevels, this._page.getFilteredSpellData())
 			: null;
 		if (knownIssue) throw new Error(`Quick Build spell selection: ${knownIssue}`);
-		const conMod = this._state.getAbilityMod("con");
-		const pendingHistoryEntries = [];
+
+		const candidate = context ? this._page.createCharacterCandidate(context) : this._state.createDetachedCopy();
+		if (candidate.getLevelHistory().some(row => Number(row.level) > this._fromLevel)) {
+			throw new Error("A recorded level would be replaced. Check level history before using Quick Build.");
+		}
+		if (candidate.isLegacyCharacter()) globalThis.CharacterSheetProgression.syncCanonicalDecisions({page: this._page, state: candidate});
+		// Award helpers attach IDs and choices. Don't stamp the wizard or catalog.
+		const worker = Object.create(this);
+		worker._state = candidate;
+		worker._selections = MiscUtil.copyFast(this._selections);
+		let levels;
+		try {
+			levels = worker._awardQuickBuild();
+		} catch (error) {
+			throw new Error(`Check Target Level and choices for ${worker._awardLabel}: ${error.message}`, {cause: error});
+		}
+		draft.preview = {key, candidate, levels, review: this._reviewBatch(candidate, levels)};
+		return draft.preview;
+	}
+
+	_reviewBatch (candidate, levels) {
+		candidate.recalculateAllCompanions();
+		const afterManifest = globalThis.CharacterSheetProgression.syncCanonicalDecisions({page: this._page, state: candidate});
+		if (candidate.getClassLevel("Fighter")) candidate.ensureFighterFeatureUses();
+		candidate.recalculateHp({syncCurrent: true});
+		const review = CharacterSheetProgressionReview.compare({before: this._state, after: candidate, afterManifest});
+		const hp = review.changes.find(row => row.kind === "hp");
+		if (hp) {
+			const fallback = candidate.getHpBreakdown().legacyFallback;
+			hp.summary += fallback ? " (average: incomplete history)" : " (full HP)";
+			hp.detail = `${this._selections.hpMethod === "roll" ? "Rolled" : "Average"} gains. Earlier levels include any Constitution changes. This is not a rest.`;
+			if (fallback) hp.detail += " HP uses averages even for recorded rolls.";
+			else if (this._state.isLegacyCharacter()) hp.detail += " Missing earlier levels use class order and averages.";
+		}
+		review.changes.sort((a, b) => Number(b.kind === "hp") - Number(a.kind === "hp"));
+		review.changes.push(...levels);
+		return review;
+	}
+
+	_displayBatch ({review}) {
+		if (!this._reviewHost) return;
+		const expanded = !!this._reviewHost.querySelector("details")?.open;
+		this._reviewHost.replaceChildren(CharacterSheetProgressionReview.render({review, expanded}));
+	}
+
+	_showBatchError (error) {
+		const message = e_({tag: "div", clazz: "text-danger mb-2", txt: error.message});
+		message.setAttribute("role", "alert");
+		message.tabIndex = -1;
+		this._reviewHost.querySelector("[role=alert]")?.remove();
+		this._reviewHost.prepend(message);
+		return message;
+	}
+
+	async _applyQuickBuildInner () {
+		const draft = this._draft ??= {context: this._page.getCharacterCommitContext?.()};
+		if (draft.closed || draft.committed) return false;
+		const {context, save, onBuilt} = draft;
+		if (!context && (this._page.getCharacterCommitContext || this._page._pReadCharacterRoster)) throw new Error("Reopen Quick Build to review this character.");
+		const key = this._getBatchKey();
+		const isCurrent = () => this._draft === draft && !draft.closed && !draft.committed && draft.context === context && draft.save === save
+			&& (!context || context.isCurrent()) && this._getBatchKey() === key;
+		const check = () => {
+			if (!isCurrent()) throw new Error("The character or choices changed. Review Quick Build again.");
+		};
+		check();
+		const batch = this._getBatch(draft, key);
+		if (!draft.prepared) {
+			const candidate = batch.candidate.createDetachedCopy();
+			const ready = await CharacterSheetLevelUp.pResolveLevelChoices({
+				page: this._page, state: candidate, isCurrent, stopOnCancel: true, isHeadless: !context, reason: "quickBuildFinalization",
+			});
+			check();
+			if (!ready) return false;
+			onBuilt?.(candidate);
+			draft.prepared = {...batch, candidate, review: this._reviewBatch(candidate, batch.levels)};
+			this._displayBatch(draft.prepared);
+		}
+		const {candidate, review} = draft.prepared;
+		if (review.losses.length && !await CharacterSheetProgressionReview.pConfirm({review, action: "Quick Build", zIndex: 10002})) return false;
+		check();
+		if (!context) {
+			// Headless award callers have no Page roster or success UI.
+			if (await this._page.saveCharacter(candidate) === false) throw new Error("Quick Build was not saved.");
+			check();
+			this._state.publishCharacterCandidate(candidate);
+			draft.committed = true;
+			return true;
+		}
+		let result;
+		if (save === false) {
+			if (!this._page._isTemporaryCharacter()) throw new Error("The temporary character changed. Start the build again.");
+			context.state.publishCharacterCandidate(candidate);
+			result = {published: true, after: this._page.getCharacterCommitContext()};
+		} else {
+			result = await this._page.pCommitCharacterCandidate({context, candidate, isCurrent});
+			if (result?.committed !== true) throw new Error("Quick Build was not saved. Try again.");
+		}
+		draft.committed = true;
+		draft.published = result.published;
+		this._presentBatch(result);
+		return true;
+	}
+
+	_presentBatch (result) {
+		let warning = result.warning;
+		try {
+			if (result.published && result.after.isCurrent()) {
+				this._page.renderCharacter();
+				this._page._updateTabVisibility();
+			} else warning ||= "Build saved, but the character changed. Check the original character before continuing.";
+		} catch (error) {
+			warning = `${warning || (result.committed ? "Build saved." : "Temporary build applied.")} Could not refresh the sheet: ${error.message}. Do not build again.`;
+		}
+		if (warning) JqueryUtil.doToast({type: "warning", content: e_({tag: "span", txt: warning}), isAutoHide: false});
+		else JqueryUtil.doToast({type: "success", content: `Quick Build complete! Now level ${this._targetLevel}.`});
+	}
+
+	_awardQuickBuild () {
+		const levels = [];
+		const awards = new CharacterSheetLevelUp(this._page, {state: this._state});
 
 		// Process each level in order
 		for (const analysis of this._levelAnalysis) {
 			const {characterLevel, className, classSource, classLevel, classData, features} = analysis;
 			const levelKey = `${className}_${classLevel}`;
-
-			// 1. Resolve subclass if this is the subclass level
-			let selectedSubclass = null;
-			if (analysis.needsSubclass) {
-				selectedSubclass = this._selections.subclasses[`${className}_${classSource}`];
-			} else if (CharacterSheetClassUtils.levelGrantsSubclass?.(classData, classLevel)) {
-				// The class reaches its subclass level during this run, but
-				// `needsSubclass` came back false because a selection already existed
-				// (multiclass legs are seeded before the wizard runs, and
-				// `_hasSubclass` treats a pending selection as "already handled").
-				// Without this the subclass — and every feature it grants — was
-				// silently dropped for the second and later classes.
-				const existing = this._state.getClasses().find(c => c.name === className && c.source === classSource);
-				if (!existing?.subclass) selectedSubclass = this._selections.subclasses[`${className}_${classSource}`] || null;
+			const existing = this._state.getClasses().find(c => c.name === className && c.source === classSource);
+			const label = this._awardLabel = `Level ${characterLevel}: ${className} [${classSource}] ${classLevel}`;
+			if (characterLevel !== this._state.getTotalLevel() + 1 || classLevel !== (existing?.level || 0) + 1
+				|| className !== classData.name || classSource !== classData.source
+				|| this._state.getLevelHistory().some(row => Number(row.level) === characterLevel)) {
+				throw new Error("This would skip or replace a level. Check level history.");
 			}
+			const before = this._state.createDetachedCopy();
+
+			// Reanalysis hides the picker once chosen, but the grant still belongs here.
+			const gainsSubclass = !existing?.subclass && (analysis.acquiresSubclass ?? analysis.needsSubclass);
+			const selectedSubclass = gainsSubclass ? this._selections.subclasses[`${className}_${classSource}`] : null;
+			if (this._isActive && gainsSubclass && !selectedSubclass) throw new Error("Return to Target Level and select a subclass.");
+			const subclassChoice = selectedSubclass ? CharacterSheetClassUtils.normalizeSubclassChoice(this._selections.subclassChoices[`${className}_${classSource}`]) : null;
+			if (CharacterSheetClassUtils.hasNamedSubclassChoice(selectedSubclass) && !subclassChoice) throw new Error("Complete the named subclass choice on the Subclass step.");
 
 			// Re-compute features with subclass if just selected
 			let levelFeatures = features;
@@ -5115,8 +5276,7 @@ class CharacterSheetQuickBuild {
 			}
 
 			// 2. Update class level
-			const classes = this._state.getClasses();
-			const targetClass = classes.find(c => c.name === className && c.source === classSource);
+			const targetClass = existing;
 
 			if (targetClass) {
 				targetClass.level = classLevel;
@@ -5148,8 +5308,8 @@ class CharacterSheetQuickBuild {
 						targetClass.casterProgression = selectedSubclass.casterProgression;
 						targetClass.spellcastingAbility = selectedSubclass.spellcastingAbility;
 					}
+					targetClass.subclassChoice = subclassChoice;
 				}
-				targetClass.subclassChoice = this._selections.subclassChoices[`${className}_${classSource}`] || targetClass.subclassChoice || null;
 			} else if (classLevel === 1) {
 				// New multiclass — add to state. Classes that pick their subclass at
 				// level 1 (2014 Cleric / Sorcerer / Warlock, several TGTT classes)
@@ -5182,7 +5342,7 @@ class CharacterSheetQuickBuild {
 							spellsKnownProgression: selectedSubclass.spellsKnownProgression,
 						}
 						: null,
-					subclassChoice: this._selections.subclassChoices[`${className}_${classSource}`] || null,
+					subclassChoice,
 					casterProgression: classData.casterProgression || selectedSubclass?.casterProgression,
 					spellcastingAbility: classData.spellcastingAbility || selectedSubclass?.spellcastingAbility,
 					// Spell progression arrays for 2024/TGTT classes
@@ -5248,12 +5408,9 @@ class CharacterSheetQuickBuild {
 				}
 			}
 
-			// 9. HP is applied in bulk AFTER history is recorded so _calculateMaxHp can
-			// see per-level hpRoll entries and any feat/race hpPerLevel modifiers added below.
-
 			// 10. Add features
 			const existingClassFeatureNames = this._state.getFeatures()
-				.filter(f => f.className === className && !f.subclassName && !f.isSubclassFeature)
+				.filter(f => f.className === className && (!f.classSource || f.classSource === classSource) && !f.subclassName && !f.isSubclassFeature)
 				.map(f => f.name.toLowerCase());
 
 			CharacterSheetClassUtils.dedupAndBuildFeatures(levelFeatures, existingClassFeatureNames, {
@@ -5265,27 +5422,36 @@ class CharacterSheetQuickBuild {
 			// 11. Update hit dice
 			CharacterSheetClassUtils.updateHitDice(this._state, classData);
 
-			// 12. Update class resources
+			// 12. Update class resources and slots
 			const classEntry = this._state.getClasses().find(c => c.name === className && c.source === classSource);
-			if (classEntry) {
-				CharacterSheetClassUtils.updateClassResources(this._state, classEntry, classLevel, classData);
-			}
+			if (classEntry?.level !== classLevel || this._state.getTotalLevel() !== characterLevel) throw new Error("The class could not be advanced.");
+			CharacterSheetClassUtils.updateClassResources(this._state, classEntry, classLevel, classData);
+			CharacterSheetClassUtils.updateSpellSlots(this._state, classEntry, classLevel, classData);
 
-			// 13. Update spell slots
-			if (classEntry) {
-				CharacterSheetClassUtils.updateSpellSlots(this._state, classEntry, classLevel, classData);
-			}
-
-			// 14. Stage level history entry (record after global selections are finalized)
-			const historyEntry = this._buildHistoryEntry(analysis, levelKey);
+			// Record the exact acquisition before advancing the next class.
+			const historyEntry = this._buildHistoryEntry(analysis, levelKey, !!selectedSubclass);
+			if (!existing && characterLevel > 1) historyEntry.choices.multiclassProficiencies = awards._applyMulticlassProficiencies(classData);
 			if (asiDecision) historyEntry.decisions = [...(historyEntry.decisions || []), asiDecision];
-			pendingHistoryEntries.push(historyEntry);
+			this._state.recordLevelChoice(historyEntry);
+			this._applyLevelSpells(analysis);
+			if (CharacterSheetClassUtils.isDivineSoulSubclass(selectedSubclass)) this._state.ensureDivineSoulKnownSpell(className);
+			CharacterSheetClassUtils.updateRacialSpells(this._state, this._page);
+			CharacterSheetClassUtils.updateRacialFeatures(this._state, this._page);
+			awards._finalizeLevelFeatures(levelFeatures);
+			if (this._state.getClassLevel("Fighter")) this._state.ensureFighterFeatureUses();
+			this._state.calculateSpellSlots();
+			this._state.recalculateHp({syncCurrent: true});
+			const {changes} = CharacterSheetProgressionReview.compare({before, after: this._state});
+			const effects = changes.filter(row => !row.unchanged).map(row => row.summary);
+			const profs = historyEntry.choices.multiclassProficiencies;
+			if (profs) {
+				for (const name of profs.armor) if (!before.hasArmorProficiency(name)) effects.push(`Gain ${name}`);
+				for (const name of profs.weapons) if (!before.hasWeaponProficiency(name)) effects.push(`Gain ${name}`);
+			}
+			if (selectedSubclass) effects.unshift(`${selectedSubclass.name} [${selectedSubclass.source}]${subclassChoice ? `: ${subclassChoice.name}` : ""}`);
+			if (historyEntry.choices.hpRoll) effects.unshift(`HP die: ${historyEntry.choices.hpRoll}`);
+			levels.push({kind: "level", summary: label, detail: effects.join(" · ")});
 		}
-
-		// Recalculate HP from scratch and sync current = max.
-		// Must happen AFTER history (so per-level hpRoll values flow into _calculateMaxHp)
-		// AND after features/feats are applied (so customModifiers.hpPerLevel from Toughness etc. are present).
-		// History recording is moved BEFORE the recalc below.
 
 		// Post-loop finalizations
 
@@ -5308,12 +5474,6 @@ class CharacterSheetQuickBuild {
 			].map(toCode).filter(Boolean))];
 			this._state.mergeCombatTraditions(merged);
 		}
-
-		// Record level history BEFORE the final HP recalc so _calculateMaxHp sees stored hpRoll values.
-		pendingHistoryEntries.forEach(entry => this._state.recordLevelChoice(entry));
-
-		// Now compute max HP from history + live CON + customModifiers, and sync current = max.
-		this._state.recalculateHp({syncCurrent: true});
 
 		// Enrich history with replay-critical global choices at selection-relevant levels
 		const finalCombatTraditions = this._state.getCombatTraditions?.() || [];
@@ -5351,135 +5511,28 @@ class CharacterSheetQuickBuild {
 			}
 		}
 
-		// Apply spellbook spells
-		if (this._selections.spellbookSpells.length > 0) {
-			const wizardClass = this._classAllocations.find(a => a.className === "Wizard");
-			this._selections.spellbookSpells.forEach(spell => {
-				this._state.addSpell(CharacterSheetClassUtils.buildSpellStateObject(spell, {
-					sourceFeature: "Wizard Spellbook",
-					sourceClass: "Wizard",
-					sourceClassSource: wizardClass?.classSource || null,
-					inSpellbook: true,
-				}));
-			});
-		}
 		if (this._selections.spellMasterySpells.length) this._state.setSpellMasterySpells(this._selections.spellMasterySpells);
 		if (this._selections.signatureSpells.length) this._state.setSignatureSpells(this._selections.signatureSpells);
 
-		// Apply known spells and cantrips from their actual class-level owners.
-		for (const level of knownLevels) {
-			const selected = this._selections.knownSpellsByLevel[level.characterLevel];
-			(selected?.spells || []).forEach(spell => {
-				this._state.addSpell(CharacterSheetClassUtils.buildSpellStateObject(spell, {
-					sourceFeature: "Spells Known",
-					sourceClass: level.className,
-					sourceClassSource: level.classSource,
-				}));
-			});
-			(selected?.cantrips || []).forEach(spell => {
-				this._state.addCantrip(CharacterSheetClassUtils.buildCantripStateObject(spell, {
-					sourceFeature: "Cantrips Known",
-					sourceClass: level.className,
-					sourceClassSource: level.classSource,
-				}));
-			});
-		}
-
-		const choiceClasses = this._classAllocations.filter(a => CharacterSheetClassUtils.hasNamedSubclassChoice(this._selections.subclasses[`${a.className}_${a.classSource}`]));
-		for (const choiceClass of choiceClasses) {
-			this._state.setSubclassChoice(choiceClass.className, this._selections.subclassChoices[`${choiceClass.className}_${choiceClass.classSource}`]);
-			if (CharacterSheetClassUtils.isDivineSoulSubclass(this._selections.subclasses[`${choiceClass.className}_${choiceClass.classSource}`])) {
-				this._state.ensureDivineSoulKnownSpell(choiceClass.className);
-			}
-		}
-
-		// Apply prepared spells (XPHB Warlock, etc.)
-		if (this._selections.preparedSpells?.length > 0) {
-			const prepClass = this._classAllocations.find(a =>
-				a.classData?.preparedSpellsProgression
-				&& CharacterSheetClassUtils.getClassSpellcastingModel({name: a.className, source: a.classSource, classData: a.classData}) === "prepared",
-			);
-			this._selections.preparedSpells.forEach(spell => {
-				this._state.addSpell(CharacterSheetClassUtils.buildSpellStateObject(spell, {
-					sourceFeature: "Prepared Spells",
-					sourceClass: prepClass?.className || "",
-					sourceClassSource: prepClass?.classSource || null,
-					prepared: true,
-				}));
-			});
-		}
-
-		// Apply prepared cantrips
-		if (this._selections.preparedCantrips?.length > 0) {
-			const prepClass = this._classAllocations.find(a =>
-				a.classData?.preparedSpellsProgression
-				&& CharacterSheetClassUtils.getClassSpellcastingModel({name: a.className, source: a.classSource, classData: a.classData}) === "prepared",
-			);
-			this._selections.preparedCantrips.forEach(spell => {
-				this._state.addCantrip(CharacterSheetClassUtils.buildCantripStateObject(spell, {
-					sourceFeature: "Prepared Spells",
-					sourceClass: prepClass?.className || "",
-					sourceClassSource: prepClass?.classSource || null,
-				}));
-			});
-		}
-
-		// Check racial spells
-		CharacterSheetClassUtils.updateRacialSpells(this._state, this._page);
-
-		// Re-apply racial trait entries unlocked by the new total level
-		// (e.g. Aasimar "Celestial Revelation" at level 3). Mirrors updateRacialSpells.
-		CharacterSheetClassUtils.updateRacialFeatures(this._state, this._page);
-
-		// Expand refSubclassFeature wrappers added during this batch before choices/effects are
-		// finalized. This covers official PHB domains as well as shifted-level homebrew copies.
-		this._state.setClassFeatureCatalog?.(this._page._classFeatures || [], this._page._subclassFeatures || [], this._page.getOptionalFeatures?.() || []);
-		this._state.reconcileSubclassFeatureEntries?.();
-
-		// Seed subclass-feature prose choices the generic FeatureChoiceParser does not
-		// recognise (fixed-list skill proficiency + bonus off-list cantrip, e.g. Moon
-		// Bard "Primal Lore") so they are resolved by the pending-choice drains below.
-		const allSpells = typeof this._page.getFilteredSpellData === "function" ? this._page.getFilteredSpellData() : [];
-		CharacterSheetClassUtils.seedSubclassFeatureChoices(this._state, this._state.getFeatures?.() || [], {allSpells: allSpells || []});
-
-		// Process any pending spell choices from feats or features that grant selectable spells
-		if (this._page._spells?.processPendingSpellChoices) {
-			await this._page._spells.processPendingSpellChoices();
-		}
-
-		// Resolve prose "either A or B" feature choices (e.g. Arcane Archer Lore)
-		if (this._page.processPendingFeatureChoices) {
-			await this._page.processPendingFeatureChoices();
-		}
-		if (this._page.reconcileFeatureCompanionGrants) {
-			await this._page.reconcileFeatureCompanionGrants({
-				state: this._state,
-				reason: "quickBuildFinalization",
-				allowPrompt: true,
-			});
-		}
-
-		// Final recalculations
-		this._state.ensureXpMatchesLevel();
 		this._state.applyClassFeatureEffects();
 		this._state.calculateSpellSlots();
-		this._state.recalculateAllCompanions();
+		return levels;
+	}
 
-		globalThis.CharacterSheetProgression?.syncCanonicalDecisions?.({
-			page: this._page,
-			state: this._state,
-		});
-
-		// Save and re-render
-		await this._page.saveCharacter();
-		this._page.renderCharacter();
-		this._page._updateTabVisibility();
-
-		const levelsGained = this._targetLevel - this._fromLevel;
-		JqueryUtil.doToast({
-			type: "success",
-			content: `Quick Build complete! Gained ${levelsGained} level${levelsGained !== 1 ? "s" : ""} (now level ${this._targetLevel}).`,
-		});
+	_applyLevelSpells (analysis) {
+		const owner = {sourceClass: analysis.className, sourceClassSource: analysis.classSource};
+		const picks = this._getLevelSpells(analysis);
+		const learn = (spells, sourceFeature, opts = {}) => {
+			for (const spell of spells || []) this._state.addSpell(CharacterSheetClassUtils.buildSpellStateObject(spell, {...owner, sourceFeature, ...opts}));
+		};
+		const learnCantrips = (spells, sourceFeature) => {
+			for (const spell of spells || []) this._state.addCantrip(CharacterSheetClassUtils.buildCantripStateObject(spell, {...owner, sourceFeature}));
+		};
+		learn(picks.spellbookSpells, "Wizard Spellbook", {inSpellbook: true});
+		learn(picks.knownSpells, "Spells Known");
+		learnCantrips(picks.knownCantrips, "Cantrips Known");
+		learn(picks.preparedSpells, "Prepared Spells", {prepared: true});
+		learnCantrips(picks.preparedCantrips, "Prepared Spells");
 	}
 
 	// ==========================================
@@ -5646,7 +5699,7 @@ class CharacterSheetQuickBuild {
 		});
 	}
 
-	_buildHistoryEntry (analysis, levelKey) {
+	_buildHistoryEntry (analysis, levelKey, acquiredSubclass = analysis.acquiresSubclass ?? analysis.needsSubclass) {
 		const entry = {
 			level: analysis.characterLevel,
 			class: {name: analysis.className, source: analysis.classSource},
@@ -5695,7 +5748,7 @@ class CharacterSheetQuickBuild {
 
 		// Subclass
 		const subclass = this._selections.subclasses[`${analysis.className}_${analysis.classSource}`];
-		if (analysis.needsSubclass && subclass) {
+		if (acquiredSubclass && subclass) {
 			entry.choices.subclass = {name: subclass.name, shortName: subclass.shortName, source: subclass.source};
 			const subclassChoice = this._selections.subclassChoices[`${analysis.className}_${analysis.classSource}`];
 			if (subclassChoice) entry.choices.subclassChoice = CharacterSheetClassUtils.normalizeSubclassChoice(subclassChoice);
@@ -5801,49 +5854,49 @@ class CharacterSheetQuickBuild {
 			entry.choices.scholarSkill = this._selections.scholarSkill;
 		}
 
-		const toHistorySpells = spells => (spells || []).map(spell => ({
-			name: spell.name,
-			source: spell.source,
-			level: spell.level,
-		}));
+		for (const [field, picks] of Object.entries(this._getLevelSpells(analysis))) {
+			if (picks?.length) entry.choices[field] = picks.map(({name, source, level}) => ({name, source, level}));
+		}
+		return entry;
+	}
+
+	_getLevelSpells (analysis) {
+		const picks = {};
 		const takeProgressionSelections = ({field, gainField, getCount = null, matches}) => {
 			const countFor = candidate => getCount ? getCount(candidate) : (candidate[gainField] || 0);
 			const offset = this._levelAnalysis
 				.filter(candidate => candidate.characterLevel < analysis.characterLevel && matches(candidate))
 				.reduce((sum, candidate) => sum + countFor(candidate), 0);
 			const count = countFor(analysis);
-			return toHistorySpells((this._selections[field] || []).slice(offset, offset + count));
+			return (this._selections[field] || []).slice(offset, offset + count);
 		};
 
 		if (analysis.isSpellbookLevel) {
-			const spellbook = takeProgressionSelections({
+			picks.spellbookSpells = takeProgressionSelections({
 				field: "spellbookSpells",
 				getCount: () => 2,
 				matches: candidate => candidate.isSpellbookLevel,
 			});
-			if (spellbook.length) entry.choices.spellbookSpells = spellbook;
 		}
 		if (analysis.isKnownCaster) {
 			const selected = this._selections.knownSpellsByLevel[analysis.characterLevel];
-			if (selected?.spells?.length) entry.choices.knownSpells = toHistorySpells(selected.spells);
-			if (selected?.cantrips?.length) entry.choices.knownCantrips = toHistorySpells(selected.cantrips);
+			picks.knownSpells = selected?.spells;
+			picks.knownCantrips = selected?.cantrips;
 		}
 		if (analysis.isPreparedCaster) {
-			const preparedSpells = takeProgressionSelections({
+			picks.preparedSpells = takeProgressionSelections({
 				field: "preparedSpells",
 				gainField: "preparedSpellsGainAtLevel",
 				matches: candidate => candidate.isPreparedCaster,
 			});
-			const cantrips = takeProgressionSelections({
+			picks.preparedCantrips = takeProgressionSelections({
 				field: "preparedCantrips",
-				gainField: "preparedCantripsGainAtLevel",
+				getCount: level => (level.preparedCantripsGainAtLevel || 0)
+					+ (level.className === "Druid" && level.classLevel === 1 ? this._getMagicianBonusCantrips() : 0),
 				matches: candidate => candidate.isPreparedCaster,
 			});
-			if (preparedSpells.length) entry.choices.preparedSpells = preparedSpells;
-			if (cantrips.length) entry.choices.preparedCantrips = cantrips;
 		}
-
-		return entry;
+		return picks;
 	}
 }
 

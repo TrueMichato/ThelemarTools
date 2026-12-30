@@ -174,6 +174,7 @@ $root: "#pt-root";
 	}
 
 	#{$root} .st__l {
+		font-family: var(--pt-font-ui);
 		font-size: var(--pt-f-xs);
 		font-weight: 600;
 		color: var(--pt-ink-2);
@@ -247,6 +248,69 @@ $root: "#pt-root";
 	}
 
 	// ---------- Odds cells ----------
+	#{$root} .ck-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		width: 100%;
+
+		> :first-child {
+			min-width: 0;
+		}
+
+		[data-act="explain-check"] {
+			flex: none;
+			background: transparent;
+			border: 0;
+			color: var(--pt-accent-text);
+			font-size: var(--pt-f-xs);
+			text-decoration: underline;
+			text-underline-offset: 3px;
+			min-width: 44px;
+			min-height: 44px;
+			padding: 0 4px;
+
+			&:hover {
+				background: var(--pt-accent-tint);
+			}
+		}
+	}
+
+	#pt-root #pt-check-why {
+		inset: 0;
+		margin: auto;
+		height: fit-content;
+		max-height: calc(100dvh - 24px);
+		max-width: calc(100vw - 24px);
+		overflow-wrap: anywhere;
+		font-size: var(--pt-f-sm);
+
+		.pop__head,
+		.ck-line {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 8px;
+		}
+
+		.ck-facts {
+			display: grid;
+			gap: 6px;
+			padding: 12px;
+			overflow: auto;
+			font-variant-numeric: tabular-nums;
+		}
+
+		strong.ck-line {
+			border-top: 1px solid var(--pt-border);
+			padding-top: 6px;
+		}
+
+		.ck-origin {
+			color: var(--pt-ink-2);
+		}
+	}
+
 	#{$root} .ck {
 		display: flex;
 		align-items: center;
@@ -378,6 +442,95 @@ $root: "#pt-root";
 
 		#{$root} .ck__note {
 			white-space: normal;
+		}
+	}
+
+	@media (width < 900px) {
+		#{$root} .checkbar {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			gap: 0;
+			padding: 3px;
+
+			.ck-toggle {
+				justify-content: space-between;
+				white-space: normal;
+				text-align: left;
+				height: auto;
+				min-height: 44px;
+				padding: 6px 10px;
+				line-height: 1.4;
+				color: var(--pt-accent-text);
+			}
+
+			.sum {
+				grid-area: 1 / 2;
+			}
+
+			.btn--icon,
+			.stepper button {
+				width: 44px;
+				height: 44px;
+			}
+
+			fieldset {
+				display: flex;
+				flex-wrap: wrap;
+				grid-column: 1 / -1;
+				align-items: end;
+				min-width: 0;
+				gap: 8px 12px;
+				padding: 8px;
+				border-top: 1px solid var(--pt-border);
+			}
+
+			.cf {
+				min-width: 0;
+				flex: auto;
+			}
+
+			.seg button,
+			.switch {
+				min-width: 44px;
+				height: 44px;
+				flex: 1;
+				justify-content: center;
+				padding-inline: 6px;
+			}
+
+			.sel {
+				width: 100%;
+				height: 46px;
+				font-size: var(--pt-f-base);
+			}
+
+			.stepper {
+				height: 46px;
+			}
+
+			.stepper input {
+				flex: auto;
+			}
+		}
+
+		#{$root} .sum__txt {
+			justify-content: space-evenly;
+			white-space: normal;
+			border-width: 1px 0 0;
+			border-radius: 0;
+			padding: 10px 0;
+		}
+
+		#{$root} .st {
+			min-width: 0;
+			padding-inline: 8px;
+			overflow-wrap: anywhere;
+		}
+
+		#{$root} .st__v,
+		#{$root} .st--pair > div {
+			flex-wrap: wrap;
+			gap: 4px;
 		}
 	}
 

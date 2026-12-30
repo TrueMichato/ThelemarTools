@@ -140,6 +140,33 @@ describe("hasFighterFeatures gate", () => {
 // PART 3: Uses scaling (ensureFighterFeatureUses)
 // ==========================================================================
 describe("Second Wind / Action Surge uses scale with level", () => {
+	it("exposes Second Wind before the first Combat read and keeps linked uses on reload", async () => {
+		const originalWindow = globalThis.window;
+		globalThis.window = {addEventListener () {}};
+		const {CharacterSheetPage} = await import("../../../js/charactersheet/charactersheet.js")
+			.finally(() => { globalThis.window = originalWindow; });
+		const state = buildFighter(5);
+		state.addFeature({name: "Second Wind", source: "XPHB", className: "Fighter", description: "Second Wind."});
+		const open = json => {
+			const page = Object.create(CharacterSheetPage.prototype);
+			page._state = new CharacterSheetState();
+			page._state.loadFromJson(json);
+			page._reconcileClassFeatures();
+			return page._state;
+		};
+		const first = open(state.toJson());
+		const pools = actor => actor.getGenericPoolResources().filter(r => r.name === "Second Wind");
+		expect(pools(first)).toEqual([expect.objectContaining({current: 3, max: 3, shortRestRecovery: 1})]);
+		const [{id}] = pools(first);
+		const abilityId = first.addCustomAbility({name: "Breathe", mode: "limited", resourceSource: {type: "linked", resourceId: id, cost: 1}});
+		first.setResourceCurrent(id, 1);
+		const loaded = open(first.toJson());
+		expect(pools(loaded)).toEqual([expect.objectContaining({id, current: 1, max: 3})]);
+		expect(loaded.useCustomAbility(abilityId)).toBe(true);
+		expect(loaded.getSecondWindUsesRemaining()).toBe(0);
+		expect(pools(loaded)).toEqual([expect.objectContaining({id, current: 0})]);
+	});
+
 	it("re-scales a stale grant-time Second Wind max (parsed 2) up to 4 at level 10", () => {
 		const state = buildFighter(10, "XPHB");
 		addSecondWind(state);

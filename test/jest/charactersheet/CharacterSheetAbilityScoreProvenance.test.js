@@ -424,7 +424,7 @@ describe("read-only ability score provenance", () => {
 			getFeats: () => [feat],
 			getSpells: () => [],
 			filterByAllowedSources: values => values,
-			saveCharacter: async () => {},
+			saveCharacter: async () => true,
 			renderCharacter: () => {},
 		};
 		const qb = Object.create(QuickBuild.prototype);

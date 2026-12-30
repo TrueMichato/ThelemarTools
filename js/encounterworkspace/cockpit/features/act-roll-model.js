@@ -1,11 +1,12 @@
 /**
  * P3a — pure (DOM-free) logic behind the Roll dock tab and the roll tray: the request → query, the tray rows
- * (kept/struck dice, pass/fail), sorting, and the save-outcome plan (full / half / minion-zero / condition-on-fail).
+ * (kept/struck dice, pass/fail), sorting, and the save-outcome plan (full / half / condition-on-fail).
  */
 
 import {ENCOUNTER_ABILITY_NAMES, ENCOUNTER_SKILL_ABILITIES} from "../../encounterworkspace-fx.js";
 import {getEncounterRollModifier, getEncounterSignedNumber} from "../../encounterworkspace-rollbreakdown.js";
 import {getEncounterPreset, getEncounterPresetCitation} from "../../encounterworkspace-effects.js";
+import {getEncounterSaveDamageBatches} from "../../encounterworkspace-massroll.js";
 
 export const COCKPIT_ROLL_KINDS = Object.freeze([
 	{value: "save", label: "Save"},
@@ -192,11 +193,9 @@ export function getCockpitOutcomeText (outcome) {
 	return bits.join(" · ");
 }
 
-const getIsMinion = instance => (instance?.templates || []).some(it => it.key === "minion");
-
 /**
  * Steps to apply a save outcome, mirroring applyEncounterSaveOutcome: failed creatures take the full amount and
- * gain the condition; passed creatures take half (rounded down) when halfOnSuccess — minions take none on a pass.
+ * gain the condition; passed creatures take half (rounded down) when halfOnSuccess, with an explicit save context.
  * Damage is rolled once (the caller passes the rolled `amount`). Returns [{kind: "damage", ids, amount, isHalf} |
  * {kind: "condition", ids, condition, rounds}].
  */
@@ -205,12 +204,9 @@ export function getCockpitOutcomeSteps (state, rolled, outcome, {amount = 0} = {
 	const results = rolled?.results || [];
 	const live = new Map(state.instances.map(it => [it.id, it]));
 	const failedIds = results.filter(it => it.success === false && live.has(it.id)).map(it => it.id);
-	const passedIds = results.filter(it => it.success === true && live.has(it.id)).map(it => it.id);
 	const steps = [];
 	if (outcome.damage && amount > 0) {
-		if (failedIds.length) steps.push({kind: "damage", ids: failedIds, amount, isHalf: false});
-		const halfIds = outcome.halfOnSuccess ? passedIds.filter(id => !getIsMinion(live.get(id))) : [];
-		if (halfIds.length && Math.floor(amount / 2) > 0) steps.push({kind: "damage", ids: halfIds, amount: Math.floor(amount / 2), isHalf: true});
+		steps.push(...getEncounterSaveDamageBatches(state, rolled, {amount, halfOnSuccess: outcome.halfOnSuccess}).map(batch => ({kind: "damage", ...batch})));
 	}
 	if (outcome.condition && failedIds.length) steps.push({kind: "condition", ids: failedIds, condition: outcome.condition, rounds: outcome.rounds ?? null});
 	return steps;

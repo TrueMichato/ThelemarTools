@@ -89,29 +89,19 @@
 		justify-self: start;
 	}
 
-	#jt-root .place {
-		flex-wrap: nowrap;
-	}
-
 	#jt-root .place__meta {
-		flex-wrap: nowrap;
-		flex: 0 1 auto;
-		overflow: hidden;
+		flex: 1 1 max-content;
+		max-width: 100%;
 	}
 
 	#jt-root .place__meta .select--sm {
 		min-width: 0;
-		max-width: 12em;
-		text-overflow: ellipsis;
+		max-width: 100%;
 	}
 
 	#jt-root .place__bonus,
 	#jt-root .place__tool {
 		white-space: nowrap;
-	}
-
-	#jt-root .place .token {
-		flex: none;
 	}
 
 	#jt-root .stations .station {
@@ -128,14 +118,6 @@
 
 	#jt-root .place {
 		min-width: 0;
-	}
-
-	#jt-root .place__meta {
-		flex: 1 1 auto;
-	}
-
-	#jt-root .place__meta .select--sm {
-		flex: 0 1 auto;
 	}
 
 	#jt-root .place__bonus {
@@ -164,11 +146,6 @@
 	}
 
 	#jt-root .place__res .pill {
-		white-space: nowrap;
-	}
-
-	#jt-root .rroll__typed {
-		flex-wrap: nowrap;
 		white-space: nowrap;
 	}
 

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="description" content="Edit local item packs and review 5etools exports without installing homebrew.">
+	<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+	<title>Item Pack Workspace - ThelemarTools</title>
+	<link rel="icon" href="favicon.svg">
+	<link rel="stylesheet" href="css/itempack.css?tracker-11">
+	<script type="importmap">
+{
+	"imports": {
+		"./js/itempack.js": "./js/itempack.js?tracker-11",
+		"./js/itempack/itempack-composition.js": "./js/itempack/itempack-composition.js?tracker-11",
+		"./js/itempack/itempack-editor.js": "./js/itempack/itempack-editor.js?tracker-11",
+		"./js/itempack/itempack-engine.js": "./js/itempack/itempack-engine.js?tracker-11",
+		"./js/itempack/itempack-inspection.js": "./js/itempack/itempack-inspection.js?tracker-11",
+		"./js/itempack/itempack-preview.js": "./js/itempack/itempack-preview.js?tracker-11",
+		"./js/itembuilder/itembuilder-identity.js": "./js/itembuilder/itembuilder-identity.js?tracker-11",
+		"./js/itembuilder/itembuilder-composition-rules.js": "./js/itembuilder/itembuilder-composition-rules.js?tracker-11",
+		"./js/itembuilder/itembuilder-upgrade-rules.js": "./js/itembuilder/itembuilder-upgrade-rules.js?tracker-11"
+	}
+}
+	</script>
+	<script type="module" src="js/itempack.js?tracker-11"></script>
+</head>
+<body>
+<header>
+	<a href="index.html">ThelemarTools</a>
+	<h1>Item Pack Workspace</h1>
+</header>
+<main>
+	<p id="status" role="status">Loading the workspace…</p>
+	<p id="error" role="alert" tabindex="-1"></p>
+	<noscript>This editor needs JavaScript. Your files stay on this device.</noscript>
+	<fieldset id="workspace" disabled>
+		<section class="files" aria-label="Local files">
+			<div id="welcome">
+				<h2>Start with an item file</h2>
+				<p>Open a native master or an item-only 5etools JSON file. A new import gets new IDs. To recover existing IDs and materials, restore both export files together.</p>
+			</div>
+			<div class="actions">
+				<input id="file" type="file" accept=".json,application/json" hidden aria-label="Item file">
+				<button type="button" id="open" class="primary">Open JSON file</button>
+				<span id="drop-hint">or drop one file here</span>
+				<strong id="filename"></strong>
+				<button type="button" id="download" hidden>Download master</button>
+				<button type="button" id="confirm-master" hidden>I saved this master</button>
+				<a id="review" href="#preview" hidden>Review export</a>
+				<button type="button" id="inspect" aria-controls="inspection" aria-expanded="false">Inspect a book</button>
+			</div>
+			<div id="inspection" hidden role="region" aria-labelledby="inspect">
+				<p>Check a whole 5etools book without opening it in the editor. This read-only report never changes your master, draft or export approvals.</p>
+				<label>Book JSON<input id="book-file" type="file" accept=".json,application/json" aria-describedby="book-hint"></label>
+				<p id="book-hint">Choose a file here. Dropping a file opens it in the editor instead. Up to 5 MiB and 5,000 records.</p>
+				<div class="pair reference-files">
+					<div>
+						<label>Spell reference files (optional)<input id="book-spells" type="file" accept=".json,application/json" multiple aria-describedby="spell-hint spell-selection"></label>
+						<p id="spell-hint">Check direct spell parents by name and source. Choose up to 16 local JSON files with a <code>spell</code> list (5 MiB total).</p>
+						<p id="spell-selection" aria-live="polite"></p>
+						<button type="button" id="clear-spells" hidden>Remove spell references</button>
+					</div>
+					<div>
+						<label>Subclass reference files (optional)<input id="book-subclasses" type="file" accept=".json,application/json" multiple aria-describedby="subclass-hint subclass-selection"></label>
+						<p id="subclass-hint">Check direct subclass parents by full and short name, source, class and class source. Choose up to 24 local class or book JSON files (5 MiB each, 8 MiB total).</p>
+						<p id="subclass-selection" aria-live="polite"></p>
+						<button type="button" id="clear-subclasses" hidden>Remove subclass references</button>
+					</div>
+				</div>
+				<details id="book-schemas">
+					<summary>Local schemas for this report (optional)</summary>
+					<p>For a schema verdict, choose the <code>schema/brew</code> folder from 5etools-utils 0.16.43 and the matching scenes <code>shared.json</code>. Nothing is uploaded. Export uses separate files.</p>
+					<div class="pair">
+						<label>Book brew schema folder<input id="book-brew" type="file" webkitdirectory multiple></label>
+						<label>Book scenes schema<input id="book-scenes" type="file" accept=".json,application/json"></label>
+					</div>
+				</details>
+				<div class="actions">
+					<button type="button" id="run-inspection" disabled>Run inspection</button>
+					<button type="button" id="clear-inspection">Clear inspection</button>
+				</div>
+				<p id="book-status" aria-live="polite"></p>
+				<p id="book-error" role="alert"></p>
+				<div id="book-report"></div>
+			</div>
+			<details id="compose">
+				<summary>Format 3: upgrades, gemstones and resonance</summary>
+				<p>Convert an item-only file or a format 1 or 2 master. Keep the original for older export options. Format 3 has a native download and a 5etools preview only.</p>
+				<p id="copy-source">Choose a local file to copy.</p>
+				<div class="pair">
+					<label>File to copy<input id="copy-file" type="file" accept=".json,application/json"></label>
+					<label>Additional definitions (optional)<input id="definitions" type="file" accept=".json,application/json"></label>
+				</div>
+				<p>Include missing references in a separate JSON file, or add new definitions after conversion.</p>
+				<details>
+					<summary>Additional definitions example</summary>
+					<p>Use the source ID from your file. Include <code>sources</code> only for new source declarations.</p>
+					<pre>{"definitions": {"itemUpgrade": [
+  {"name": "Fine Edge", "source": "DemoSample", "upgradeType": ["WU"], "bonusWeaponDamage": 2}
+]}}</pre>
+				</details>
+				<div class="actions">
+					<button type="button" id="convert-v3">Convert a copy to format 3</button>
+					<button type="button" id="clear-copy">Clear files</button>
+				</div>
+			</details>
+			<details id="restore">
+				<summary>Restore a portable file and companion</summary>
+				<div class="pair">
+					<label>Portable JSON<input id="portable" type="file" accept=".json,application/json"></label>
+					<label>Companion JSON<input id="companion" type="file" accept=".json,application/json"></label>
+				</div>
+				<button type="button" id="restore-pair">Restore pair</button>
+			</details>
+			<p class="note">Files stay in this tab. Nothing is uploaded, installed or autosaved. Download the master to keep your work.</p>
+		</section>
+		<div id="work" hidden>
+			<section aria-labelledby="master-title">
+				<h2 id="master-title" tabindex="-1"></h2>
+				<p id="revision" class="note"></p>
+				<label>Record<select id="record"></select></label>
+				<div class="actions" id="add"></div>
+				<p id="incoming"></p>
+				<form id="editor" autocomplete="off">
+					<div id="fields"></div>
+					<div class="actions" id="changes" hidden>
+						<button type="submit" class="primary">Apply changes</button>
+						<button type="button" id="discard">Discard draft</button>
+					</div>
+				</form>
+				<details id="raw">
+					<summary>Applied record and source metadata</summary>
+					<pre></pre>
+				</details>
+				<div id="conversion">
+					<h3>Need resonance definitions?</h3>
+					<p>Format 2 adds local links and resonances. It cannot export to 5etools. Keep a format 1 master for portable exports.</p>
+					<button type="button" id="convert">Convert a copy to format 2</button>
+				</div>
+			</section>
+			<section aria-labelledby="preview">
+				<h2 id="preview" tabindex="-1">5etools export preview</h2>
+				<p id="target" class="note"></p>
+				<p id="pending" hidden>Apply or discard your draft to check the current master. Previous approvals no longer apply.</p>
+				<fieldset id="checks">
+					<details id="schemas">
+						<summary>Verify with local schemas</summary>
+						<p>Select the pinned <code>schema/brew</code> directory and the scenes <code>shared.json</code>. The browser may call this an upload, but the files are only read locally.</p>
+						<label>Brew schema folder<input id="brew" type="file" webkitdirectory multiple></label>
+						<label>Scenes schema<input id="scenes" type="file" accept=".json,application/json"></label>
+						<p id="pins" class="note"></p>
+					</details>
+					<div id="result"></div>
+				</fieldset>
+				<a href="#master-title">Back to editor</a>
+			</section>
+		</div>
+	</fieldset>
+</main>
+</body>
+</html>

@@ -166,9 +166,37 @@ export function getLinguisticsBonus (char) {
 export function getSkillBonusRaw (char, skill) {
 	const ability = SKILL_TO_ABILITY[skill];
 	if (!ability) return 0;
-	const profLevel = char?.skillProficiencies?.[skill] || 0;
-	return getAbilityMod(char, ability) + (profLevel * getProficiencyBonus(char));
+	return getAbilityMod(char, ability) + skillTraining(char, skill);
 }
+
+const skillTraining = (char, skill) => (char?.skillProficiencies?.[skill] || 0) * getProficiencyBonus(char);
+
+/** The same standing contributors for display and odds. A total override replaces even flat bonuses. */
+export function getRollBonusSources (char, settings, {kind, key}) {
+	const skill = kind === "skill";
+	const ability = skill ? SKILL_TO_ABILITY[key] : key;
+	const override = skill ? char?.overrides?.skillBonuses?.[key] : kind === "save" ? char?.overrides?.saveBonuses?.[key] : null;
+	if (override != null) return [{name: "Manual override", value: override, override: true}];
+	if (!ability) return [];
+	const rows = [{name: `${ability.toUpperCase()} modifier`, value: getAbilityMod(char, ability)}];
+	if (kind === "ability") return rows;
+	const training = skill ? skillTraining(char, key) : char?.saveProficiencies?.[key] ? getProficiencyBonus(char) : 0;
+	if (training) {
+		const label = skill && char?.skillProficiencies?.[key] === 2 ? "Expertise" : "Proficiency";
+		rows.push({name: char?.overrides?.proficiencyBonus != null ? `${label} (PB override)` : label, value: training});
+	}
+	if (skill && key === "linguistics" && isTgttOn(settings) && settings?.thelemar_linguisticsBonus) {
+		rows.push({name: "Languages", value: getLinguisticsBonus(char)});
+	}
+	const group = skill ? "skills" : "saves";
+	const extra = char?.sheetBonuses?.[group]?.[key];
+	const flat = char?.bonuses?.[group]?.[key];
+	if (extra) rows.push({name: "Sheet extra", value: extra});
+	if (flat) rows.push({name: "Manual bonus", value: flat});
+	return rows;
+}
+
+const sumSources = rows => rows.reduce((total, row) => total + row.value, 0);
 
 /**
  * The displayed skill bonus: `overrides.skillBonuses[skill]` if set, otherwise the raw bonus, plus
@@ -178,14 +206,7 @@ export function getSkillBonusRaw (char, skill) {
  * character sheet.
  */
 export function getSkillBonus (char, settings, skill) {
-	const override = char?.overrides?.skillBonuses?.[skill];
-	if (override != null) return override;
-	if (!SKILL_TO_ABILITY[skill]) return 0;
-	let bonus = getSkillBonusRaw(char, skill);
-	if (skill === "linguistics" && isTgttOn(settings) && settings?.thelemar_linguisticsBonus) bonus += getLinguisticsBonus(char);
-	bonus += char?.sheetBonuses?.skills?.[skill] || 0;
-	bonus += char?.bonuses?.skills?.[skill] || 0;
-	return bonus;
+	return sumSources(getRollBonusSources(char, settings, {kind: "skill", key: skill}));
 }
 
 /**
@@ -193,12 +214,7 @@ export function getSkillBonus (char, settings, skill) {
  * `bonuses.saves`. Excludes exhaustion.
  */
 export function getSaveBonus (char, ability) {
-	const override = char?.overrides?.saveBonuses?.[ability];
-	if (override != null) return override;
-	const isProf = !!char?.saveProficiencies?.[ability];
-	return getAbilityMod(char, ability) + (isProf ? getProficiencyBonus(char) : 0)
-		+ (char?.sheetBonuses?.saves?.[ability] || 0)
-		+ (char?.bonuses?.saves?.[ability] || 0);
+	return sumSources(getRollBonusSources(char, null, {kind: "save", key: ability}));
 }
 
 /** The flat initiative bonus the drawer edits (`bonuses.initiative`); 0 when unset or not a number. */
@@ -555,16 +571,30 @@ const CHECK_DISADVANTAGE = Object.freeze(["Poisoned", "Frightened"]);
  * @returns {{autoFail: string|null, disadvantage: string|null}}
  */
 export function getConditionRollEffects (char, {kind, key}) {
+	const {autoFail, disadvantage} = _conditionRollEffects(char, {kind, key});
+	return {autoFail, disadvantage: disadvantage[0] || null};
+}
+
+function _conditionRollEffects (char, {kind, key}) {
 	const names = new Set((char?.conditions || []).map(x => String(x?.name || "").toLowerCase()));
-	const first = list => list.find(n => names.has(n.toLowerCase())) || null;
-	const out = {autoFail: null, disadvantage: null};
+	const present = n => names.has(n.toLowerCase());
+	const out = {autoFail: null, disadvantage: []};
 	if (kind === "save") {
-		if (key === "str" || key === "dex") out.autoFail = first(AUTO_FAIL_STR_DEX_SAVES);
-		if (key === "dex" && !out.autoFail) out.disadvantage = first(["Restrained"]);
+		if (key === "str" || key === "dex") out.autoFail = AUTO_FAIL_STR_DEX_SAVES.find(present) || null;
+		if (key === "dex" && !out.autoFail && present("Restrained")) out.disadvantage.push("Restrained");
 	} else if (kind === "skill" || kind === "ability") {
-		out.disadvantage = first(CHECK_DISADVANTAGE);
+		out.disadvantage = CHECK_DISADVANTAGE.filter(present);
 	}
 	return out;
+}
+
+/** Status only: keep every source until the caller adds its own circumstances and resolves the mode. */
+export function getRollStatus (char, settings, {kind, key}) {
+	const exhaustion = getCharExhaustion(char, settings);
+	const {autoFail, disadvantage} = _conditionRollEffects(char, {kind, key});
+	if (kind === "save" ? exhaustion.disadvantage.saves : exhaustion.disadvantage.checks) disadvantage.push(`Exhaustion ${exhaustion.level}`);
+	const blocked = exhaustion.isDead ? `Dead from exhaustion ${exhaustion.level}` : isDowned(char) ? "0 HP" : null;
+	return {exhaustion, autoFail, disadvantage, blocked};
 }
 
 /**
@@ -587,16 +617,13 @@ export function getRollOdds (char, settings, {kind, key, dc, mode = ROLL_MODES.N
 	const bonus = kind === "save" ? getSaveBonus(char, key)
 		: kind === "ability" ? getAbilityMod(char, key)
 			: getSkillBonus(char, settings, key);
-	const exhaustion = getCharExhaustion(char, settings);
-	const cond = getConditionRollEffects(char, {kind, key});
+	const {exhaustion, autoFail, disadvantage} = getRollStatus(char, settings, {kind, key});
 	const rollBonus = bonus + exhaustion.d20Penalty;
-	const exhDis = kind === "save" ? exhaustion.disadvantage.saves : exhaustion.disadvantage.checks;
-	const disadvantage = [cond.disadvantage, exhDis ? `Exhaustion ${exhaustion.level}` : null].filter(Boolean);
 	const effMode = combineRollModes(mode, disadvantage.length ? ROLL_MODES.DISADVANTAGE : null);
-	const p = exhaustion.isDead || cond.autoFail
+	const p = exhaustion.isDead || autoFail
 		? 0
 		: pD20Success(dc, rollBonus, {mode: effMode, kind: kind === "save" ? "save" : "check", tgttCrits: isTgttCritsOn(settings)});
-	return {p, bonus, rollBonus, mode: effMode, exhaustion, isDead: exhaustion.isDead, autoFail: cond.autoFail, disadvantage};
+	return {p, bonus, rollBonus, mode: effMode, exhaustion, isDead: exhaustion.isDead, autoFail, disadvantage};
 }
 
 /* ---------------------------------------------------------------------------------------------- */
@@ -689,6 +716,8 @@ export const PartyTrackerEngine = Object.freeze({
 	d20FaceSucceeds,
 	pD20Success,
 	getConditionRollEffects,
+	getRollStatus,
+	getRollBonusSources,
 	getRollOdds,
 
 	getGroupCheckThreshold,

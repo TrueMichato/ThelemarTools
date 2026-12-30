@@ -41,7 +41,7 @@ function makeRest (state, pageOverrides = {}) {
 	const page = {
 		_lastRestSnapshot: null,
 		getState: () => state,
-		saveCharacter: jest.fn(),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 		getMaterialsModule: () => null,
 		...pageOverrides,
@@ -255,7 +255,7 @@ describe("EFA Replicate Magic Item long-rest interaction", () => {
 		toolSelect._handlers.change();
 		inHand.checked = true;
 		inHand._handlers.change();
-		createdElements.find(element => element.textContent === "🌙 Finish Long Rest").click();
+		await createdElements.find(element => element.textContent === "🌙 Finish Long Rest")._handlers.click();
 
 		expect(commitReplacement).toHaveBeenCalledWith({
 			companionId: second.companionId,
@@ -456,7 +456,7 @@ describe("EFA Replicate Magic Item long-rest interaction", () => {
 		});
 
 		await rest._showLongRestDialog();
-		createdElements.find(element => element.textContent === "🌙 Finish Long Rest").click();
+		await createdElements.find(element => element.textContent === "🌙 Finish Long Rest")._handlers.click();
 
 		expect(state.getGeneratedFeatureItemRows(State.EFA_TINKERS_MAGIC_OWNER)).toEqual([]);
 		expect(state.getBonusSpellSlotsForLevel(1)).toBe(0);
@@ -512,10 +512,13 @@ describe("EFA Replicate Magic Item long-rest interaction", () => {
 
 		await rest._showShortRestDialog();
 		expect(state.getGameTimeMinutes()).toBe(0);
-		doClose(false);
+		createdElements.find(element => element.textContent === "Cancel").click();
+		await createdElements.find(element => element.textContent === "✓ Finish Short Rest")._handlers.click();
 		expect(state.getGameTimeMinutes()).toBe(0);
 		expect(page.saveCharacter).not.toHaveBeenCalled();
 
+		createdElements.length = 0;
+		await rest._showShortRestDialog();
 		const confirm = createdElements.find(element => element.textContent === "✓ Finish Short Rest");
 		expect(confirm).toBeDefined();
 		await confirm._handlers.click();

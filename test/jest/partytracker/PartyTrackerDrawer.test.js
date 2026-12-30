@@ -114,6 +114,22 @@ describe("opening and closing", () => {
 });
 
 describe("edits round-trip through the store", () => {
+	test("the Armor Class field explains a copied value without claiming it still matches the Sheet", async () => {
+		const {store, drawer, mount, kira} = await mkPage();
+		store.updateCharacter(kira, {ac: 24, characterSheetId: "sheet-kira", importStatus: "calculated"});
+		drawer.open(kira);
+		const ac = fld(mount, "ac");
+		const hint = () => document.getElementById(ac.getAttribute("aria-describedby")).textContent;
+		expect(hint()).toMatch(/copied|copy/i);
+		expect(hint()).toMatch(/expire/i);
+		commit(ac, "19");
+		expect(store.getCharacter(kira).ac).toBe(19);
+		expect(hint()).not.toMatch(/24/);
+		store.updateCharacter(kira, {characterSheetId: null, importStatus: "unknown"});
+		expect(fld(mount, "ac").hasAttribute("aria-describedby")).toBe(false);
+		expect(mount.querySelector("#pt-dr-ac-hint")).toBeNull();
+	});
+
 	test("identity, abilities, speeds, senses, languages, AC and weight", async () => {
 		const {store, drawer, mount, kira} = await mkPage();
 		drawer.open(kira);

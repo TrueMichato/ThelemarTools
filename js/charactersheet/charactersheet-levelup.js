@@ -6,6 +6,7 @@
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import {CharacterSheetPowerPicker} from "./charactersheet-power-picker.js";
 import {CharacterSheetArtificerPlanPicker} from "./charactersheet-artificer-plan-picker.js";
+import {CharacterSheetProgressionReview} from "./charactersheet-progression-review.js";
 
 // Project globals — destructured from globalThis so the TypeScript checkJs
 // language service has typed names to reference. Zero runtime impact.
@@ -16,9 +17,9 @@ class CharacterSheetLevelUp {
 	/**
 	 * @param {*} page
 	 */
-	constructor (page) {
+	constructor (page, {state = page.getState()} = {}) {
 		/** @type {*} */ this._page = page;
-		/** @type {*} */ this._state = page.getState();
+		/** @type {*} */ this._state = state;
 		/** @type {Object<string, *>} */ this._selectedFeatureSkillChoices = {};
 		/** @type {*} */ this._selectedClass = null; // For specialty features that require skill/expertise choices
 	}
@@ -41,7 +42,8 @@ class CharacterSheetLevelUp {
 	 * @param {?string} [className] - The class to level up (optional, prompts if multiple classes)
 	 */
 	async showLevelUp (className = null) {
-		const classes = this._state.getClasses();
+		const context = this._page.getCharacterCommitContext();
+		const classes = context.state.getClasses();
 
 		if (!classes.length) {
 			JqueryUtil.doToast({type: "warning", content: "Create a character first before leveling up."});
@@ -71,12 +73,22 @@ class CharacterSheetLevelUp {
 			return;
 		}
 
-		await this._doLevelUp(targetClass);
+		if (!context.isCurrent()) {
+			JqueryUtil.doToast({type: "warning", content: "The character changed. Reopen Level Up."});
+			return;
+		}
+
+		// Picker reads can reconcile state. Keep those, and each wizard's skill choices,
+		// separate from both the live actor and the fresh candidate used for Finish.
+		const state = this._page.createCharacterCandidate(context);
+		const wizard = new CharacterSheetLevelUp(this._page, {state});
+		const entry = state.getClasses().find(cls => cls.name === targetClass.name && cls.source === targetClass.source);
+		await wizard._doLevelUp(entry, {context});
 	}
 
 	/** @param {*} classEntry */
 
-	async _doLevelUp (/** @type {*} */ classEntry) {
+	async _doLevelUp (/** @type {*} */ classEntry, draft) {
 		const classData = this._page.getClasses().find((/** @type {*} */ c) => c.name === classEntry.name && c.source === classEntry.source);
 		if (!classData) {
 			JqueryUtil.doToast({type: "danger", content: "Class data not found."});
@@ -121,6 +133,7 @@ class CharacterSheetLevelUp {
 
 		// Build the level up modal
 		await this._pShowLevelUpModal({
+			draft,
 			classData,
 			classEntry,
 			newLevel,
@@ -134,7 +147,7 @@ class CharacterSheetLevelUp {
 
 	/** @param {*} arg */
 
-	async _pShowLevelUpModal ({classData, classEntry, newLevel, newFeatures, hasAsi, improvement = null, needsSubclass, fullSubclassData = null}) {
+	async _pShowLevelUpModal ({draft, classData, classEntry, newLevel, newFeatures, hasAsi, improvement = null, needsSubclass, fullSubclassData = null}) {
 		const {eleModalInner: modalInner, eleModalFooter: modalFooter, doClose} = await CharacterSheetModal.pGetShow({
 			title: `🎉 Level Up: ${classEntry.name} → Level ${newLevel}`,
 			isMinHeight0: true,
@@ -142,8 +155,16 @@ class CharacterSheetLevelUp {
 			isUncappedWidth: true,
 			isUncappedHeight: true,
 			hasFooter: true,
-			cbClose: () => document.body.classList.remove("has-levelup-wizard"),
+			cbClose: () => {
+				draft.closed = true;
+				document.body.classList.remove("has-levelup-wizard");
+			},
 		});
+		if (!draft.context.isCurrent()) {
+			doClose(false);
+			JqueryUtil.doToast({type: "warning", content: "The character changed. Reopen Level Up."});
+			return;
+		}
 
 		document.body.classList.add("has-levelup-wizard");
 
@@ -426,6 +447,7 @@ class CharacterSheetLevelUp {
 						accordion.classList.remove("completed");
 					}
 					updateProgress();
+					if (id !== "hp") draft.scheduleReview?.();
 				},
 			};
 
@@ -557,11 +579,38 @@ class CharacterSheetLevelUp {
 		}
 
 		// ========== 1. SUBCLASS SECTION ==========
+		const renderBranch = (container, subclass) => {
+			container.querySelector(".charsheet__levelup-named-subclass-choice")?.remove();
+			const prompt = CharacterSheetClassUtils.getNamedSubclassChoicePrompt(subclass);
+			const options = CharacterSheetClassUtils.getNamedSubclassChoiceOptions(subclass);
+			const select = e_({tag: "select", clazz: "form-control input-sm"});
+			select.append(e_({tag: "option", val: "", txt: `Choose ${prompt?.title || "Subclass Path"}...`}));
+			for (const option of options) select.append(e_({tag: "option", val: option.key, txt: option.name}));
+			select.value = selectedSubclassChoice?.key || "";
+			const update = () => {
+				selectedSubclassChoice = options.find(option => option.key === select.value) || null;
+				summaryItemEls.subclass.setStatus(!!selectedSubclassChoice, selectedSubclassChoice?.name);
+				accordions.subclass.setComplete(!!selectedSubclassChoice, selectedSubclassChoice?.name);
+			};
+			select.addEventListener("change", update);
+			const label = e_({tag: "label", clazz: "charsheet__levelup-named-subclass-choice ve-flex-col mt-2"});
+			label.append(
+				e_({tag: "strong", txt: prompt?.title || "Subclass Choice"}),
+				e_({tag: "span", clazz: "ve-muted ve-small mb-1", txt: prompt?.description || "Choose your subclass path."}),
+				select,
+			);
+			container.append(label);
+			update();
+		};
 		if (needsSubclass) {
 			summaryItems.append(createSummaryItem("subclass", "📚", classData.subclassTitle || "Subclass", {required: true}));
 
 			const subclassContent = this._renderSubclassSelectionCompact(classData, async (/** @type {*} */ subclass) => {
 				subclass = CharacterSheetClassUtils.resolveFullSubclass(subclass, classData) || subclass;
+				if (selectedSubclass !== subclass) {
+					selectedSubclassChoice = null;
+					subclassContent.querySelector(".charsheet__levelup-named-subclass-choice")?.remove();
+				}
 				selectedSubclass = subclass;
 				currentFeatures = CharacterSheetClassUtils.getLevelFeatures(classData, newLevel, subclass, this._page.getClassFeatures(), this._page.getSubclassFeatures());
 
@@ -659,25 +708,7 @@ class CharacterSheetLevelUp {
 				accordions.subclass.setComplete(true, subclass.shortName || subclass.name);
 
 				// Prompt for any subclass whose data defines a persisted named branch.
-				if (CharacterSheetClassUtils.hasNamedSubclassChoice(subclass) && !CharacterSheetClassUtils.normalizeSubclassChoice(selectedSubclassChoice)) {
-					const choiceOptions = CharacterSheetClassUtils.getNamedSubclassChoiceOptions(subclass);
-					const prompt = CharacterSheetClassUtils.getNamedSubclassChoicePrompt(subclass);
-					if (choiceOptions.length) {
-						subclassContent.querySelector(".charsheet__levelup-named-subclass-choice")?.remove();
-						const selChoice = e_({tag: "select", clazz: "form-control input-sm"});
-						selChoice.append(e_({tag: "option", val: "", txt: `Choose ${prompt?.title || "Subclass Path"}...`}));
-						for (const option of choiceOptions) selChoice.append(e_({tag: "option", val: option.key, txt: option.name}));
-						selChoice.addEventListener("change", () => {
-							selectedSubclassChoice = choiceOptions.find((/** @type {*} */ option) => option.key === selChoice.value) || null;
-						});
-						const choiceSection = e_({outer: `<div class="charsheet__levelup-named-subclass-choice ve-flex-col mt-2">
-							<label class="bold">${prompt?.title || "Subclass Choice"}</label>
-							<div class="ve-muted ve-small mb-1">${prompt?.description || "Choose your subclass path."}</div>
-						</div>`});
-						choiceSection.append(selChoice);
-						subclassContent.append(choiceSection);
-					}
-				}
+				if (CharacterSheetClassUtils.hasNamedSubclassChoice(subclass)) renderBranch(subclassContent, subclass);
 
 				// Re-render known spells section if it exists (subclass may grant additional spell lists)
 				if (accordions.knownspells) {
@@ -736,10 +767,16 @@ class CharacterSheetLevelUp {
 				}
 
 				// Auto-expand next incomplete section
-				expandNextIncomplete();
+				if (!CharacterSheetClassUtils.hasNamedSubclassChoice(subclass)) expandNextIncomplete();
 			});
 
 			main.append(createAccordion("subclass", "📚", `Choose ${classData.subclassTitle || "Subclass"}`, subclassContent, {required: true, startExpanded: true}));
+		} else if (!selectedSubclassChoice && CharacterSheetClassUtils.hasNamedSubclassChoice(selectedSubclass || fullClassSubclassData)) {
+			const subclass = selectedSubclass || fullClassSubclassData;
+			const content = e_({tag: "div"});
+			summaryItems.append(createSummaryItem("subclass", "📚", subclass.name, {required: true}));
+			main.append(createAccordion("subclass", "📚", subclass.name, content, {required: true}));
+			renderBranch(content, subclass);
 		}
 
 		// ========== 2. ASI / FEAT SECTION ==========
@@ -1323,32 +1360,33 @@ class CharacterSheetLevelUp {
 		summaryItems.append(createSummaryItem("hp", "❤️", "Hit Points", {required: false}));
 
 		const hitDie = CharacterSheetClassUtils.getClassHitDie(classData);
-		const conMod = this._state.getAbilityMod("con");
-		const averageHp = Math.ceil(hitDie / 2) + 1 + conMod;
-
 		const hpContent = e_({outer: `
 			<div class="charsheet__levelup-hp">
 				<label class="ve-flex-v-center">
 					<input type="radio" name="hp-method-wizard" value="average" checked class="mr-2" data-testid="levelup-hp-average">
-					<span>Take average: <strong>${averageHp}</strong> HP (${Math.ceil(hitDie / 2) + 1} + ${conMod} CON)</span>
+					<span data-hp="average"></span>
 				</label>
 				<label class="ve-flex-v-center">
 					<input type="radio" name="hp-method-wizard" value="roll" class="mr-2" data-testid="levelup-hp-roll">
-					<span>Roll: 1d${hitDie} + ${conMod} CON</span>
+					<span data-hp="roll"></span>
 				</label>
 			</div>
 		`});
 
-		hpContent.querySelectorAll("input[name=\"hp-method-wizard\"]").forEach((/** @type {*} */ radio) => {
-			radio.addEventListener("change", /** @this {*} */ function () {
-				hpMethod = (/** @type {*} */ (this)).value;
-				summaryItemEls.hp.setStatus(true, hpMethod === "average" ? `+${averageHp} (avg)` : `1d${hitDie}+${conMod}`);
-			});
+		hpContent.addEventListener("change", (/** @type {*} */ event) => {
+			hpMethod = event.target.value;
 		});
 
 		main.append(createAccordion("hp", "❤️", "Hit Points", hpContent, {required: false}));
-		summaryItemEls.hp.setStatus(true, `+${averageHp} (avg)`);
-		accordions.hp.setComplete(true, `+${averageHp}`);
+		const updateHp = state => {
+			const {average, formula} = this._getHpTerms(state, hitDie, draft.hpRollDie);
+			hpContent.querySelector("[data-hp=average]").textContent = `Take average: ${average} HP`;
+			hpContent.querySelector("[data-hp=roll]").textContent = `Roll: ${formula}`;
+			const label = hpMethod === "average" ? `${average >= 0 ? "+" : ""}${average} (avg)` : formula;
+			summaryItemEls.hp.setStatus(true, label);
+			accordions.hp.setComplete(true, label);
+		};
+		updateHp(this._state);
 
 		// ========== EXPAND FIRST INCOMPLETE ==========
 		const expandNextIncomplete = () => {
@@ -1375,25 +1413,68 @@ class CharacterSheetLevelUp {
 		`;
 		modalFooter.append(footer);
 
+		const getSelections = () => ({
+			classData,
+			classEntry,
+			newLevel,
+			asiChoices: main.querySelector("[name=asi-type][value=feat]:checked")
+				? null : Object.fromEntries(Object.entries(asiChoices).filter(([, value]) => value)),
+			selectedFeat,
+			selectedSubclass,
+			selectedSubclassChoice,
+			selectedOptionalFeatures,
+			selectedCombatTraditions,
+			selectedWeaponMasteries,
+			selectedFeatureOptions,
+			selectedClassFeatProgression,
+			selectedExpertise,
+			selectedLanguages,
+			languageGrants,
+			forkedTongueLevelUpPick,
+			selectedScholarSkill,
+			selectedSpellbookSpells,
+			selectedSpellMasterySpells,
+			selectedSignatureSpells,
+			selectedArtificerPlanDecisions,
+			selectedKnownSpells,
+			selectedKnownCantrips,
+			selectedPreparedSpells,
+			selectedPreparedCantrips,
+			stagedSpellSwap,
+			newFeatures: currentFeatures,
+			hpMethod,
+		});
+		const reviewHost = e_({tag: "div", clazz: "charsheet__levelup-review"});
+		footer.prepend(reviewHost);
+		const finish = footer.querySelector(".ve-btn-primary");
+		this._bindLevelReview({draft, reviewHost, getSelections, body: main, updateHp});
+
+		const missing = (id, message, selector = null) => {
+			JqueryUtil.doToast({type: "warning", content: e_({tag: "span", txt: message})});
+			const section = accordions[id]?.el;
+			if (!section) return;
+			section.classList.add("expanded");
+			updateActiveSummary(id);
+			section.scrollIntoView({block: "nearest"});
+			CharacterSheetModal.focusFirst(section, {preferSelector: selector});
+		};
 		footer.querySelector(".ve-btn-default").addEventListener("click", () => doClose(false));
-		footer.querySelector(".ve-btn-primary").addEventListener("click", async () => {
+		finish.addEventListener("click", async () => {
+			if (draft.busy || draft.closed || draft.committed) return;
+			if (!draft.context.isCurrent()) {
+				JqueryUtil.doToast({type: "warning", content: "The character changed. Reopen Level Up."});
+				return;
+			}
 			// ========== VALIDATION ==========
 			const selectedPlanById = new Map((selectedArtificerPlanDecisions || []).map(decision => [decision.opportunityId, decision.selection]));
 			const missingRequiredPlan = artificerPlanOpportunities.find(opportunity =>
 				opportunity.required && !selectedPlanById.get(opportunity.opportunityId),
 			);
 			if (missingRequiredPlan) {
-				JqueryUtil.doToast({type: "warning", content: "Choose every required Replicate Magic Item plan before leveling up."});
-				accordions["artificer-plans"]?.el.classList.add("expanded");
-				accordions["artificer-plans"]?.el.scrollIntoView({behavior: "smooth"});
-				return;
+				return missing("artificer-plans", "Choose every required Replicate Magic Item plan before leveling up.");
 			}
 			if (needsSubclass && !selectedSubclass) {
-				JqueryUtil.doToast({type: "warning", content: "Please select a subclass."});
-				const el = accordions.subclass.el;
-				el.classList.add("expanded");
-				el.scrollIntoView({behavior: "smooth"});
-				return;
+				return missing("subclass", "Please select a subclass.");
 			}
 
 			const choiceSubclass = selectedSubclass || fullClassSubclassData;
@@ -1404,57 +1485,35 @@ class CharacterSheetLevelUp {
 					JqueryUtil.doToast({type: "warning", content: "This subclass is missing its choice options."});
 					return;
 				}
-				JqueryUtil.doToast({type: "warning", content: `Choose ${prompt?.title || "a subclass path"} in the Subclass section before finishing.`});
-				return;
+				return missing("subclass", `Choose ${prompt?.title || "a subclass path"} in the Subclass section before finishing.`, ".charsheet__levelup-named-subclass-choice select");
 			}
 
 			if (hasAsi) {
 				const totalAsi = Object.values(asiChoices).reduce((/** @type {*} */ sum, /** @type {*} */ v) => sum + v, 0);
 				if (isBothAsiAndFeat) {
 					if (totalAsi !== 2) {
-						JqueryUtil.doToast({type: "warning", content: "Please allocate all ability score points (2 total)."});
-						const el = accordions.asi.el;
-						el.classList.add("expanded");
-						el.scrollIntoView({behavior: "smooth"});
-						return;
+						return missing("asi", "Please allocate all ability score points (2 total).", ".asi-plus");
 					}
 					if (!selectedFeat) {
-						JqueryUtil.doToast({type: "warning", content: "Please select a feat (Thelemar: ASI + Feat at level 4)."});
-						const el = accordions.asi.el;
-						el.classList.add("expanded");
-						el.scrollIntoView({behavior: "smooth"});
-						return;
+						return missing("asi", "Please select a feat (Thelemar: ASI + Feat at level 4).", "#asi-feats-container input");
 					}
 				} else if (isEpicBoonLevel && !selectedFeat) {
-					JqueryUtil.doToast({type: "warning", content: "Please select an Epic Boon or another feat whose prerequisites you meet."});
-					const el = accordions.asi.el;
-					el.classList.add("expanded");
-					el.scrollIntoView({behavior: "smooth"});
-					return;
+					return missing("asi", "Please select an Epic Boon or another feat whose prerequisites you meet.", "#asi-feats-container input");
+				} else if (!selectedFeat && main.querySelector("[name=asi-type][value=feat]:checked")) {
+					return missing("asi", "Please select a feat.", "#asi-feats-container input");
 				} else if (!selectedFeat && totalAsi !== 2) {
-					JqueryUtil.doToast({type: "warning", content: "Please allocate all ability score points or select a feat."});
-					const el = accordions.asi.el;
-					el.classList.add("expanded");
-					el.scrollIntoView({behavior: "smooth"});
-					return;
+					return missing("asi", "Please allocate all ability score points or select a feat.", ".asi-plus");
 				}
 			}
 			if (selectedFeat && !CharacterSheetClassUtils.isFeatChoiceSpecComplete(selectedFeat, null, {state: this._state, page: this._page})) {
-				JqueryUtil.doToast({type: "warning", content: `Please complete all choices for ${selectedFeat.name}.`});
-				const el = accordions.asi.el;
-				el.classList.add("expanded");
-				el.scrollIntoView({behavior: "smooth"});
-				return;
+				return missing("asi", `Please complete all choices for ${selectedFeat.name}.`, ".charsheet__levelup-feat-choices :is(input,button,select)");
 			}
 
 			for (const gain of optionalFeatureGains) {
 				const featureKey = gain.featureTypes.join("_");
 				const selected = selectedOptionalFeatures[featureKey] || [];
 				if (selected.length < gain.newCount) {
-					JqueryUtil.doToast({type: "warning", content: `Please select ${gain.newCount} ${gain.name}.`});
-					accordions.optfeatures?.el.classList.add("expanded");
-					accordions.optfeatures?.el.scrollIntoView({behavior: "smooth"});
-					return;
+					return missing("optfeatures", `Please select ${gain.newCount} ${gain.name}.`);
 				}
 			}
 
@@ -1487,10 +1546,7 @@ class CharacterSheetLevelUp {
 
 				const requiredCount = Math.min(optGroup.count, availableCount);
 				if (requiredCount > 0 && selected.length < requiredCount) {
-					JqueryUtil.doToast({type: "warning", content: `Please select ${requiredCount} option(s) for ${optGroup.featureName}.`});
-					accordions.featoptions?.el.classList.add("expanded");
-					accordions.featoptions?.el.scrollIntoView({behavior: "smooth"});
-					return;
+					return missing("featoptions", `Please select ${requiredCount} option(s) for ${optGroup.featureName}.`);
 				}
 			}
 
@@ -1500,35 +1556,23 @@ class CharacterSheetLevelUp {
 
 				const selected = selectedExpertise[grant.featureName] || [];
 				if (selected.length < grant.count) {
-					JqueryUtil.doToast({type: "warning", content: `Please select ${grant.count} skill(s) for expertise.`});
-					accordions.expertise?.el.classList.add("expanded");
-					accordions.expertise?.el.scrollIntoView({behavior: "smooth"});
-					return;
+					return missing("expertise", `Please select ${grant.count} skill(s) for expertise.`);
 				}
 			}
 
 			for (const grant of languageGrants) {
 				const selected = selectedLanguages[grant.featureName] || [];
 				if (selected.length < grant.count) {
-					JqueryUtil.doToast({type: "warning", content: `Please select ${grant.count} language(s).`});
-					accordions.languages?.el.classList.add("expanded");
-					accordions.languages?.el.scrollIntoView({behavior: "smooth"});
-					return;
+					return missing("languages", `Please select ${grant.count} language(s).`);
 				}
 			}
 
 			if (forkedTongueGrant.count > 0 && !forkedTongueLevelUpPick) {
-				JqueryUtil.doToast({type: "warning", content: "Please choose a language for Forked Tongue."});
-				accordions.forkedTongue?.el.classList.add("expanded");
-				accordions.forkedTongue?.el.scrollIntoView({behavior: "smooth"});
-				return;
+				return missing("forkedTongue", "Please choose a language for Forked Tongue.");
 			}
 
 			if (needsScholarChoice && !selectedScholarSkill) {
-				JqueryUtil.doToast({type: "warning", content: "Please select a skill for Scholar expertise."});
-				accordions.scholar?.el.classList.add("expanded");
-				accordions.scholar?.el.scrollIntoView({behavior: "smooth"});
-				return;
+				return missing("scholar", "Please select a skill for Scholar expertise.");
 			}
 
 			// Spell selections are intentionally optional at level-up: whatever the
@@ -1543,12 +1587,8 @@ class CharacterSheetLevelUp {
 			if (!progressionValidation.valid) {
 				const detail = progressionValidation.missing
 					.map(m => `• ${m.optName}: ${m.slot}`)
-					.join("<br>");
-				JqueryUtil.doToast({
-					type: "warning",
-					content: `Some optional features still need a feat selection:<br>${detail}`,
-				});
-				return;
+					.join(" ");
+				return missing("optfeatures", `Some optional features still need a feat selection: ${detail}`);
 			}
 
 			// Class-level featProgression picks (Fighting Style, …): same gate, reusing the
@@ -1558,60 +1598,19 @@ class CharacterSheetLevelUp {
 				if (!classProgValidation.valid) {
 					const detail = classProgValidation.missing
 						.map(m => `• ${m.optName}: ${m.slot}`)
-						.join("<br>");
-					JqueryUtil.doToast({
-						type: "warning",
-						content: `Please finish your feat selection:<br>${detail}`,
-					});
-					accordions.classfeats?.el.classList.add("expanded");
-					accordions.classfeats?.el.scrollIntoView({behavior: "smooth"});
-					return;
+						.join(" ");
+					return missing("classfeats", `Please finish your feat selection: ${detail}`);
 				}
 			}
 			if (isWizard && newLevel === 18 && (selectedSpellMasterySpells.length !== 2 || new Set(selectedSpellMasterySpells.map(s => s.level)).size !== 2)) {
-				JqueryUtil.doToast({type: "warning", content: "Choose one level 1 and one level 2 spell for Spell Mastery."});
-				accordions.spellmastery?.el.classList.add("expanded");
-				return;
+				return missing("spellmastery", "Choose one level 1 and one level 2 spell for Spell Mastery.");
 			}
 			if (isWizard && newLevel === 20 && (selectedSignatureSpells.length !== 2 || new Set(selectedSignatureSpells.map(s => `${s.name}|${s.source}`)).size !== 2)) {
-				JqueryUtil.doToast({type: "warning", content: "Choose two different level 3 Signature Spells."});
-				accordions.signaturespells?.el.classList.add("expanded");
-				return;
+				return missing("signaturespells", "Choose two different level 3 Signature Spells.");
 			}
 
 			// ========== APPLY LEVEL UP ==========
-			await this._applyLevelUp({
-				classEntry,
-				newLevel,
-				asiChoices,
-				selectedFeat,
-				selectedSubclass,
-				selectedSubclassChoice,
-				selectedOptionalFeatures,
-				selectedCombatTraditions,
-				selectedWeaponMasteries,
-				selectedFeatureOptions,
-				selectedClassFeatProgression,
-				selectedExpertise,
-				selectedLanguages,
-				languageGrants,
-				forkedTongueLevelUpPick,
-				selectedScholarSkill,
-				selectedSpellbookSpells,
-				selectedSpellMasterySpells,
-				selectedSignatureSpells,
-				selectedArtificerPlanDecisions,
-				selectedKnownSpells,
-				selectedKnownCantrips,
-				selectedPreparedSpells,
-				selectedPreparedCantrips,
-				stagedSpellSwap,
-				newFeatures: currentFeatures,
-				hpMethod,
-				classData,
-			});
-
-			doClose(true);
+			await this._pSubmitLevel({draft, body: wizard, finish, doClose, getSelections});
 		});
 	}
 
@@ -2303,7 +2302,8 @@ class CharacterSheetLevelUp {
 
 				const epicList = e_({outer: `<div class="charsheet__levelup-feats-list" style="max-height: 200px; overflow-y: auto;"></div>`});
 
-				epicBoons.forEach((/** @type {*} */ boon) => {
+				epicBoons.forEach((/** @type {*} */ entry) => {
+					const boon = {...entry};
 					// Ability bonus description
 					let abilityHint = "";
 					if (boon.ability?.length) {
@@ -2395,10 +2395,11 @@ class CharacterSheetLevelUp {
 				&& f.name.toLowerCase().includes(filter.toLowerCase()),
 			).slice(0, 50);
 
-			filteredFeats.forEach((/** @type {*} */ feat) => {
+			filteredFeats.forEach((/** @type {*} */ entry) => {
+				const isSelected = _currentSelectedFeat?.name === entry.name && _currentSelectedFeat?.source === entry.source;
+				const feat = isSelected ? _currentSelectedFeat : {...entry};
 				const choices = getFeatChoices(feat);
 				const hasChoices = choices.skills || choices.languages || choices.ability || choices.tools || choices.expertise || choices.spells || choices.optionalFeatures?.length;
-				const isSelected = _currentSelectedFeat?.name === feat.name && _currentSelectedFeat?.source === feat.source;
 
 				const featEl = e_({outer: `<div class="charsheet__levelup-feat-option${isSelected ? " selected" : ""}" data-feat="${feat.name}"></div>`});
 				featEl.insertAdjacentHTML("beforeend", `<input type="radio" name="feat-choice" value="${feat.name}"${isSelected ? " checked" : ""}>`);
@@ -2943,7 +2944,8 @@ class CharacterSheetLevelUp {
 			featureName: isCantrip ? "Feat Cantrip" : "Feat Spell",
 		};
 
-		await this._page._spells.showFilteredSpellPicker(choice, onSelect);
+		await this._page._spells.showFilteredSpellPicker(choice, onSelect, {state: this._state});
+		this._scheduleFeatReview?.();
 	}
 
 	/**
@@ -3611,6 +3613,9 @@ class CharacterSheetLevelUp {
 					: c
 			))
 			: liveClasses;
+		if (levelContext?.isMulticlass) {
+			ctxClasses.push({name: levelContext.className, source: levelContext.classSource, level: 1});
+		}
 		const ctxTotalLevel = levelContext
 			? (this._state.getTotalLevel() || 0) + 1
 			: this._state.getTotalLevel();
@@ -3840,7 +3845,7 @@ class CharacterSheetLevelUp {
 					</div>
 				`});
 
-				const filteredFeats = CharacterSheetClassUtils.filterFeatsByCategory(allFeats, pick.category)
+				const filteredFeats = CharacterSheetClassUtils.filterFeatsByCategory(allFeats, pick.category, {isClassGrant: !!opt._isClassFeatProgression})
 					.filter((/** @type {*} */ f) => !knownFeatNames.has(`${f.name}|${f.source}`.toLowerCase()))
 					.sort((/** @type {*} */ a, /** @type {*} */ b) => a.name.localeCompare(b.name));
 
@@ -4641,9 +4646,254 @@ class CharacterSheetLevelUp {
 		return section;
 	}
 
-	/** @param {*} arg */
+	_getHpTerms (state, hitDie, die) {
+		const con = state.getAbilityMod("con");
+		const modifier = `${con < 0 ? "−" : "+"} ${Math.abs(con)} CON`;
+		return {
+			average: Math.ceil(hitDie / 2) + 1 + con,
+			formula: `1d${hitDie}${die == null ? "" : ` (${die})`} ${modifier}`,
+		};
+	}
 
-	async _applyLevelUp ({classEntry, newLevel, asiChoices, selectedFeat, selectedSubclass, selectedSubclassChoice, selectedOptionalFeatures, selectedCombatTraditions, selectedWeaponMasteries, selectedFeatureOptions, selectedClassFeatProgression, selectedExpertise, selectedLanguages, languageGrants, forkedTongueLevelUpPick, selectedScholarSkill, selectedSpellbookSpells, selectedSpellMasterySpells, selectedSignatureSpells, selectedArtificerPlanDecisions, selectedKnownSpells, selectedKnownCantrips, selectedPreparedSpells, selectedPreparedCantrips, stagedSpellSwap, newFeatures, hpMethod, classData}) {
+	_bindLevelReview ({draft, reviewHost, getSelections, body, updateHp = null}) {
+		draft.getKey = () => {
+			const {classData, ...selections} = getSelections() || {};
+			return JSON.stringify([classData?.name, classData?.source, selections, this._selectedFeatureSkillChoices]);
+		};
+		draft.display = ({candidate, review}) => {
+			const expanded = !!reviewHost.querySelector("details")?.open;
+			reviewHost.replaceChildren(CharacterSheetProgressionReview.render({review, expanded}));
+			updateHp?.(candidate);
+		};
+		let lastKey;
+		let queued = false;
+		draft.scheduleReview = () => {
+			if (queued || draft.busy || draft.closed) return;
+			queued = true;
+			queueMicrotask(() => {
+				queued = false;
+				if (draft.busy || draft.closed) return;
+				try {
+					const key = draft.getKey();
+					if (key === lastKey) return;
+					lastKey = key;
+					draft.prepared = null;
+					const choices = getSelections();
+					if (!choices) {
+						reviewHost.replaceChildren();
+						return;
+					}
+					if (choices.asiChoices && Object.values(choices.asiChoices).reduce((a, b) => a + b, 0) === 1) {
+						reviewHost.textContent = "Choose the remaining ability point to update the preview.";
+						return;
+					}
+					const candidate = this._buildLevelUpCandidate(choices, draft);
+					candidate.reconcileFeatureCompanionGrants?.({reason: "levelUpPreview"});
+					draft.display(this._reviewLevelUp(candidate, choices, draft));
+				} catch (error) {
+					reviewHost.textContent = `Could not preview changes. ${error.message}`;
+				}
+			});
+		};
+		// Nested feat pickers can finish outside the wizard body.
+		this._scheduleFeatReview = draft.scheduleReview;
+		body.addEventListener("click", draft.scheduleReview);
+		body.addEventListener("change", draft.scheduleReview);
+		draft.scheduleReview();
+	}
+
+	async _pSubmitLevel ({draft, body, finish, doClose, getSelections, beforeApply = null}) {
+		if (finish.disabled || draft.busy || draft.closed || draft.committed) return;
+		body.inert = finish.disabled = true;
+		try {
+			if (beforeApply && !await beforeApply()) return;
+			await this._applyLevelUp(getSelections(), draft);
+		} catch (error) {
+			if (!draft.closed) {
+				const message = draft.committed ? `Level saved. Reload to refresh the sheet. ${error.message}` : error.message;
+				JqueryUtil.doToast({type: draft.committed ? "warning" : "danger", content: e_({tag: "span", txt: message})});
+			}
+		} finally {
+			if (!draft.closed && draft.committed) doClose(true);
+			else if (!draft.closed) {
+				body.inert = finish.disabled = false;
+				finish.focus();
+			}
+		}
+	}
+
+	_buildLevelUpCandidate ({classData, classEntry, ...choices}, {context}) {
+		const state = context ? this._page.createCharacterCandidate(context) : this._state.createDetachedCopy();
+		const awards = new CharacterSheetLevelUp(this._page, {state});
+		awards._selectedFeatureSkillChoices = this._selectedFeatureSkillChoices || {};
+		if (choices.isMulticlass) {
+			if (state.getTotalLevel() >= 20 || state.getClasses().some(cls => cls.name === classData.name)) {
+				throw new Error("This class is no longer available. Reopen Add Class.");
+			}
+			const nextLevel = state.getTotalLevel() + 1;
+			if (state.getLevelHistory().some(row => Number(row.level) === nextLevel)) {
+				throw new Error("A recorded level would be replaced. Check the level history before adding a class.");
+			}
+			awards._awardMulticlass({selectedClass: classData, ...MiscUtil.copyFast(choices)});
+			const added = state.getClasses().at(-1);
+			if (state.getTotalLevel() !== nextLevel || added?.name !== classData.name || added.source !== classData.source || added.level !== 1) {
+				throw new Error("The class could not be added at level 1. Review the character's classes.");
+			}
+			return state;
+		}
+		const target = state.getClasses().find(cls => cls.name === classEntry.name && cls.source === classEntry.source);
+		if (!target || target.level + 1 !== choices.newLevel || state.getTotalLevel() >= 20) {
+			throw new Error("This level is no longer available. Reopen Level Up.");
+		}
+		// The award helpers attach choices and stable IDs. Never stamp the picker or catalog.
+		awards._awardLevelUp({...MiscUtil.copyFast(choices), classData, classEntry: target});
+		return state;
+	}
+
+	_reviewLevelUp (candidate, {classData, hpMethod, isMulticlass}, {context, hpRollDie}) {
+		const rolling = hpMethod === "roll";
+		if (rolling && hpRollDie != null && !candidate.updateLevelChoice(candidate.getTotalLevel(), {hpRoll: hpRollDie})) {
+			throw new Error("Could not record the HP roll. Reopen Level Up.");
+		}
+		// Sync can backfill missing rows. Use the same ledger for HP here and after reload.
+		const inferred = candidate.isLegacyCharacter();
+		const afterManifest = globalThis.CharacterSheetProgression.syncCanonicalDecisions({page: this._page, state: candidate});
+		if (candidate.getClassLevel("Fighter")) candidate.ensureFighterFeatureUses();
+		candidate.recalculateHp({syncCurrent: true});
+		const {legacyFallback: fallback} = candidate.getHpBreakdown();
+		const before = context?.state || this._state;
+		const review = CharacterSheetProgressionReview.compare({before, after: candidate, afterManifest});
+		const {average, formula} = this._getHpTerms(candidate, CharacterSheetClassUtils.getClassHitDie(classData), hpRollDie);
+		let hp = review.changes.find(row => row.kind === "hp");
+		if (rolling && hpRollDie == null && !fallback) {
+			// The temporary average used by State is not the player's roll.
+			review.changes = review.changes.filter(row => row !== hp);
+			hp = {kind: "hp", summary: `${formula} on Finish, then full HP`, detail: "Roll once. Retrying this save keeps the same die."};
+			review.changes.unshift(hp);
+		} else if (hp) {
+			const method = rolling ? formula : `${average >= 0 ? "+" : ""}${average} average`;
+			hp.summary += fallback ? " (average: incomplete history)" : " (full HP)";
+			hp.detail = fallback
+				? `${method}. ${rolling ? "The roll is recorded, but " : ""}HP uses averages because level history is incomplete.`
+				: `${method} for this level. Full HP includes changes to earlier levels. This is not a rest.`;
+		}
+		if (hp && inferred && !fallback) hp.detail += " Missing earlier levels use class order and average gains. Previous rolls are unknown.";
+		review.changes.sort((a, b) => Number(b.kind === "hp") - Number(a.kind === "hp"));
+		if (isMulticlass) {
+			const added = candidate.getClasses().at(-1);
+			const subclass = added.subclass ? ` · ${added.subclass.name} [${added.subclass.source}]` : "";
+			review.changes.unshift({
+				kind: "class",
+				summary: `Add ${added.name} [${added.source}] level 1${subclass}`,
+				detail: `Character level ${before.getTotalLevel()} → ${candidate.getTotalLevel()}. Your starting class stays the same.`,
+			});
+			const grants = candidate.getLevelHistory().find(row => row.level === candidate.getTotalLevel()).choices.multiclassProficiencies;
+			const armor = grants.armor.filter(name => !before.hasArmorProficiency(name));
+			const weapons = grants.weapons.filter(name => !before.hasWeaponProficiency(name));
+			for (const name of [...armor, ...weapons]) {
+				review.changes.push({kind: "proficiency", summary: `Gain ${name} proficiency`, detail: `${added.name} [${added.source}] level 1`});
+			}
+		}
+		review.losses = review.changes.filter(row => row.loss);
+		return {candidate, review, fallback};
+	}
+
+	/** Resolve newly granted choices on a detached actor. A deferred pick stays in its queue. */
+	static async pResolveLevelChoices ({page, state, isCurrent, stopOnCancel = false, isHeadless = false, reason = "levelUpFinalization"}) {
+		let cancelled = false;
+		const opts = {
+			state,
+			isCurrent: () => !cancelled && isCurrent(),
+			onCancel: stopOnCancel ? () => { cancelled = true; } : null,
+		};
+		if (!opts.isCurrent()) return false;
+		// A subfeature can grant another feature choice or a filtered spell pick.
+		if (state.hasPendingFeatureChoices()) {
+			if (page.processPendingFeatureChoices) await page.processPendingFeatureChoices(opts);
+			else if (!isHeadless) throw new Error("The feature picker is unavailable. Reload the sheet before leveling up.");
+			if (!opts.isCurrent()) return false;
+		}
+		if (state.hasPendingSpellChoices() || state.getPendingScribingPicks()) {
+			if (page._spells?.processPendingSpellChoices) await page._spells.processPendingSpellChoices(opts);
+			else if (!isHeadless) throw new Error("The spell picker is unavailable. Reload the sheet before leveling up.");
+			if (!opts.isCurrent()) return false;
+		}
+		await page.reconcileFeatureCompanionGrants?.({...opts, reason, allowPrompt: true});
+		return opts.isCurrent();
+	}
+
+	async _applyLevelUp (choices, /** @type {*} */ draft = {context: this._page.getCharacterCommitContext?.()}) {
+		if (draft.busy || draft.closed || draft.committed) return false;
+		const action = choices.isMulticlass ? "Add Class" : "Level Up";
+		const {context} = draft;
+		if (!context && (this._page.getCharacterCommitContext || this._page._pReadCharacterRoster)) throw new Error("Reload the sheet before leveling up.");
+		const key = draft.getKey?.();
+		const isCurrent = () => !draft.closed && !draft.committed && (!context || context.isCurrent()) && draft.getKey?.() === key;
+		const check = () => {
+			if (!isCurrent()) throw new Error(`The character or choices changed. Reopen ${action}.`);
+		};
+		draft.busy = true;
+		try {
+			check();
+			if (!draft.prepared || draft.prepared.key !== key) {
+				const state = this._buildLevelUpCandidate(choices, draft);
+				const ready = await CharacterSheetLevelUp.pResolveLevelChoices({
+					page: this._page, state, isCurrent, stopOnCancel: !!context && choices.isMulticlass, isHeadless: !context,
+				});
+				check();
+				if (!ready) return false;
+				if (choices.hpMethod === "roll") draft.hpRollDie ??= RollerUtil.randomise(CharacterSheetClassUtils.getClassHitDie(choices.classData));
+				draft.prepared = {key, ...this._reviewLevelUp(state, choices, draft)};
+				draft.display?.(draft.prepared);
+			}
+
+			const {candidate, review} = draft.prepared;
+			if (review.losses.length && !await CharacterSheetProgressionReview.pConfirm({review, action})) return false;
+			check();
+			if (!context) {
+				// Legacy headless award callers have a void callback, not a saved Page.
+				// Never report a verified commit or present a success banner for them.
+				if (await this._page.saveCharacter(candidate) === false) throw new Error(`${action} was not saved.`);
+				this._state.publishCharacterCandidate(candidate);
+				return;
+			}
+			const result = await this._page.pCommitCharacterCandidate({context, candidate, isCurrent});
+			if (result?.committed !== true) throw new Error(`${action} was not saved. Try again.`);
+			draft.committed = true;
+			this._presentLevelUp(result, choices, draft);
+			return true;
+		} finally {
+			draft.busy = false;
+		}
+	}
+
+	_presentLevelUp (result, {classEntry, newLevel, hpMethod, classData, isMulticlass}, {hpRollDie, prepared}) {
+		let warning = result.warning;
+		try {
+			if (result.published && result.after.isCurrent()) {
+				this._page.renderCharacter();
+				if (hpMethod === "roll") {
+					const sides = CharacterSheetClassUtils.getClassHitDie(classData);
+					const {formula} = this._getHpTerms(prepared.candidate, sides, hpRollDie);
+					this._page.showDiceResult({
+						title: prepared.fallback ? "HP roll recorded (average used)" : "HP Roll",
+						total: Math.max(1, hpRollDie + prepared.candidate.getAbilityMod("con")),
+						subtitle: formula,
+					});
+					this._page.pAnimateDamageDice?.([{sides, values: [hpRollDie]}])?.catch(error => {
+						JqueryUtil.doToast({type: "warning", content: e_({tag: "span", txt: `Level saved. HP animation failed: ${error.message}`})});
+					});
+				}
+			} else warning ||= "Level saved, but the character changed. Check the original character before continuing.";
+		} catch (error) {
+			warning = `${warning || "Level saved."} Could not refresh the sheet: ${error.message}. Reload the character.`;
+		}
+		if (warning) JqueryUtil.doToast({type: "warning", content: e_({tag: "span", txt: warning}), isAutoHide: false});
+		else if (isMulticlass) JqueryUtil.doToast({type: "success", content: e_({tag: "span", txt: `Added ${classData.name} to your character!`})});
+		else JqueryUtil.doToast({type: "success", content: `Leveled up to ${classEntry.name} ${newLevel}!`});
+	}
+
+	_awardLevelUp ({classEntry, newLevel, asiChoices, selectedFeat, selectedSubclass, selectedSubclassChoice, selectedOptionalFeatures, selectedCombatTraditions, selectedWeaponMasteries, selectedFeatureOptions, selectedClassFeatProgression, selectedExpertise, selectedLanguages, languageGrants, forkedTongueLevelUpPick, selectedScholarSkill, selectedSpellbookSpells, selectedSpellMasterySpells, selectedSignatureSpells, selectedArtificerPlanDecisions, selectedKnownSpells, selectedKnownCantrips, selectedPreparedSpells, selectedPreparedCantrips, stagedSpellSwap, newFeatures, classData}) {
 		const prevCombatTraditions = this._state.getCombatTraditions?.() || [];
 		const prevWeaponMasteries = this._state.getWeaponMasteries?.() || [];
 
@@ -4783,7 +5033,6 @@ class CharacterSheetLevelUp {
 				const featToAdd = getSelectedFeatForAcquisition();
 				const featAdded = this._state.addFeat(featToAdd, {allSpells: this._page.getSpells(), skipAdditionalSpellChoices: CharacterSheetClassUtils.hasCollectedInlineSpellChoices(featToAdd)});
 				if (featAdded) CharacterSheetClassUtils.applyFeatBonuses(this._state, featToAdd);
-				await this._processFeatSpellChoices();
 			}
 		} else if (selectedFeat) {
 			// Normal rules: Feat chosen instead of ASI
@@ -4799,8 +5048,6 @@ class CharacterSheetLevelUp {
 			const featAdded = this._state.addFeat(featToAdd, {allSpells: this._page.getSpells(), skipAdditionalSpellChoices: CharacterSheetClassUtils.hasCollectedInlineSpellChoices(featToAdd)});
 			// Apply feat bonuses only on a fresh add (applyFeatBonuses writes BASE non-idempotently)
 			if (featAdded) CharacterSheetClassUtils.applyFeatBonuses(this._state, featToAdd);
-			// Process pending spell choices from the feat
-			await this._processFeatSpellChoices();
 		} else if (asiChoices) {
 			asiDecision = applyAsi();
 		}
@@ -4817,62 +5064,7 @@ class CharacterSheetLevelUp {
 			this._state.setWeaponMasteries([...selectedWeaponMasteries]);
 		}
 
-		// Apply selected optional features (invocations, metamagic, maneuvers, etc.)
-		if (selectedOptionalFeatures) {
-			for (const [featureKey, opts] of Object.entries(selectedOptionalFeatures)) {
-				// featureKey is like "EI" or "MM" or "CTM:1_CTM:2_..." - the feature types joined
-				const featureTypes = featureKey.split("_");
-				for (const opt of opts) {
-					if (opt._replaces?.name) {
-						this._state.removeFeature(opt._replaces.name, opt._replaces.source);
-					}
-					// Use the original feature's featureType if available (e.g., ["CTM:1AM", "CTM:2AM"])
-					// This preserves the full type info including tradition codes
-					const originalTypes = opt.featureType || featureTypes;
-
-					// Bug 8: ensure a stable id is on the opt before adding the feature.
-					// `buildFeatureStateObject` spreads `...outFeature`, so a caller-set
-					// `id` survives. `addFeature` then preserves it (its own spread runs
-					// after the auto-uid). The id is later used as the cascade-link key
-					// for any feat granted via this opt's featProgression.
-					if (!opt.id) opt.id = CryptUtil.uid();
-
-					this._state.addFeature(CharacterSheetClassUtils.buildFeatureStateObject(opt, {
-						className: classEntry.name,
-						classSource: classEntry.source,
-						level: newLevel,
-						featureType: "Optional Feature",
-						optionalFeatureTypes: originalTypes,
-					}));
-
-					// Bug 8: cascade-add any feats granted by this optional feature
-					// (e.g. "Lessons of the First Ones" → an Origin Feat the player just picked).
-					if (Array.isArray(opt._progressionFeats) && opt._progressionFeats.length) {
-						for (const slot of opt._progressionFeats) {
-							if (!slot || !slot.feat) continue;
-							const grantedFeat = slot.feat;
-							if (grantedFeat._featChoices?.optionalFeatures?.length) {
-								grantedFeat.choices = {
-									...grantedFeat._featChoices,
-									optionalFeaturePicks: grantedFeat._featChoices.optionalFeatures.flatMap((/** @type {*} */ group) => group.picks || []),
-								};
-							} else if (grantedFeat._featChoices) {
-								grantedFeat.choices = {...grantedFeat._featChoices};
-							}
-							const added = this._state.addFeat(grantedFeat, {
-								allSpells: this._page.getSpells(),
-								skipAdditionalSpellChoices: CharacterSheetClassUtils.hasCollectedInlineSpellChoices(grantedFeat),
-								linkedToOptFeature: {id: opt.id, name: opt.name, source: opt.source},
-							});
-							if (added) {
-								CharacterSheetClassUtils.applyFeatBonuses(this._state, grantedFeat);
-								await this._processFeatSpellChoices();
-							}
-						}
-					}
-				}
-			}
-		}
+		this._awardOptionalFeatures(selectedOptionalFeatures, classEntry, newLevel);
 
 		// Apply class-level featProgression feat picks (Fighting Style, …). Each synthetic
 		// opt carries the chosen feat(s) on `_progressionFeats[]`; add them as real feats and
@@ -4901,10 +5093,7 @@ class CharacterSheetLevelUp {
 							progressionName: slot.progressionName || opt.name,
 						},
 					});
-					if (added) {
-						CharacterSheetClassUtils.applyFeatBonuses(this._state, grantedFeat);
-						await this._processFeatSpellChoices();
-					}
+					if (added) CharacterSheetClassUtils.applyFeatBonuses(this._state, grantedFeat);
 				}
 			}
 		}
@@ -5084,23 +5273,6 @@ class CharacterSheetLevelUp {
 			this._state.addForkedTongueSwappableLanguage(forkedTongueLevelUpPick);
 		}
 
-		// Roll HP if requested. The bare die roll is captured for the history entry below;
-		// max/current HP are NOT mutated here — _calculateMaxHp will consume the stored roll
-		// (with live CON mod and any feat hpPerLevel) at the end of this method.
-		let hpRollDie = null;
-		const hitDie = CharacterSheetClassUtils.getClassHitDie(classData);
-		const conMod = this._state.getAbilityMod("con");
-
-		if (hpMethod === "roll") {
-			hpRollDie = RollerUtil.randomise(hitDie);
-			void this._page.pAnimateDamageDice?.([{sides: hitDie, values: [hpRollDie]}]);
-			this._page.showDiceResult({
-				title: "HP Roll",
-				total: Math.max(1, hpRollDie + conMod),
-				subtitle: `1d${hitDie} (${hpRollDie}) + ${conMod} CON`,
-			});
-		}
-
 		// Add new features to character. The shared helper filters placeholders and
 		// repeated names while preserving source-qualified level upgrades.
 		const existingClassFeatureNames = this._state.getFeatures()
@@ -5180,29 +5352,7 @@ class CharacterSheetLevelUp {
 			historyEntry.choices.subclassChoice = CharacterSheetClassUtils.normalizeSubclassChoice(selectedSubclassChoice);
 		}
 
-		// Record optional features (invocations, metamagic, etc.)
-		if (selectedOptionalFeatures && Object.keys(selectedOptionalFeatures).length > 0) {
-			/** @type {*[]} */ const optFeatures = [];
-			/** @type {*[]} */ const optFeatureReplay = [];
-			Object.entries(selectedOptionalFeatures).forEach(([key, opts]) => {
-				opts.forEach((/** @type {*} */ opt) => {
-					optFeatures.push({
-						name: opt.name,
-						source: opt.source,
-						type: key, // e.g., "EI", "MM"
-						...(opt._replaces ? {_replaces: {...opt._replaces}} : {}),
-					});
-					optFeatureReplay.push(CharacterSheetClassUtils.buildHistoryFeatureSnapshot(opt, {
-						type: key,
-					}));
-				});
-			});
-			if (optFeatures.length > 0) {
-				historyEntry.choices.optionalFeatures = optFeatures;
-				historyEntry.choices.replayData = historyEntry.choices.replayData || {};
-				historyEntry.choices.replayData.optionalFeatures = optFeatureReplay;
-			}
-		}
+		this._recordOptionalFeatures(historyEntry, selectedOptionalFeatures);
 
 		// Record feature options (fighting styles, specialties, etc.)
 		if (selectedFeatureOptions && Object.keys(selectedFeatureOptions).length > 0) {
@@ -5350,11 +5500,6 @@ class CharacterSheetLevelUp {
 			historyEntry.choices.weaponMasteries = [...nextWeaponMasteries];
 		}
 
-		// Record HP roll (bare die value, no conMod). Only persisted in "roll" mode and only above L1
-		// (L1 always uses max hit die per RAW; _calculateMaxHp ignores hpRoll at the first level).
-		if (hpRollDie != null && totalLevel > 1) {
-			historyEntry.choices.hpRoll = hpRollDie;
-		}
 		if (selectedSpellMasterySpells?.length) {
 			historyEntry.choices.spellMasterySpells = selectedSpellMasterySpells.map(spell => ({name: spell.name, source: spell.source, level: spell.level}));
 		}
@@ -5371,7 +5516,58 @@ class CharacterSheetLevelUp {
 		// Record the history entry
 		if (asiDecision) historyEntry.decisions = [...(historyEntry.decisions || []), asiDecision];
 		this._state.recordLevelChoice(historyEntry);
+		this._finalizeLevelFeatures(newFeatures);
+	}
 
+	_awardOptionalFeatures (selectedOptionalFeatures, classEntry, newLevel) {
+		for (const [featureKey, opts] of Object.entries(selectedOptionalFeatures || {})) {
+			for (const opt of opts) {
+				if (opt._replaces?.name) this._state.removeFeature(opt._replaces.name, opt._replaces.source);
+				// The feature and any feat it grants need the same stable acquisition ID.
+				if (!opt.id) opt.id = CryptUtil.uid();
+				this._state.addFeature(CharacterSheetClassUtils.buildFeatureStateObject(opt, {
+					className: classEntry.name,
+					classSource: classEntry.source,
+					level: newLevel,
+					featureType: "Optional Feature",
+					optionalFeatureTypes: opt.featureType || featureKey.split("_"),
+				}));
+				for (const slot of opt._progressionFeats || []) {
+					const grantedFeat = slot?.feat;
+					if (!grantedFeat) continue;
+					if (grantedFeat._featChoices?.optionalFeatures?.length) {
+						grantedFeat.choices = {
+							...grantedFeat._featChoices,
+							optionalFeaturePicks: grantedFeat._featChoices.optionalFeatures.flatMap(group => group.picks || []),
+						};
+					} else if (grantedFeat._featChoices) grantedFeat.choices = {...grantedFeat._featChoices};
+					const added = this._state.addFeat(grantedFeat, {
+						allSpells: this._page.getSpells(),
+						skipAdditionalSpellChoices: CharacterSheetClassUtils.hasCollectedInlineSpellChoices(grantedFeat),
+						linkedToOptFeature: {id: opt.id, name: opt.name, source: opt.source},
+					});
+					if (added) CharacterSheetClassUtils.applyFeatBonuses(this._state, grantedFeat);
+				}
+			}
+		}
+	}
+
+	_recordOptionalFeatures ({choices}, selectedOptionalFeatures) {
+		const picks = [];
+		const replay = [];
+		for (const [type, opts] of Object.entries(selectedOptionalFeatures || {})) {
+			for (const opt of opts) {
+				picks.push({name: opt.name, source: opt.source, type, ...(opt._replaces ? {_replaces: {...opt._replaces}} : {})});
+				replay.push(CharacterSheetClassUtils.buildHistoryFeatureSnapshot(opt, {type}));
+			}
+		}
+		if (!picks.length) return;
+		choices.optionalFeatures = picks;
+		choices.replayData ||= {};
+		choices.replayData.optionalFeatures = replay;
+	}
+
+	_finalizeLevelFeatures (newFeatures) {
 		// Expand any refSubclassFeature wrapper gained at this level before passive effects and
 		// pending choices are finalized. The catalogs live on the page, while a fresh state
 		// created by Builder/spawn does not necessarily inherit them.
@@ -5390,48 +5586,25 @@ class CharacterSheetLevelUp {
 		// do; it must run BEFORE `recalculateHp` so any `hpBonus` effects are reflected.
 		this._state.applyClassFeatureEffects();
 
-		// Recalculate HP from history + live CON + customModifiers (Toughness/race hpPerLevel) and sync current = max.
-		// Mirrors the multiclass branch and the builder's _finishCharacter so feat/ASI/race side-effects are reflected.
-		this._state.recalculateHp({syncCurrent: true});
-
-		// Bug #18: surface feature choices queued while adding this level's features
-		// (e.g. Moloch's Blessing skill pick from Hellspeaker L3). addFeature →
-		// _processFeatureChoices enqueues them during the newFeatures loop above; the
-		// earlier _processFeatSpellChoices calls ran before that loop, so without this
-		// flush the choice would slip to the *next* level-up. Drain it now so it appears
-		// at the level it is gained.
-		//
-		// Subclass features whose prose choices the generic FeatureChoiceParser does not
-		// recognise (fixed-list skill proficiency + bonus off-list cantrip, e.g. Moon
-		// Bard "Primal Lore") are seeded here into the same pending-choice queue so they
-		// are resolved by the drain below in every flow.
-		const seedAllSpells = typeof this._page.getFilteredSpellData === "function" ? this._page.getFilteredSpellData() : [];
-		CharacterSheetClassUtils.seedSubclassFeatureChoices(this._state, newFeatures, {allSpells: seedAllSpells || []});
-
-		await this._processFeatSpellChoices();
-		if (this._page.reconcileFeatureCompanionGrants) {
-			await this._page.reconcileFeatureCompanionGrants({
-				state: this._state,
-				reason: "levelUpFinalization",
-				allowPrompt: true,
-			});
-		}
-
-		// Save and re-render
-		globalThis.CharacterSheetProgression?.syncCanonicalDecisions?.({
-			page: this._page,
-			state: this._state,
-		});
-		await this._page.saveCharacter();
-		this._page.renderCharacter();
-
-		JqueryUtil.doToast({type: "success", content: `Leveled up to ${classEntry.name} ${newLevel}!`});
+		// Seed before draining once, including choices from the last feature awarded.
+		const allSpells = typeof this._page.getFilteredSpellData === "function" ? this._page.getFilteredSpellData({state: this._state}) : [];
+		CharacterSheetClassUtils.seedSubclassFeatureChoices(this._state, newFeatures, {allSpells});
 	}
 
 	/**
 	 * Add multiclass to character
 	 */
 	async showMulticlass () {
+		const context = this._page.getCharacterCommitContext();
+		if (!context.isCurrent() || !context.state.getClasses().length) {
+			JqueryUtil.doToast({type: "warning", content: "Open a character with a starting class before adding another class."});
+			return;
+		}
+		const wizard = new CharacterSheetLevelUp(this._page, {state: this._page.createCharacterCandidate(context)});
+		await wizard._showMulticlassSelector({context});
+	}
+
+	async _showMulticlassSelector (draft) {
 		const currentClasses = this._state.getClasses();
 
 		// Restrict to allowed sources, then collapse same-named variants (e.g. XPHB Druid vs
@@ -5470,44 +5643,26 @@ class CharacterSheetLevelUp {
 			});
 		};
 
-		// Check if character meets prerequisites for a class
-		// Must have 13+ in new class's primary ability AND current class(es) primary abilities
+		// Use the historical rule checker for explicit thresholds, otherwise the existing primary-ability policy.
 		const checkPrerequisites = (/** @type {*} */ newClassData) => {
-			/** @type {*} */ const result = {met: true, failedAbilities: [], warnings: []};
-
-			// Check new class requirements
-			const newClassAbilities = getPrimaryAbility(newClassData);
-			if (newClassAbilities) {
-				for (const abilityOptions of newClassAbilities) {
-					// For "or" choices, need at least one to meet 13
-					const meetsRequirement = abilityOptions.some((/** @type {*} */ abl) => this._state.getAbilityScore(abl) >= 13);
-					if (!meetsRequirement) {
-						result.met = false;
-						const abilityNames = abilityOptions.map((/** @type {*} */ a) => Parser.attAbvToFull(a)).join(" or ");
-						result.failedAbilities.push(`${newClassData.name} requires ${abilityNames} 13+`);
-					}
+			// The preferred variant for a new class need not be the one already owned.
+			const owned = currentClasses.map(cls => this._page.getClasses().find(c => c.name === cls.name && c.source === cls.source));
+			const failedAbilities = globalThis.CharacterSheetProgression._getMulticlassRequirementIssues({
+				classData: newClassData,
+				additionalClassData: owned,
+				state: this._state,
+				characterLevel: totalLevel + 1,
+				classLevel: 1,
+			});
+			for (const cls of [newClassData, ...owned.filter(Boolean)]) {
+				if (cls.multiclassing?.requirements) continue;
+				for (const abilityOptions of getPrimaryAbility(cls) || []) {
+					if (abilityOptions.some(abl => this._state.getAbilityScore(abl) >= 13)) continue;
+					const abilityNames = abilityOptions.map(a => Parser.attAbvToFull(a)).join(" or ");
+					failedAbilities.push(`${cls.name} requires ${abilityNames} 13+`);
 				}
 			}
-
-			// Check current class(es) requirements
-			for (const currentCls of currentClasses) {
-				const currentClassData = classes.find((/** @type {*} */ c) => c.name === currentCls.name);
-				if (currentClassData) {
-					const currentAbilities = getPrimaryAbility(currentClassData);
-					if (currentAbilities) {
-						for (const abilityOptions of currentAbilities) {
-							const meetsRequirement = abilityOptions.some((/** @type {*} */ abl) => this._state.getAbilityScore(abl) >= 13);
-							if (!meetsRequirement) {
-								result.met = false;
-								const abilityNames = abilityOptions.map((/** @type {*} */ a) => Parser.attAbvToFull(a)).join(" or ");
-								result.failedAbilities.push(`${currentCls.name} requires ${abilityNames} 13+`);
-							}
-						}
-					}
-				}
-			}
-
-			return result;
+			return {met: !failedAbilities.length, failedAbilities};
 		};
 
 		// Format prerequisite display for a class
@@ -5532,9 +5687,17 @@ class CharacterSheetLevelUp {
 			title: "📚 Add New Class (Multiclass)",
 			isMinHeight0: true,
 			isWidth100: true,
+			cbClose: () => { draft.closed = true; },
 		});
+		if (!draft.context.isCurrent()) {
+			doClose(false);
+			JqueryUtil.doToast({type: "warning", content: "The character changed. Reopen Add Class."});
+			return;
+		}
 
 		/** @type {*} */ let selectedClass = null;
+		let plan;
+		let overrideFor;
 		/** @type {*} */ let updateConfirmButton = null; // Will be assigned after button is created
 
 		const search = e_({outer: `<input type="text" class="ve-form-control charsheet__modal-search" placeholder="🔍 Search classes...">`});
@@ -5599,22 +5762,34 @@ class CharacterSheetLevelUp {
 				`;
 
 				item.addEventListener("click", () => {
+					if (draft.closed || mainContent.inert) return;
+					let prereqCheck;
+					try {
+						prereqCheck = checkPrerequisites(cls);
+						plan = this._getMulticlassPlan(cls);
+					} catch (error) {
+						selectedClass = plan = null;
+						selectionDisplay.style.display = "none";
+						updateConfirmButton(null, null);
+						JqueryUtil.doToast({type: "danger", content: e_({tag: "span", txt: `Could not load ${cls.name} choices. ${error.message}`})});
+						return;
+					}
 					list.querySelectorAll(".charsheet__levelup-option").forEach((/** @type {*} */ el) => el.classList.remove("selected"));
 					list.querySelectorAll("input[type='radio']").forEach((/** @type {*} */ el) => el.checked = false);
 					item.classList.add("selected");
 					item.querySelector("input[type='radio']").checked = true;
 					selectedClass = cls;
+					overrideFor = null;
 
 					// Update selection display
 					selectionDisplay.querySelector(".charsheet__multiclass-selection-name").textContent = cls.name;
 
 					// Check and display prerequisite status
-					const prereqCheck = checkPrerequisites(cls);
 					const prereqStatus = selectionDisplay.querySelector(".charsheet__multiclass-prereq-status");
 					if (prereqCheck.met) {
 						prereqStatus.innerHTML = `<span class="text-success">✅ Prerequisites met</span>`;
 					} else {
-						prereqStatus.innerHTML = `<span class="text-danger">❌ ${prereqCheck.failedAbilities.join("; ")}</span>`;
+						prereqStatus.replaceChildren(e_({tag: "span", clazz: "text-danger", txt: `❌ ${prereqCheck.failedAbilities.join("; ")}`}));
 					}
 					selectionDisplay.style.display = "";
 
@@ -5649,6 +5824,11 @@ class CharacterSheetLevelUp {
 		const btnCancel = e_({outer: `<button class="ve-btn ve-btn-default">Cancel</button>`});
 		btnCancel.addEventListener("click", () => doClose(false));
 		const btnConfirm = e_({outer: `<button class="ve-btn ve-btn-primary" disabled><span class="btn-text">Select a Class</span></button>`});
+		const reviewHost = e_({tag: "div", clazz: "charsheet__levelup-review"});
+		const getSelections = () => !plan || plan.hasChoices ? null : {
+			isMulticlass: true, classData: selectedClass, features: plan.features,
+		};
+		this._bindLevelReview({draft, reviewHost, getSelections, body: mainContent});
 
 		/** @type {*} */ let currentPrereqCheck = null;
 
@@ -5672,36 +5852,41 @@ class CharacterSheetLevelUp {
 			}
 		};
 
-		btnConfirm.addEventListener("click", async () => {
-			if (!selectedClass) return;
-
-			// Warn if prerequisites not met
-			if (currentPrereqCheck && !currentPrereqCheck.met) {
-				const failedList = currentPrereqCheck.failedAbilities.map((/** @type {*} */ a) => `<li>${a}</li>`).join("");
+		const beforeApply = async () => {
+			const selected = selectedClass;
+			const check = () => {
+				if (!draft.context.isCurrent() || selected !== selectedClass) throw new Error("The character or selection changed. Reopen Add Class.");
+			};
+			check();
+			if (!currentPrereqCheck.met && overrideFor !== selected) {
+				const failedList = currentPrereqCheck.failedAbilities.map(a => `<li>${CharacterSheetClassUtils.escapeHtml(a)}</li>`).join("");
 				const confirmAnyway = await InputUiUtil.pGetUserBoolean({
 					title: "Multiclass Prerequisites Not Met",
 					htmlDescription: `<p>Your character does not meet the multiclass prerequisites:</p>
 						<ul>${failedList}</ul>
-						<p>The rules require 13+ in the primary ability of both your current class(es) and the new class.</p>
 						<p>Add this class anyway?</p>`,
 					textYes: "Add Anyway",
 					textNo: "Cancel",
 				});
-				if (!confirmAnyway) return;
+				if (confirmAnyway !== true || draft.closed) return false;
+				check();
+				overrideFor = selected;
 			}
 
-			// Close class selection modal
-			doClose(true);
-
-			// Check for level 1 choices (optional features, feature options)
-			const hasLevel1Choices = await this._showMulticlassChoices(selectedClass);
-
-			// If choices modal was cancelled, don't add the class
-			if (hasLevel1Choices === false) {
-				JqueryUtil.doToast({type: "info", content: "Multiclass cancelled."});
+			if (!plan.hasChoices) return true;
+			await doClose(true);
+			try {
+				await this._showMulticlassChoices(selected, plan, {context: draft.context});
+			} catch (error) {
+				JqueryUtil.doToast({type: "danger", content: e_({tag: "span", txt: `Could not open ${selected.name} choices. Reopen Add Class. ${error.message}`})});
 			}
-		});
+			return false;
+		};
+		btnConfirm.addEventListener("click", () => this._pSubmitLevel({
+			draft, body: mainContent, finish: btnConfirm, doClose, getSelections, beforeApply,
+		}));
 
+		modalInner.append(reviewHost);
 		modalInner.append(ee`<div class="ve-flex-v-center ve-flex-h-right mt-3">
 			${btnCancel}
 			${btnConfirm}
@@ -5743,11 +5928,7 @@ class CharacterSheetLevelUp {
 		return {availableSkills, effectiveCount: Math.min(requestedCount, availableSkills.length)};
 	}
 
-	/**
-	 * Show level 1 choices for multiclassing (Fighting Style, etc.)
-	 * Returns true if class was added, false if cancelled
-	 */
-	async _showMulticlassChoices (/** @type {*} */ selectedClass) {
+	_getMulticlassPlan (selectedClass) {
 		// Get level 1 features
 		const features = CharacterSheetClassUtils.getLevelFeatures(selectedClass, 1, undefined, this._page.getClassFeatures(), this._page.getSubclassFeatures());
 
@@ -5766,7 +5947,9 @@ class CharacterSheetLevelUp {
 			"Ranger": {count: 1, from: ["animal handling", "athletics", "insight", "investigation", "nature", "perception", "stealth", "survival"]},
 			"Rogue": {count: 1, from: ["acrobatics", "athletics", "deception", "insight", "intimidation", "investigation", "perception", "performance", "persuasion", "sleight of hand", "stealth"]},
 		};
-		const skillGrant = (/** @type {*} */ (multiclassSkillGrants))[selectedClass.name];
+		const skillGrant = selectedClass.multiclassing
+			? selectedClass.multiclassing.proficienciesGained?.skills?.[0]?.choose
+			: (/** @type {*} */ (multiclassSkillGrants))[selectedClass.name];
 		// Skills the character can still choose from this grant (already-known skills
 		// are filtered out via canonical normalization). `effectiveCount` is clamped to
 		// what actually remains so an all-known character is never forced to pick more
@@ -5781,26 +5964,14 @@ class CharacterSheetLevelUp {
 		const multiclassToolGrant = this._getMulticlassInstrumentGrant(selectedClass);
 		const hasToolChoices = !!multiclassToolGrant;
 
-		// Determine spell gains for multiclass level 1
+		// This is the size of the offer, not the casting model: some known casters
+		// also store their progression in preparedSpellsProgression.
 		const isWizardMulticlass = selectedClass.name === "Wizard";
-		const isKnownCasterMulticlass = !isWizardMulticlass && !selectedClass.preparedSpellsProgression && selectedClass.spellsKnownProgression;
-		const isPreparedCasterMulticlass = !isWizardMulticlass && !isKnownCasterMulticlass && !!selectedClass.preparedSpellsProgression;
-
-		let multiclassSpellGain = 0;
-		let multiclassCantripGain = 0;
-		const multiclassMaxSpellLevel = 1; // Multiclass level 1 always caps at 1st-level spells
-
-		if (isWizardMulticlass) {
-			multiclassSpellGain = 6; // PHB multiclass rule: 6 wizard spells
-			multiclassCantripGain = selectedClass.cantripProgression?.[0] || 3;
-		} else if (isKnownCasterMulticlass) {
-			multiclassSpellGain = selectedClass.spellsKnownProgression[0] || 0;
-			multiclassCantripGain = selectedClass.cantripProgression?.[0] || 0;
-		} else if (isPreparedCasterMulticlass) {
-			multiclassSpellGain = selectedClass.preparedSpellsProgression[0] || 0;
-			multiclassCantripGain = selectedClass.cantripProgression?.[0] || 0;
-		}
-
+		const progression = selectedClass.spellsKnownProgression || selectedClass.preparedSpellsProgression;
+		const multiclassSpellGain = isWizardMulticlass ? 6 : progression?.[0] || 0;
+		const multiclassCantripGain = isWizardMulticlass
+			? selectedClass.cantripProgression?.[0] || 3
+			: progression ? selectedClass.cantripProgression?.[0] || 0 : 0;
 		const hasSpellChoices = multiclassSpellGain > 0 || multiclassCantripGain > 0;
 
 		// Classes that gain their subclass at level 1 (2014 Cleric/Sorcerer/Warlock and
@@ -5808,18 +5979,33 @@ class CharacterSheetLevelUp {
 		// always-prepared spells (e.g. cleric domain spells) are granted on multiclass-in.
 		const needsSubclass = CharacterSheetClassUtils.levelGrantsSubclass(selectedClass, 1);
 
-		// If no choices needed, add the class directly
-		if (!optionalFeatureGains.length && !featureOptionGroups.length && !hasSkillChoices && !hasSpellChoices && !hasToolChoices && !needsSubclass) {
-			await this._applyMulticlass(selectedClass, features, {}, {}, [], [], [], []);
-			return true;
-		}
+		return {
+			hasChoices: !!(optionalFeatureGains.length || featureOptionGroups.length || hasSkillChoices || hasSpellChoices || hasToolChoices || needsSubclass),
+			features,
+			optionalFeatureGains,
+			featureOptionGroups,
+			needsSubclass,
+			skillGrant,
+			availableSkills,
+			skillChoiceCount,
+			hasSkillChoices,
+			multiclassToolGrant,
+			hasToolChoices,
+			isWizardMulticlass,
+			multiclassSpellGain,
+			multiclassCantripGain,
+			hasSpellChoices,
+		};
+	}
 
-		// Show choices modal
-		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
-			title: `${selectedClass.name} - Level 1 Choices`,
-			isMinHeight0: true,
-			isWidth100: true,
-		});
+	async _showMulticlassChoices (selectedClass, plan, draft) {
+		const {
+			features, optionalFeatureGains, featureOptionGroups, needsSubclass,
+			skillGrant, availableSkills, skillChoiceCount, hasSkillChoices, multiclassToolGrant, hasToolChoices,
+			isWizardMulticlass, multiclassSpellGain, multiclassCantripGain, hasSpellChoices,
+		} = plan;
+		const multiclassMaxSpellLevel = 1;
+		this._selectedClass = selectedClass;
 
 		/** @type {Object<string, *>} */ let selectedOptionalFeatures = {};
 		/** @type {Object<string, *>} */ let selectedFeatureOptions = {};
@@ -5863,7 +6049,7 @@ class CharacterSheetLevelUp {
 		`);
 
 		// Render subclass selection for classes that gain a subclass at level 1. Selecting
-		// a subclass drives the domain-spell grant: _applyMulticlass threads it into
+		// a subclass drives the domain-spell grant: _awardMulticlass threads it into
 		// addClass, whose applyClassFeatureEffects() → populateSubclassSpells() grants the
 		// subclass's always-prepared spells (level-gated). Reuses the level-up picker.
 		if (needsSubclass) {
@@ -5955,7 +6141,7 @@ class CharacterSheetLevelUp {
 		if (optionalFeatureGains.length) {
 			const optSection = this._renderOptionalFeaturesSelection(selectedClass, optionalFeatureGains, (/** @type {*} */ featureType, /** @type {*} */ featuresList) => {
 				selectedOptionalFeatures[featureType] = featuresList;
-			}, 1);
+			}, 1, {existingSelections: selectedOptionalFeatures, levelContext: {className: selectedClass.name, classSource: selectedClass.source, newClassLevel: 1, isMulticlass: true}});
 			content.append(optSection);
 		}
 
@@ -5975,7 +6161,7 @@ class CharacterSheetLevelUp {
 		// cantrip budget, preserving any already-picked spells/cantrips.
 		/** @type {(() => void)|null} */ let renderMcSpellPicker = null;
 		if (hasSpellChoices) {
-			const allSpells = this._page.getFilteredSpellData();
+			const allSpells = this._page.getFilteredSpellData({state: this._state});
 			const knownSpellIds = new Set([
 				...(this._state.getSpells?.() || []),
 				...(this._state.getCantripsKnown?.() || []),
@@ -6038,17 +6224,47 @@ class CharacterSheetLevelUp {
 			renderMcSpellPicker();
 		}
 
+		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
+			title: `${selectedClass.name} - Level 1 Choices`,
+			isMinHeight0: true,
+			isWidth100: true,
+			cbClose: () => { draft.closed = true; },
+		});
+		if (!draft.context.isCurrent()) {
+			doClose(false);
+			JqueryUtil.doToast({type: "warning", content: "The character changed. Reopen Add Class."});
+			return;
+		}
 		modalInner.append(content);
+		const getSelections = () => ({
+			isMulticlass: true,
+			classData: selectedClass,
+			features,
+			selectedOptionalFeatures,
+			selectedFeatureOptions,
+			selectedSkills,
+			selectedSpells: selectedMulticlassSpells,
+			selectedCantrips: selectedMulticlassCantrips,
+			selectedTools: selectedTools.filter(Boolean),
+			selectedSubclass: selectedMulticlassSubclass,
+		});
+		const reviewHost = e_({tag: "div", clazz: "charsheet__levelup-review"});
+		modalInner.append(reviewHost);
+		this._bindLevelReview({draft, reviewHost, getSelections, body: content});
 
 		// Footer buttons
 		const btnCancel = e_({outer: `<button class="ve-btn ve-btn-default">Cancel</button>`});
 		btnCancel.addEventListener("click", () => doClose(false));
 		const btnConfirm = e_({outer: `<button class="ve-btn ve-btn-primary">Confirm & Add ${selectedClass.name}</button>`});
+		const missing = (message, preferSelector) => {
+			JqueryUtil.doToast({type: "warning", content: e_({tag: "span", txt: message})});
+			CharacterSheetModal.focusFirst(content, {preferSelector});
+		};
 		btnConfirm.addEventListener("click", async () => {
+			if (draft.busy || draft.closed || draft.committed) return;
 			// Require a subclass selection when the class gains one at level 1.
 			if (needsSubclass && !selectedMulticlassSubclass) {
-				JqueryUtil.doToast({type: "warning", content: `Please select a ${(selectedClass.subclassTitle || "subclass").toLowerCase()}.`});
-				return;
+				return missing(`Please select a ${(selectedClass.subclassTitle || "subclass").toLowerCase()}.`, "[name=subclass-choice-wizard]");
 			}
 
 			// Validate optional features
@@ -6056,18 +6272,27 @@ class CharacterSheetLevelUp {
 				const featureKey = gain.featureTypes.join("_");
 				const selected = selectedOptionalFeatures[featureKey] || [];
 				if (selected.length < gain.newCount) {
-					JqueryUtil.doToast({type: "warning", content: `Please select ${gain.newCount} ${gain.name}.`});
-					return;
+					return missing(`Please select ${gain.newCount} ${gain.name}.`, ".charsheet__levelup-opt-list input:not(:disabled)");
 				}
 			}
+			const [missingFeat] = this._validateOptFeatureFeatProgressionPicks(selectedOptionalFeatures).missing;
+			if (missingFeat) return missing(`Please finish your feat selection: ${missingFeat.optName}: ${missingFeat.slot}.`, ".charsheet__levelup-opt-feat-progression select");
 
 			// Validate feature options
 			for (const optGroup of featureOptionGroups) {
 				const featureKey = `${optGroup.featureName}_${optGroup.featureSource || ""}`;
 				const selected = selectedFeatureOptions[featureKey] || [];
 				if (selected.length < optGroup.count) {
-					JqueryUtil.doToast({type: "warning", content: `Please select ${optGroup.count} option(s) for ${optGroup.featureName}.`});
-					return;
+					return missing(`Please select ${optGroup.count} option(s) for ${optGroup.featureName}.`, ".charsheet__levelup-feat-opt-list input");
+				}
+				for (const option of selected) {
+					const choice = this._parseFeatureSkillChoice(option);
+					if (!choice) continue;
+					const available = CharacterSheetClassUtils.resolveFeatureSkillChoiceOptions(choice, this._state);
+					const chosen = this._selectedFeatureSkillChoices[`${featureKey}__${option.name}__${option.ref || ""}`] || [];
+					if (chosen.length < Math.min(choice.count, available.length)) {
+						return missing(`Choose the remaining skills for ${option.name}.`, ".charsheet__levelup-feat-skill-sub-choice input");
+					}
 				}
 			}
 
@@ -6075,14 +6300,12 @@ class CharacterSheetLevelUp {
 			// all-known / underflow multiclass (no legal skills left) can still confirm
 			// instead of being stuck on an impossible requirement.
 			if (skillGrant && selectedSkills.length < skillChoiceCount) {
-				JqueryUtil.doToast({type: "warning", content: `Please select ${skillChoiceCount} skill proficienc${skillChoiceCount > 1 ? "ies" : "y"}.`});
-				return;
+				return missing(`Please select ${skillChoiceCount} skill proficienc${skillChoiceCount > 1 ? "ies" : "y"}.`, ".charsheet__skill-choice-item input");
 			}
 
 			// Validate musical-instrument selections.
-			if (hasToolChoices && selectedTools.filter(Boolean).length < multiclassToolGrant.count) {
-				JqueryUtil.doToast({type: "warning", content: `Please select ${multiclassToolGrant.count} musical instrument${multiclassToolGrant.count > 1 ? "s" : ""}.`});
-				return;
+			if (hasToolChoices && new Set(selectedTools.filter(Boolean)).size < multiclassToolGrant.count) {
+				return missing(`Please select ${multiclassToolGrant.count} musical instrument${multiclassToolGrant.count > 1 ? "s" : ""}.`, ".charsheet__tool-choice-list select");
 			}
 
 			// Spell/cantrip selections are intentionally optional, matching the
@@ -6091,34 +6314,32 @@ class CharacterSheetLevelUp {
 			// filled later from the Spells tab (the per-class card shows count/max
 			// room). We deliberately do not gate Confirm on under-filled spell pools.
 
-			// Apply multiclass with selections
-			await this._applyMulticlass(selectedClass, features, selectedOptionalFeatures, selectedFeatureOptions, selectedSkills, selectedMulticlassSpells, selectedMulticlassCantrips, selectedTools.filter(Boolean), selectedMulticlassSubclass);
-
-			doClose(true);
+			await this._pSubmitLevel({draft, body: content, finish: btnConfirm, doClose, getSelections});
 		});
 
 		modalInner.append(ee`<div class="ve-flex-v-center ve-flex-h-right mt-3">
 			${btnCancel}
 			${btnConfirm}
 		</div>`);
+	}
 
-		// Wait for modal to close and return result
-		return new Promise(resolve => {
-			const checkClosed = setInterval(() => {
-				if (!modalInner.offsetParent) {
-					clearInterval(checkClosed);
-					// Check if class was added by looking for it
-					const wasAdded = this._state.getClasses().some((/** @type {*} */ c) => c.name === selectedClass.name);
-					resolve(wasAdded);
-				}
-			}, 100);
+	/** Positional adapter for direct award callers. Both dialogs use the same named selections. */
+	async _applyMulticlass (/** @type {*} */ selectedClass, /** @type {*} */ features, /** @type {*} */ selectedOptionalFeatures, /** @type {*} */ selectedFeatureOptions, /** @type {*} */ selectedSkills = [], /** @type {*} */ selectedSpells = [], /** @type {*} */ selectedCantrips = [], /** @type {*} */ selectedTools = [], /** @type {*} */ selectedSubclass = null) {
+		return this._applyLevelUp({
+			isMulticlass: true,
+			classData: selectedClass,
+			features,
+			selectedOptionalFeatures,
+			selectedFeatureOptions,
+			selectedSkills,
+			selectedSpells,
+			selectedCantrips,
+			selectedTools,
+			selectedSubclass,
 		});
 	}
 
-	/**
-	 * Apply multiclass - add class, features, proficiencies, and selected optional features
-	 */
-	async _applyMulticlass (/** @type {*} */ selectedClass, /** @type {*} */ features, /** @type {*} */ selectedOptionalFeatures, /** @type {*} */ selectedFeatureOptions, /** @type {*} */ selectedSkills = [], /** @type {*} */ selectedSpells = [], /** @type {*} */ selectedCantrips = [], /** @type {*} */ selectedTools = [], /** @type {*} */ selectedSubclass = null) {
+	_awardMulticlass ({selectedClass, features, selectedOptionalFeatures = {}, selectedFeatureOptions = {}, selectedSkills = [], selectedSpells = [], selectedCantrips = [], selectedTools = [], selectedSubclass = null}) {
 		// Resolve the picked subclass to full data (incl. additionalSpells) for classes
 		// that gain their subclass at level 1. Passing additionalSpells into addClass lets
 		// applyClassFeatureEffects() → populateSubclassSpells() grant the subclass's
@@ -6166,18 +6387,7 @@ class CharacterSheetLevelUp {
 			}));
 		});
 
-		// Add selected optional features (Fighting Style, etc.)
-		for (const [featureKey, optFeatures] of Object.entries(selectedOptionalFeatures)) {
-			for (const optFeat of optFeatures) {
-				this._state.addFeature(CharacterSheetClassUtils.buildFeatureStateObject(optFeat, {
-					className: selectedClass.name,
-					classSource: selectedClass.source,
-					level: 1,
-					featureType: "Optional Feature",
-					optionalFeatureTypes: optFeat.featureType,
-				}));
-			}
-		}
+		this._awardOptionalFeatures(selectedOptionalFeatures, selectedClass, 1);
 
 		// Add selected feature options
 		for (const [featureKey, options] of Object.entries(selectedFeatureOptions)) {
@@ -6225,12 +6435,6 @@ class CharacterSheetLevelUp {
 			}
 		}
 
-		// Recalculate HP to include the new class level and sync current to max
-		this._state.recalculateHp({syncCurrent: true});
-
-		// Add hit die
-		CharacterSheetClassUtils.updateHitDice(this._state, selectedClass);
-
 		// Add proficiencies from multiclass (armor/weapons); capture grants for reversal on level removal
 		const grantedMulticlassProfs = this._applyMulticlassProficiencies(selectedClass);
 
@@ -6249,6 +6453,7 @@ class CharacterSheetLevelUp {
 			selectedTools.forEach((/** @type {*} */ tool) => {
 				if (!tool) return;
 				const toolName = (/** @type {*} */ (tool)).toTitleCase();
+				if (this._state.hasToolProficiency(toolName)) return;
 				this._state.addToolProficiency(toolName);
 				grantedMulticlassProfs.tools = grantedMulticlassProfs.tools || [];
 				grantedMulticlassProfs.tools.push(toolName);
@@ -6256,14 +6461,15 @@ class CharacterSheetLevelUp {
 		}
 
 		// Add selected spells from multiclass
-		const isPreparedCasterMulticlass = !!selectedClass.preparedSpellsProgression;
+		const isWizard = selectedClass.name === "Wizard";
+		const isPreparedCasterMulticlass = !isWizard && CharacterSheetClassUtils.getClassSpellcastingModel({classData: selectedClass}) === "prepared";
 		if (selectedSpells && selectedSpells.length) {
-			const isWizard = selectedClass.name === "Wizard";
 			selectedSpells.forEach((/** @type {*} */ spell) => {
 				this._state.addSpell(CharacterSheetClassUtils.buildSpellStateObject(spell, {
-					sourceFeature: isWizard ? "Wizard Spellbook" : (selectedClass.preparedSpellsProgression ? "Prepared Spells" : "Spells Known"),
+					sourceFeature: isWizard ? "Wizard Spellbook" : (isPreparedCasterMulticlass ? "Prepared Spells" : "Spells Known"),
 					sourceClass: selectedClass.name,
 					sourceClassSource: selectedClass.source,
+					prepared: isPreparedCasterMulticlass,
 					inSpellbook: isWizard,
 				}));
 			});
@@ -6300,11 +6506,7 @@ class CharacterSheetLevelUp {
 			complete: true,
 			timestamp: Date.now(),
 		};
-		const mcOptionalFeatures = [];
-		for (const optFeatures of Object.values(selectedOptionalFeatures)) {
-			for (const of_ of (/** @type {*} */ (optFeatures))) mcOptionalFeatures.push({name: of_.name, source: of_.source});
-		}
-		if (mcOptionalFeatures.length) mcHistory.choices.optionalFeatures = mcOptionalFeatures;
+		this._recordOptionalFeatures(mcHistory, selectedOptionalFeatures);
 		// Record the level-1 subclass pick so per-class removal / replay can reverse it.
 		if (resolvedSubclass) {
 			mcHistory.choices.subclass = {
@@ -6366,20 +6568,7 @@ class CharacterSheetLevelUp {
 		}
 		if (selectedCantrips?.length) mcHistory.choices.knownCantrips = toHistorySpells(selectedCantrips);
 		this._state.recordLevelChoice(mcHistory);
-
-		// Bug #18 (multiclass parity): drain feature choices queued while adding the
-		// multiclass-in features so a granted choice surfaces now rather than slipping
-		// to the next level-up.
-		await this._processFeatSpellChoices();
-
-		globalThis.CharacterSheetProgression?.syncCanonicalDecisions?.({
-			page: this._page,
-			state: this._state,
-		});
-		await this._page.saveCharacter();
-		this._page.renderCharacter();
-
-		JqueryUtil.doToast({type: "success", content: `Added ${selectedClass.name} to your character!`});
+		this._finalizeLevelFeatures(featuresToAdd);
 	}
 
 	/**
@@ -6403,7 +6592,7 @@ class CharacterSheetLevelUp {
 	/** @param {*} classData */
 
 	_applyMulticlassProficiencies (/** @type {*} */ classData) {
-		// Simplified multiclass proficiency grants
+		// Only legacy class records without a multiclassing block need the name fallback.
 		const multiclassProfs = {
 			"Barbarian": {armor: ["Shields"], weapons: ["Simple weapons", "Martial weapons"]},
 			"Bard": {armor: ["Light armor"], skills: 1},
@@ -6419,48 +6608,27 @@ class CharacterSheetLevelUp {
 			"Wizard": {},
 		};
 
-		const profs = (/** @type {*} */ (multiclassProfs))[classData.name] || {};
+		const profs = classData.multiclassing
+			? classData.multiclassing.proficienciesGained || {}
+			: (/** @type {*} */ (multiclassProfs))[classData.name] || {};
 
-		// Track exactly what we grant so the level-removal path can reverse it (recorded into the
-		// multiclass-in level's history as `choices.multiclassProficiencies`).
-		const granted = {armor: [], weapons: [], tools: []};
-
-		if (profs.armor) {
-			profs.armor.forEach((/** @type {*} */ a) => {
-				this._state.addArmorProficiency(a);
-				granted.armor.push(a);
-			});
-		}
-		if (profs.weapons) {
-			profs.weapons.forEach((/** @type {*} */ w) => {
-				this._state.addWeaponProficiency(w);
-				granted.weapons.push(w);
-			});
-		}
-		// Skills would need UI selection - skip for now
+		const labels = {light: "Light armor", medium: "Medium armor", heavy: "Heavy armor", shield: "Shields", simple: "Simple weapons", martial: "Martial weapons"};
+		const names = values => (values || [])
+			.map(value => typeof value === "string" ? value : value.proficiency || value.full)
+			.filter(Boolean)
+			.map(name => labels[name] || Renderer.stripTags(name));
+		const granted = {
+			armor: names(profs.armor),
+			weapons: names(profs.weapons),
+			// Tool reversal removes the canonical row, even if it predates this class.
+			tools: globalThis.CharacterSheetProgression._getToolGrant(profs.toolProficiencies).fixed
+				.filter(tool => !this._state.hasToolProficiency(tool))
+				.map(tool => tool.toTitleCase()),
+		};
+		granted.armor.forEach(name => this._state.addArmorProficiency(name));
+		granted.weapons.forEach(name => this._state.addWeaponProficiency(name));
+		granted.tools.forEach(name => this._state.addToolProficiency(name));
 		return granted;
-	}
-
-	/**
-	 * Process pending spell choices from a recently added feat
-	 */
-	async _processFeatSpellChoices () {
-		if (this._state.hasPendingSpellChoices()) {
-			// Give UI time to update before showing modal
-			await MiscUtil.pDelay(100);
-
-			if (this._page._spells) {
-				await this._page._spells.processPendingSpellChoices();
-			}
-		}
-
-		// Resolve prose "either A or B" feature choices (e.g. Arcane Archer Lore)
-		if (this._state.hasPendingFeatureChoices?.()) {
-			await MiscUtil.pDelay(100);
-			if (this._page.processPendingFeatureChoices) {
-				await this._page.processPendingFeatureChoices();
-			}
-		}
 	}
 }
 

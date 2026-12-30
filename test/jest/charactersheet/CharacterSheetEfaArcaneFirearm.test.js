@@ -194,7 +194,7 @@ describe("EFA Arcane Firearm exact-owner existing-item binding", () => {
 			getClassFeatures: () => [],
 			getSubclassFeatures: () => [],
 			getOptionalFeatures: () => [],
-			saveCharacter: jest.fn(async () => {}),
+			saveCharacter: jest.fn(async () => true),
 			renderCharacter: jest.fn(),
 		};
 		const engine = new CharacterSheetRespecEngine({page, state});

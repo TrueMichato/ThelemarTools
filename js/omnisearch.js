@@ -11,24 +11,6 @@ class OmnisearchUi {
 
 	static _TYPE_TIMEOUT_MS = 100; // auto-search after 100ms
 
-	static _IPT_SEARCH_SPECIAL_KEYS = new Set([
-		"Enter",
-		"ArrowUp",
-		"ArrowDown",
-		"PageUp",
-		"PageDown",
-		"Escape",
-
-		// region Unused, but ignored to prevent clearing current search
-		"Home",
-		"End",
-
-		"Shift",
-		"Meta",
-		"Control",
-		// endregion
-	]);
-
 	/* -------------------------------------------- */
 
 	static _RenderState = class {
@@ -49,7 +31,8 @@ class OmnisearchUi {
 			this.dispSearchOutput = dispSearchOutput;
 			this.wrpSearchOutput = wrpSearchOutput;
 
-			this.clickFirst = false;
+			this.typeTimer = null;
+			this.pGettingResults = null;
 			this.lastRender = null;
 		}
 	};
@@ -84,6 +67,7 @@ class OmnisearchUi {
 			mousedown: evt => {
 				evt.stopPropagation();
 				evt.preventDefault();
+				this._doCleanup({rdState});
 				iptSearch.vee.val("").vee.focus();
 			},
 		});
@@ -201,11 +185,11 @@ class OmnisearchUi {
 				switch (evt.key) {
 					case "Enter":
 						if (EventUtil.isCtrlMetaKey(evt)) {
+							this._doCleanup({rdState});
 							window.location = `${Renderer.get().baseUrl}${UrlUtil.PG_SEARCH}?q=${rdState.iptSearch.vee.val()}`;
 							break;
 						}
 
-						rdState.clickFirst = true;
 						this._handleClick_pSubmit({evt, rdState}).then(null);
 						break;
 					case "ArrowUp":
@@ -228,21 +212,21 @@ class OmnisearchUi {
 						break;
 					}
 					case "Escape":
+						this._doCleanup({rdState});
 						rdState.iptSearch.vee.val("");
 						rdState.iptSearch.blur();
 				}
 			});
 
-		let typeTimer;
+		const schedule = evt => {
+			// Invalidate immediately, not when the replacement debounce expires.
+			this._doCleanup({rdState});
+			if (evt.isComposing || !rdState.iptSearch.value.trim()) return;
+			rdState.typeTimer = setTimeout(() => this._handleClick_pSubmit({rdState}), this._TYPE_TIMEOUT_MS);
+		};
 		rdState.iptSearch
-			.vee.onKeyup((evt) => {
-				if (evt.key !== "Enter") rdState.clickFirst = false;
-				if (this._IPT_SEARCH_SPECIAL_KEYS.has(evt.key)) return;
-				clearTimeout(typeTimer);
-				typeTimer = setTimeout(() => this._handleClick_pSubmit({rdState}), this._TYPE_TIMEOUT_MS);
-			});
-		rdState.iptSearch
-			.vee.onKeydown(() => clearTimeout(typeTimer));
+			.vee.onn("input", schedule)
+			.vee.onn("compositionend", schedule);
 		rdState.iptSearch
 			.vee.onClick(evt => {
 				evt.stopPropagation();
@@ -309,7 +293,7 @@ class OmnisearchUi {
 
 	static async _handleClick_pSubmit ({evt, rdState}) {
 		if (evt) evt.stopPropagation();
-		await this._pDoSearch({rdState});
+		await this._pDoSearch({rdState, isClickFirst: evt?.key === "Enter"});
 		Renderer.hover.cleanTempWindows();
 	}
 
@@ -376,6 +360,8 @@ class OmnisearchUi {
 	}
 
 	static _doCleanup ({rdState}) {
+		clearTimeout(rdState.typeTimer);
+		rdState.pGettingResults = null;
 		rdState.lastRender = null;
 		rdState.wrpSearchOutput.vee.hide();
 	}
@@ -383,13 +369,24 @@ class OmnisearchUi {
 	/* -------------------------------------------- */
 
 	// region Search
-	static _P_GETTING_RESULTS = null;
-
-	static async _pDoSearch ({rdState}) {
-		const pGettingResults = this._P_GETTING_RESULTS = OmnisearchBacking.pGetResults(CleanUtil.getCleanString(rdState.iptSearch.vee.val()));
-		const results = await this._P_GETTING_RESULTS;
-		if (this._P_GETTING_RESULTS !== pGettingResults) return; // A later search has occurred
-		this._pDoSearch_renderLinks({rdState, results});
+	static async _pDoSearch ({rdState, isClickFirst = false}) {
+		clearTimeout(rdState.typeTimer);
+		const pending = rdState.pGettingResults = OmnisearchBacking.pGetResults(CleanUtil.getCleanString(rdState.iptSearch.vee.val()));
+		let results;
+		try {
+			results = await pending;
+		} catch (error) {
+			if (rdState.pGettingResults !== pending) return;
+			this._doCleanup({rdState});
+			JqueryUtil.doToast({type: "danger", content: "Could not load search results. Please try again."});
+			// eslint-disable-next-line no-console
+			console.error("Omnisearch failed:", error);
+			return;
+		}
+		if (rdState.pGettingResults !== pending) return;
+		rdState.pGettingResults = null;
+		const {rowMetas} = this._pDoSearch_renderLinks({rdState, results});
+		if (isClickFirst) rowMetas[0]?.lnk.click();
 	}
 
 	static _getBtnToggleFilter ({rdState, btnMeta}) {
@@ -472,10 +469,6 @@ class OmnisearchUi {
 		if (wrpPagination) rdState.wrpSearchResults.appendChild(wrpPagination);
 
 		rdState.wrpSearchOutput.vee.show();
-
-		if (rdState.clickFirst && rowMetas.length) {
-			rowMetas[0].lnk.click();
-		}
 
 		return {rowMetas, results, ixPage};
 	}

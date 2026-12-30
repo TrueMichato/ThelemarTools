@@ -5,8 +5,10 @@
  */
 
 import "./setup.js";
+import {jest} from "@jest/globals";
 import "../../../js/charactersheet/charactersheet-upgrades.js";
 import "../../../js/charactersheet/charactersheet-state.js";
+import "../../../js/charactersheet/charactersheet-inventory.js";
 
 const CharacterSheetState = globalThis.CharacterSheetState;
 const CharacterSheetUpgrades = globalThis.CharacterSheetUpgrades;
@@ -186,6 +188,47 @@ describe("Item Upgrades", () => {
 	// Gemstone Charge Tracking
 	// ==========================================================================
 	describe("Gemstone Charge Tracking", () => {
+		it("saves the clicked socket once and refuses a stale button after a same-name replacement", async () => {
+			state.addItem({name: "Longsword", source: "PHB", type: "M", weapon: true, charges: 5, chargesCurrent: 4});
+			const [{id}] = state.getItems();
+			const definition = {name: "Ember Strike", source: "TGTT", charges: 1, recharge: "dawn", upgradeType: ["GS:C"]};
+			state.socketGemstone(id, definition);
+			const [gem] = state.getSocketedGemstones(id);
+			const original = globalThis.document;
+			let click;
+			const saveCharacter = jest.fn(async () => true);
+			const refresh = jest.fn();
+			try {
+				globalThis.document = {
+					addEventListener (type, handler) { if (type === "click") click = handler; },
+					getElementById: () => null,
+					querySelector: () => null,
+					querySelectorAll: () => [],
+				};
+				const inv = new globalThis.CharacterSheetInventory({getState: () => state, saveCharacter, _refreshResourceDisplays: refresh});
+				inv._renderItemList = jest.fn();
+				const press = action => click({target: {closest: selector => {
+					if (selector === ".charsheet__item") return {dataset: {itemId: id}};
+					if (selector === `.charsheet__gem-${action}` || selector === "[data-gem-action]") return {dataset: {gemAction: action, gemInstanceId: gem.gemInstanceId, gemName: gem.name}};
+					return null;
+				}}});
+				await press("use-charge");
+				expect(gem.chargesCurrent).toBe(0);
+				expect(saveCharacter).toHaveBeenCalledTimes(1);
+				await press("restore-charge");
+				expect(gem).toMatchObject({chargesCurrent: 1, usedToday: false});
+				expect(state.getItemRaw(id).chargesCurrent).toBe(4);
+				expect(refresh).toHaveBeenCalledTimes(2);
+				state.unsocketGemstone(id, gem.name);
+				state.socketGemstone(id, definition);
+				await press("use-charge");
+				expect(state.getSocketedGemstones(id)[0].chargesCurrent).toBe(1);
+				expect(saveCharacter).toHaveBeenCalledTimes(2);
+			} finally {
+				globalThis.document = original;
+			}
+		});
+
 		it("should use a charge from a gemstone", () => {
 			state.addItem({name: "Longsword", source: "PHB", type: "M", weapon: true});
 			const itemId = state.getItems()[0].id;

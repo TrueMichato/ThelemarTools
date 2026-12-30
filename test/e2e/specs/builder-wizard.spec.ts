@@ -88,7 +88,8 @@ test.describe("Builder Wizard", () => {
 		await charSheet.goto();
 		await charSheet.switchToTab(charSheet.tabBuilder);
 
-		// Start on step 1
+		expect(await builder.getCurrentStep()).toBe(0);
+		expect(await builder.completeNameStep("Navigation control")).toBe(true);
 		let step = await builder.getCurrentStep();
 		expect(step).toBe(1);
 
@@ -193,7 +194,7 @@ test.describe("Builder Wizard - Edge Cases", () => {
 		await charSheet.goto();
 		await charSheet.switchToTab(charSheet.tabBuilder);
 
-		// Type in search to filter races
+		expect(await builder.completeNameStep("Race search control")).toBe(true);
 		await builder.raceSearchInput.fill("half");
 
 		// Should filter to show Half-Elf, Half-Orc, Halfling

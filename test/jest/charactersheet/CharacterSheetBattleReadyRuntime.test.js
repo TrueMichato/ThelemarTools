@@ -240,29 +240,33 @@ describe("Battle Ready shared ability resolution", () => {
 		});
 	});
 
-	it("uses the resolved Battle Ready ability for ability-scoped attack modifiers", async () => {
+	it.each(["Overview", "Combat"])("%s offers melee and Battle Ready INT choices, never STR or ranged, before cancellation", async route => {
 		const state = makeBattleSmithState({str: 16, dex: 10, int: 18});
 		const attack = makeAttack({...MAGIC_LONGSWORD, id: "battle-ready-scoped-attack"});
 		state.addAttack(attack);
 		const storedAttack = state.getAttacks().find(it => it.name === attack.name);
-		const aggregateModifiers = jest.spyOn(state, "aggregateModifiers")
-			.mockImplementation(() => ({
-				total: 0,
-				dice: [],
-				conditionalsAvailable: [{id: "cancel-roll"}],
-			}));
+		for (const type of ["attack:melee", "attack:melee:int", "attack:melee:str", "attack:ranged:int"]) {
+			state.addNamedModifier({type, name: type, conditional: "against the marked target", bonusDie: "1d4"});
+		}
+		const page = Object.assign(Object.create(CharacterSheetPage.prototype), {
+			_state: state,
+			_pPickConditionalModifiers: jest.fn(async () => ({cancelled: true})),
+			_rollD20: jest.fn(),
+			_showDiceResult: jest.fn(),
+		});
 		const combat = Object.create(CharacterSheetCombat.prototype);
 		combat._state = state;
-		combat._page = {
-			_pPickConditionalModifiers: async () => ({cancelled: true}),
-		};
-		combat._canRollAttackActionAttack = () => true;
-		combat._getAttackRollKind = () => ({isMelee: true});
-
-		await combat._rollAttack(storedAttack.id, null);
-
-		expect(aggregateModifiers).toHaveBeenCalledWith("attack:melee:int");
-		expect(aggregateModifiers).not.toHaveBeenCalledWith("attack:melee:str");
+		combat._page = page;
+		const before = structuredClone(state._data);
+		const random = jest.spyOn(pageRenderer.dice, "parseRandomise2");
+		if (route === "Overview") await page._rollAttack(storedAttack);
+		else await combat._rollAttack(storedAttack.id);
+		expect(page._pPickConditionalModifiers).toHaveBeenCalledTimes(1);
+		expect(page._pPickConditionalModifiers.mock.lastCall[0].conditionalsAvailable.map(row => row.name)).toEqual(["attack:melee", "attack:melee:int"]);
+		expect(page._rollD20).not.toHaveBeenCalled();
+		expect(random).not.toHaveBeenCalled();
+		expect(page._showDiceResult).not.toHaveBeenCalled();
+		expect(state._data).toEqual(before);
 	});
 
 	it("does not apply Strength-only Rage damage to an Intelligence Battle Ready attack", () => {
@@ -423,6 +427,7 @@ describe("Battle Ready attribution surfaces", () => {
 			expect.stringContaining("→ 10"),
 			expect.any(String),
 			expect.any(String),
+			expect.objectContaining({rollType: "ATTACK", explanation: expect.stringContaining("INT via Battle Ready +4")}),
 		);
 	});
 

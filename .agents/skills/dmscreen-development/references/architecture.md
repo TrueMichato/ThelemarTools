@@ -45,7 +45,7 @@ The panel saves nothing of its own. `getState()` returns the legacy `{settings, 
 }
 ```
 
-The page stores its own party under StorageUtil `PARTY_TRACKER_STORAGE` in the same compressed format; key list in [party-tracker.md](./party-tracker.md#serialization-keys).
+The page wraps those compressed fields in `{v: 1, revision, settings, characters}` under StorageUtil `PARTY_TRACKER_STORAGE`. Neither the legacy board nor the shared `partyRoster.v1` projection carries that revision. See [Party storage](./party-tracker.md#store-partytrackerstore).
 
 ## Journey Tracker State
 

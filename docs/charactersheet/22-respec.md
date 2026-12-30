@@ -8,16 +8,17 @@ New, worsened, or edited-still-invalid choices must be repaired first.
 
 ## Architecture
 
-Three layers divide discovery, mutation, and presentation:
+The workspace separates discovery, mutation, comparison and presentation:
 
 | Layer | File | Responsibility |
 |---|---|---|
 | Progression contract | `charactersheet-progression.js` | Builds the level-by-level decision manifest, assigns stable semantic keys, normalizes legacy history, validates selections, and projects decisions back to compatibility `choices`. |
-| Transaction engine | `charactersheet-respec-engine.js` | Clones the live state, owns the candidate manifest, validates the draft, computes the review summary, applies atomically, rolls back failed saves, and retains one undo snapshot. |
+| Transaction engine | `charactersheet-respec-engine.js` | Owns the candidate manifest, validates and reviews the draft, commits through Page, and retains one guarded Undo snapshot. |
+| Change review | `charactersheet-progression-review.js` | Compares mechanical results on detached states and presents the details and any loss confirmation. |
 | Workspace UI | `charactersheet-respec.js` | Renders the timeline and attention states, opens decision editors, performs candidate-only mechanics, and exposes Cancel, Review, Apply, and Undo. |
 
 The live `CharacterSheetState` is never used as the editing surface. Opening
-Respec creates a candidate from `state.toJson()`. All controls target that
+Respec copies the raw data into a detached State. All controls target that
 candidate until Apply succeeds. An untouched candidate refreshes if the live
 character changes before editing begins; a dirty candidate is never replaced
 silently.
@@ -99,6 +100,12 @@ cannot. Explicitly editing an unresolved choice makes it a blocker even if its
 final value happens to equal the original invalid value. Failed transactions
 restore this touched-choice tracking along with the candidate and ledger.
 
+Each fingerprint normalizes the complete option data once and sorts the
+detached options by their JSON keys. Option order is immaterial; duplicates
+and the order of arrays inside each option still count. The draft status and
+base card share one validation result for a single synchronous render. Later
+renders, Review and Apply recheck the draft, including changes made in place.
+
 For example, repairing one of three missing choices may leave two unchanged
 errors. Apply remains available, Review lists those errors separately from
 blockers, and Apply asks for explicit confirmation listing what will remain.
@@ -122,8 +129,8 @@ failures, even if present before editing. An uncertain targeted legacy ASI
 replacement is not grandfathered; unrelated changes do not require inventing
 its missing acquisition evidence.
 
-Apply/save rollback and one-step Undo restore the exact raw live snapshot, not
-only a migrated reload that could lose an unrelated resource. Failed graph and
+Apply never publishes an unconfirmed save. One-step Undo starts from the raw
+live snapshot, not a migrated reload that could lose an unrelated resource. Failed graph and
 background draft edits also restore their exact raw candidate data, including
 invalid duplicate evidence, rather than silently normalizing it during rejection.
 
@@ -706,17 +713,24 @@ specific ownership-repair item and blocks Apply rather than assigning that
 grant to the feat by guesswork. This does not yet generalize the dependency
 rules for other multi-family feat shapes.
 
+For an older save without a decision key on the feat, the first Respec
+draft can recover the link when a single level and a single feat match by
+name and source. Both choices must also have matching feat-ID ownership,
+recorded rank changes (0 to 1 and 1 to 2), and the corresponding current
+ranks. A resolved earlier class skill can establish the proficiency needed
+for Expertise before the ownership index has been built. Moving Expertise
+keeps that original proficiency. Cancel discards the recovered link; Apply
+saves it with the edit. Missing or conflicting evidence still blocks the edit.
+
 Changing a parent choice is a staged graph transaction: the candidate snapshot
 is captured, descendants are reversed/removed deepest-first, the parent
 mechanics are applied, the manifest is rediscovered, and only exact child
 identities which remain legal are retained. Any failure restores both the
 candidate state and the manifest snapshot.
 
-If saving Apply or Undo fails, the live character's exact pre-transaction
-data is restored. Reloading an older save can create migration fields and
-regenerate unrelated modifier IDs, so rollback also restores the original
-data snapshot after rebuilding state internals; the user can retry without a
-false concurrent-change conflict.
+If saving Apply or Undo fails before commit, the live character retains its
+original data object. Retry uses the staged choices rather than running the
+editor or its grant callbacks again.
 
 All legacy editors use the same engine-level candidate snapshot boundary. Their
 mechanics callback runs inside the staged mutation; no controller mutates the
@@ -744,13 +758,21 @@ pre-existing sparse-history array entry.
 ## Apply, Cancel, and Undo
 
 - **Cancel** discards the candidate without touching the live character.
-- **Review** lists staged decision/base changes and all blocking decisions.
-- **Apply** validates first, loads the candidate into the live state, persists it,
-  and rolls back the live snapshot if persistence fails. If another sheet tab
-  changed the live character after the draft opened, Apply refuses to overwrite
-  those newer changes.
+- **Review** lists mechanical effects, staged decisions, and remaining repairs.
+- **Apply** validates the reviewed draft and saves a detached candidate. A
+  changed draft, actor, load generation, saved row or recovery copy stops the
+  operation. A refused write leaves the choices staged for retry. If the save
+  succeeded but the sheet could not refresh, reload instead of applying again.
 - **Undo** restores the snapshot from immediately before the last successful
-  Apply. Starting another edit consumes that undo opportunity.
+  Apply, only while the same character still has the exact post-Apply state.
+  Damage, spending, edits, switching or reloading invalidate it. A new draft
+  hides Undo; discarding the draft can reveal the previous safe Undo again.
+  A failed write does not consume it. There is no persisted Undo history.
+
+If the sheet cannot verify the saved copy, or detects conflicting edits,
+export any unsaved live changes and reload before continuing. Autosave and
+unload recovery are paused for that actor so they cannot overwrite the other
+copy. A pending zero-HP decision must be resolved before committing.
 
 Re-selecting an unchanged skill is a clean no-op only when its canonical
 proficiency/expertise, decision ownership, resolved status, and receipt are all
@@ -763,12 +785,34 @@ candidate, Apply commits its reconciled runtime result atomically and Undo
 restores the pre-Apply summon. Candidate retirement never mutates the live
 character before Apply.
 
-Apply is disabled while any required decision is missing, invalid, or ambiguous,
-or while an optional decision contains an invalid/ambiguous selection.
+Apply is disabled for new or worsened errors, unresolved edits, structural
+blockers and an unavailable preview. Unchanged legacy issues may be carried
+forward as described under [Partial repairs and Apply](#partial-repairs-and-apply).
 Rows are indented by graph depth and expose resolved, deferred, missing,
 invalid, and ambiguous status. Review lists discovery/catalog diagnostics as
 well as decision errors; unsupported required shapes and missing non-class
 catalogs are blocking rather than silently dropped.
+
+### What changes
+
+Expand **What changes** below the toolbar to see the consequences of the
+staged edits. For example, if a Fighter trades Athletics for Perception but
+their background also grants Athletics, the review shows the retained source
+and skill bonus. When the final grant goes away, Apply lists the loss. If
+there are also unresolved legacy choices, the same dialog lists them. **Keep
+Reviewing** leaves the edits staged. Gains alone need no confirmation.
+
+The review compares effective skill ranks and modifiers, scores and recorded
+increases, HP, spell slots, known and prepared spells, features, feats,
+companions, tools, languages, dependent choices, use counts and once-per-turn
+records. A recorded +0 is not an unknown increase. A linked feature and its
+resource are one counter. Balances describe stored uses, not a guarantee that
+an action or spell is legal right now. Warnings and decision history still
+matter for effects without a measurable projection.
+
+The draft and the candidate prepared for saving are separate. The engine
+reuses the prepared candidate while the draft is unchanged. Reading **Review**
+does not rerun grant callbacks, spend resources, roll dice or write the sheet.
 
 ## Spell Decisions
 

@@ -3,6 +3,8 @@ import {BrewDoc} from "./utils-brew-models.js";
 import {SITE_STYLE__CLASSIC, SITE_STYLE__ONE} from "../consts.js";
 import {FontManager} from "../utils-font.js";
 import {BrewDocContentMigrator} from "./utils-brew-content-migrator.js";
+import {BrewLocalLoadNotice} from "./utils-brew-ui-local.js";
+import {BrewPublicCache} from "./utils-brew-public-cache.js";
 import {ManageBrewDiagnosticsUtil} from "./utils-brew-ui-manage-diagnostics.js";
 
 export class BrewUtil2Base {
@@ -37,10 +39,14 @@ export class BrewUtil2Base {
 
 	_cache_iteration = 0;
 	_cache_brewsProc = null;
+	_brewProcessing = "pending";
 	_cache_metas = null;
 	_cache_sourceStyles = null;
 	_cache_brews = null;
 	_cache_brewsLocal = null;
+	_localBrewEntries = null;
+	_pLocalBrewRetry = null;
+	_localBrewNotice = null;
 
 	_isDirty = false;
 
@@ -64,8 +70,28 @@ export class BrewUtil2Base {
 
 	_pActiveInit = null;
 
+	enablePublicBookCache () {
+		if (globalThis.IS_VTT || IS_DEPLOYED || !this._parent || !globalThis.window) return;
+		this._publicBooks = this._parent._publicBooks = new BrewPublicCache([this._parent, this]);
+	}
+
+	getPublicBookCacheStatus () { return this._publicBooks?.getStatus() ?? null; }
+	pClearPublicBookCache () { return this._publicBooks?.pClear(); }
+	rejectStagedBooks () { return this._publicBooks?.rejectStaged(); }
+
+	async pAcceptSheetCatalog (isUsable) {
+		if (!this._publicBooks?.isEnabled) return true;
+		if (!isUsable && this.rejectStagedBooks()) return false;
+		if (this.getPublicBookCacheStatus().source === "staged") {
+			for (const util of [this._parent, this]) await util._pGetBrewProcessed_pDoBlocklistExtension({cpyBrews: util._cache_brews});
+		}
+		this._publicBooks.onCatalogReady(isUsable);
+		return true;
+	}
+
 	pInit () {
 		this._pActiveInit ||= (async () => {
+			if (this._publicBooks) await this._publicBooks.pPrepare();
 			// region Ensure the local homebrew cache is hot, to allow us to fetch from it later in a sync manner.
 			//   This is necessary to replicate the "meta" caching done for non-local brew.
 			await this._pGetBrew_pGetLocalBrew();
@@ -161,8 +187,9 @@ export class BrewUtil2Base {
 
 		if (!errors.length) return;
 
-		errors.forEach(({message}) => JqueryUtil.doToast({type: "danger", content: message}));
-		setTimeout(() => { throw new Error(errors.map(({message, reason}) => [message, reason].join("\n")).join("\n\n")); });
+		// Missing decorative fonts don't make the book's rules unavailable.
+		// eslint-disable-next-line no-console
+		errors.forEach(({message, reason}) => console.warn(message, reason));
 	}
 
 	async _pInit_pDoShowReloadMessage () {
@@ -226,30 +253,47 @@ export class BrewUtil2Base {
 
 	/** Fetch the brew as though it has been loaded from site URL. */
 	async pGetBrewProcessed () {
-		if (this._cache_brewsProc) return this._cache_brewsProc; // Short-circuit if the cache is already available
+		if (this._cache_brewsProc && this._brewProcessing !== "pending") return this._cache_brewsProc;
 
 		try {
 			const lockToken = await this._LOCK.pLock();
-			if (this._cache_brewsProc) return this._cache_brewsProc;
+			if (this._cache_brewsProc && this._brewProcessing !== "pending") return this._cache_brewsProc;
 			await this._pGetBrewProcessed_({lockToken});
+			this._brewProcessing = "merged";
 		} catch (e) {
-			setTimeout(() => { throw e; });
+			this._brewProcessing = "failed";
+			if (this._localBrewEntries) this._localBrewNotice ||= BrewLocalLoadNotice.show(this);
+			if (!this._publicBooks) setTimeout(() => { throw e; });
+			// eslint-disable-next-line no-console
+			else console.warn("Could not combine books:", e);
 			this._cache_brewsProc ||= {};
 		} finally {
 			this._LOCK.unlock();
 		}
+		this._localBrewNotice?.render();
 		return this._cache_brewsProc;
 	}
 
 	async _pGetBrewProcessed_ ({lockToken}) {
-		// Deep copy up-front so everything downstream is free to mutate in place.
-		const cpyBrews = MiscUtil.copyFast([
+		const brews = [
 			...await this.pGetBrew({lockToken}),
 			...this._brewsTemp,
-		]);
-		if (!cpyBrews.length) return this._cache_brewsProc = {};
+		];
+		if (this._preparedBooks) {
+			const {merged, error, survivors} = this._preparedBooks;
+			this._preparedBooks = null;
+			if (merged && this.getPublicBookCacheStatus().source !== "staged") await this._pGetBrewProcessed_pDoBlocklistExtension({cpyBrews: survivors || brews});
+			this._cache_brewsProc = merged;
+			if (error) throw error;
+			return merged;
+		}
+		return this._cache_brewsProc = await this._pMergeBooks(brews);
+	}
 
-		await this._pGetBrewProcessed_pDoBlocklistExtension({cpyBrews});
+	async _pMergeBooks (brews, brewContext) {
+		if (!brews.length) return {};
+		const cpyBrews = MiscUtil.copyFast(brews);
+		if (!brewContext) await this._pGetBrewProcessed_pDoBlocklistExtension({cpyBrews});
 
 		// Add per-file diagnostics
 		cpyBrews.forEach(({head, body}) => this._pGetBrewProcessed_mutDiagnostics({head, body}));
@@ -258,9 +302,7 @@ export class BrewUtil2Base {
 		const cpyBrewsMerged = this._pGetBrewProcessed_getMergedOutput({cpyBrews});
 
 		// Apply "_copy" etc.
-		this._cache_brewsProc = await DataUtil.pDoMetaMerge(CryptUtil.uid(), cpyBrewsMerged, {isSkipMetaMergeCache: true});
-
-		return this._cache_brewsProc;
+		return DataUtil.pDoMetaMerge(CryptUtil.uid(), cpyBrewsMerged, {isSkipMetaMergeCache: true, brewContext});
 	}
 
 	/** Homebrew files can contain embedded blocklists. */
@@ -360,27 +402,102 @@ export class BrewUtil2Base {
 
 	async _pGetBrew_pGetLocalBrew_ () {
 		// auto-load from `prerelease/` and `homebrew/`, for custom versions of the site
-		const indexLocal = await DataUtil.loadJSON(`${Renderer.get().baseUrl}${this._PATH_LOCAL_INDEX}`);
-		if (!indexLocal?.toImport?.length) return this._cache_brewsLocal = [];
+		const entries = await (await this._pGetLocalBookUrls()).pMap(url => this._pLoadLocalBrewEntry(url));
+		this._setLocalBrewEntries(entries);
+		if (entries.some(it => !it.brew)) this._localBrewNotice = BrewLocalLoadNotice.show(this);
+		return this._cache_brewsLocal;
+	}
 
-		const brewDocs = (await indexLocal.toImport
-			.pMap(async name => {
-				name = `${name}`.trim();
-				const url = /^https?:\/\//.test(name) ? name : `${Renderer.get().baseUrl}${this._PATH_LOCAL_DIR}/${name}`;
-				const filename = UrlUtil.getFilename(url);
-				try {
-					const json = await DataUtil.loadRawJSON(url);
-					return this._getBrewDoc({json, url, filename, isLocal: true});
-				} catch (e) {
-					JqueryUtil.doToast({type: "danger", content: `Failed to load local homebrew from URL "${url}"! ${VeCt.STR_SEE_CONSOLE}`});
-					// eslint-disable-next-line no-console
-					console.error(`Failed to load local homebrew from URL "${url}":`, e);
-					return null;
-				}
-			}))
-			.filter(Boolean);
+	async _pGetLocalBookUrls ({isRetry = false} = {}) {
+		const url = `${Renderer.get().baseUrl}${this._PATH_LOCAL_INDEX}`;
+		const indexLocal = this._publicBooks
+			? await DataUtil.loadRawJSON(url, {isSilent: true, isBustCache: isRetry})
+			: await DataUtil.loadJSON(url);
+		if (this._publicBooks && !Array.isArray(indexLocal?.toImport)) throw new Error("Invalid local book index.");
+		return (indexLocal?.toImport || []).map(name => {
+			name = `${name}`.trim();
+			return /^https?:\/\//.test(name) ? name : `${Renderer.get().baseUrl}${this._PATH_LOCAL_DIR}/${name}`;
+		});
+	}
 
-		return this._cache_brewsLocal = brewDocs;
+	async _pLoadLocalBrewEntry (url, {isRetry = false, books = null} = {}) {
+		const filename = UrlUtil.getFilename(url);
+		try {
+			const json = books ? await books.pBook(url) : await DataUtil.loadRawJSON(url, {isSilent: true, isBustCache: isRetry});
+			const sources = json?._meta?.sources;
+			if (!Array.isArray(sources) || !sources.length || !sources.every(it => typeof it?.json === "string" && it.json.trim())) {
+				throw new Error("Missing or invalid book source IDs.");
+			}
+			return {url, filename, brew: this._getBrewDoc({json, url, filename, isLocal: true}), isRecovered: isRetry};
+		} catch (e) {
+			// eslint-disable-next-line no-console
+			console.error(`Failed to load local homebrew from URL "${url}":`, e);
+			return {url, filename, brew: null};
+		}
+	}
+
+	_setLocalBrewEntries (entries) {
+		// Keep the failed slots: merge precedence is index order, not download or retry order.
+		this._localBrewEntries = entries;
+		this._cache_brewsLocal = entries.map(it => it.brew).filter(Boolean);
+		this._cache_metas = null;
+		this._cache_sourceStyles = null;
+	}
+
+	/** Local downloads and the combined brew merge outcome. Null means the index was not checked. */
+	getLocalBrewLoadStatus () {
+		if (!this._localBrewEntries) return null;
+		const loaded = [];
+		const failed = [];
+		for (const {url, filename, brew, isRecovered} of this._localBrewEntries) {
+			if (brew) loaded.push({url, filename, sources: brew.body._meta.sources.map(it => it.json), isRecovered});
+			else failed.push({url, filename});
+		}
+		return {loaded, failed, isRetrying: !!this._pLocalBrewRetry, processing: this._brewProcessing};
+	}
+
+	pRetryLocalBrew () {
+		if (this._publicBooks?.isEnabled) return this._publicBooks.pRetry().then(() => this.getLocalBrewLoadStatus());
+		if (this._pLocalBrewRetry) return this._pLocalBrewRetry;
+		if (!this._localBrewEntries?.some(it => !it.brew) && this._brewProcessing !== "failed") return Promise.resolve(this.getLocalBrewLoadStatus());
+
+		this._pLocalBrewRetry = this._pRetryLocalBrew()
+			.finally(() => {
+				this._pLocalBrewRetry = null;
+				this._localBrewNotice?.render();
+			})
+			.then(() => this.getLocalBrewLoadStatus());
+		this._localBrewNotice?.render();
+		return this._pLocalBrewRetry;
+	}
+
+	async _pRetryLocalBrew () {
+		// Leave existing readers and edits alone while the network is pending.
+		const isMergeRetry = this._brewProcessing === "failed";
+		const isIndexRetry = this._localBrewEntries?.some(it => it.isIndex);
+		let entries;
+		if (isIndexRetry) {
+			try {
+				const urls = await this._pGetLocalBookUrls({isRetry: true});
+				entries = await urls.pMap(url => this._pLoadLocalBrewEntry(url, {isRetry: true}));
+			} catch (e) {
+				// eslint-disable-next-line no-console
+				console.warn("Could not retry book index:", e);
+				return;
+			}
+		} else {
+			entries = await this._localBrewEntries.pMap(it => it.brew ? it : this._pLoadLocalBrewEntry(it.url, {isRetry: true}));
+			if (!isMergeRetry && !entries.some((it, i) => it.brew && !this._localBrewEntries[i].brew)) return;
+		}
+
+		await this._LOCK.pLock();
+		try {
+			this._setLocalBrewEntries(entries);
+			this._resetBrewCaches({isLocalRetry: true});
+		} finally {
+			this._LOCK.unlock();
+		}
+		if (isMergeRetry) await this.pGetBrewProcessed();
 	}
 
 	/* -------------------------------------------- */
@@ -465,6 +582,16 @@ export class BrewUtil2Base {
 
 	getCacheIteration () { return this._cache_iteration; }
 
+	_resetBrewCaches ({isLocalRetry = false} = {}) {
+		this._preparedBooks = null;
+		this._publicBooks?.invalidate();
+		if (this._cache_brewsProc) this._cache_iteration++;
+		this._cache_brews = null;
+		// An additive retry can keep serving the last good snapshot to synchronous readers until the next merge.
+		this._brewProcessing = "pending";
+		if (!isLocalRetry) this._cache_brewsProc = null;
+	}
+
 	/* -------------------------------------------- */
 
 	async pSetBrew (val, {lockToken} = {}) {
@@ -479,11 +606,7 @@ export class BrewUtil2Base {
 	async _pSetBrew_ ({val, isInitialMigration}) {
 		this._mutBrewsForSet(val);
 
-		if (!isInitialMigration) {
-			if (this._cache_brewsProc) this._cache_iteration++;
-			this._cache_brews = null;
-			this._cache_brewsProc = null;
-		}
+		if (!isInitialMigration) this._resetBrewCaches();
 		await this._storage.pSet(this._STORAGE_KEY, val);
 
 		if (!isInitialMigration) this._isDirty = true;
@@ -610,7 +733,10 @@ export class BrewUtil2Base {
 	async pGetSourceUrl (source) {
 		const urlRoot = await this.pGetCustomUrl();
 		const brewIndex = await this.pGetSourceIndex(urlRoot);
+		return this.getSourceUrlFromIndex(source, brewIndex, urlRoot);
+	}
 
+	getSourceUrlFromIndex (source, brewIndex, urlRoot) {
 		if (brewIndex[source]) return this.getFileUrl(brewIndex[source], urlRoot);
 
 		const sourceLower = source.toLowerCase();

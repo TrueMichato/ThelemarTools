@@ -601,6 +601,7 @@ class CharacterSheetProgression {
 		skillSemanticKey,
 		expertiseSemanticKey,
 		isLevelOwned = false,
+		priorSkills = [],
 	}) {
 		const byKey = new Map();
 		const normalize = value => CharacterSheetProgression._normalize(value).replace(/['\s]+/g, "");
@@ -627,11 +628,13 @@ class CharacterSheetProgression {
 			return Number(state?.getSkillProficiency?.(normalize(skill))) < 1;
 		});
 		const selectedKeys = new Set(currentSkills.map(normalize));
+		const priorKeys = new Set(priorSkills.map(normalize));
 		const expertiseOptions = [...byKey.keys()].filter(skill => {
 			const current = isSelected(currentExpertise, skill);
 			const owned = state?._getProgressionOwnershipEntry?.("skills", skill);
 			const independentProficiency = owned?.preserved
 				|| owned?.sources?.some(source => ![skillSemanticKey, `feat:${feat.id}`].includes(source))
+				|| (priorKeys.has(skill) && state.getSkillProficiency(skill) >= 1)
 				|| (state?._data?.grantedProficiencies?.skills?.[skill] || []).length;
 			const proficient = selectedKeys.has(skill)
 				|| (isLevelOwned
@@ -1068,6 +1071,10 @@ class CharacterSheetProgression {
 				skillSemanticKey,
 				expertiseSemanticKey,
 				isLevelOwned: true,
+				// On the first legacy draft the ownership index is built *after* discovery.
+				priorSkills: entity.sourceDecisionKey || state?._data?.progressionOwnership?.initialized ? [] : decisions
+					.filter(row => row.type === "skills" && row.status === "resolved" && row.characterLevel < levelInfo.characterLevel)
+					.flatMap(row => row.selection || []),
 			});
 			descriptors = descriptors.filter(descriptor =>
 				!["skill", "expertise"].includes(descriptor.kind)
@@ -3844,6 +3851,7 @@ class CharacterSheetProgression {
 				const categoryFeats = CharacterSheetClassUtils.filterFeatsByCategory(
 					page?.filterByAllowedSources?.(page?.getFeats?.() || []) || page?.getFeats?.() || [],
 					gain.category || [],
+					{isClassGrant: true},
 				);
 				for (let slot = 0; slot < (gain.count || 1); ++slot) {
 					const current = legacySelections[slot];

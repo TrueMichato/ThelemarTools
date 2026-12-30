@@ -1,4 +1,6 @@
 import {CharacterSheetMaterials} from "../charactersheet/charactersheet-materials.js";
+import {getItemReference as _ref, packItemUid} from "./itembuilder-identity.js";
+import {formatDamageDie as _formatDamageDie, increaseDamageDie, parseDamageDie as _parseDamageDie, projectUpgradeStats} from "./itembuilder-composition-rules.js";
 import {
 	getAggregatedUpgradeEffects,
 	getEligibleUpgrades,
@@ -34,12 +36,13 @@ const _COMPOSITION_COLLECTION_PROPS = [
 
 const _copy = value => value == null ? value : JSON.parse(JSON.stringify(value));
 const _key = value => String(value || "").trim().toLowerCase();
-const _ref = ent => ent?.name ? {name: ent.name, source: ent.source || ""} : null;
+const _resonanceRefs = material => CharacterSheetMaterials.getResonanceRefs({material});
 const _materialRef = ent => {
 	const out = _ref(ent);
 	if (!out) return null;
 	if (ent.role) out.role = ent.role;
-	if (ent.resonance?.name) out.resonance = _ref(ent.resonance);
+	const resonances = _resonanceRefs(ent).map(_ref);
+	if (resonances.length) out.resonance = Array.isArray(ent.resonance) ? resonances : resonances[0];
 	if (Number.isSafeInteger(Number(ent.quantity)) && Number(ent.quantity) > 0) out.quantity = Number(ent.quantity);
 	return out;
 };
@@ -116,43 +119,8 @@ function _removeMatching (base, removals, getKey = it => JSON.stringify(it)) {
 	return _copy(base || []).filter(it => !removalKeys.has(getKey(it)));
 }
 
-function _parseDamageDie (damageDie) {
-	const match = String(damageDie || "").match(/^(\s*)(\d+)d(\d+)(\s*[+-]\s*\d+)?(\s*)$/i);
-	if (!match) return null;
-	return {
-		prefix: match[1],
-		count: Number(match[2]),
-		sides: Number(match[3]),
-		modifier: match[4] || "",
-		suffix: match[5],
-	};
-}
-
-function _formatDamageDie ({prefix = "", count, sides, modifier = "", suffix = ""}) {
-	return `${prefix}${count}d${sides}${modifier}${suffix}`;
-}
-
-/**
- * The builder's own die-stepper, which unlike the sheet's PRESERVES prefix, modifier and
- * suffix — the builder edits an authored string a human typed and must hand it back in the
- * same shape.
- *
- * It walks the same Thelemar progression as `CharacterSheetUpgrades.increaseDamageDie`, and
- * must: this is on the `Superior` path (`upgradeEffects.damageDieIncrease`, applied to
- * `dmg1`/`dmg2` below), so a private ladder here would make the builder's preview disagree
- * with the sheet's combat tab about the same weapon.
- *
- * The count is no longer fixed. `1d12 -> 2d6` moves both terms, which is exactly why the
- * sides-only ladder capped out and did nothing.
- */
 function _increaseDamageDie (damageDie, steps = 1) {
-	if (!damageDie || !steps) return damageDie;
-	const parsed = _parseDamageDie(damageDie);
-	if (!parsed) return damageDie;
-	const stepped = CharacterSheetMaterials.stepDamageDie(`${parsed.count}d${parsed.sides}`, steps);
-	const match = /^(\d+)d(\d+)$/.exec(stepped);
-	if (!match) return damageDie;
-	return _formatDamageDie({...parsed, count: Number(match[1]), sides: Number(match[2])});
+	return increaseDamageDie(damageDie, steps, CharacterSheetMaterials.stepDamageDie);
 }
 
 function _getGeneratedEntries ({material, upgrades, gemstone, upgradeCatalog}) {
@@ -257,27 +225,26 @@ export class ItemBuilderCore {
 		const material = _findByRef(catalogs.materials, item?.material);
 		const upgrades = (item?.appliedUpgrades || []).map(ref => ({ref: _ref(ref), entity: _findByRef(catalogs.upgrades, ref)}));
 		const gemstones = (item?.socketedGemstones || []).map(ref => ({ref: _ref(ref), entity: _findByRef(catalogs.upgrades, ref)}));
-		const resonance = item?.material?.resonance
-			? _findByRef(catalogs.resonances, item.material.resonance)
-			: null;
+		const resonances = _resonanceRefs(item?.material).map(ref => ({ref: _ref(ref), entity: _findByRef(catalogs.resonances, ref)}));
 		const missing = [
 			...(!item?.material?.name || material ? [] : [{kind: "material", ref: _materialRef(item.material)}]),
 			...upgrades.filter(it => !it.entity).map(it => ({kind: "upgrade", ref: it.ref})),
 			...gemstones.filter(it => !it.entity).map(it => ({kind: "gemstone", ref: it.ref})),
-			...(!item?.material?.resonance?.name || resonance ? [] : [{kind: "resonance", ref: _ref(item.material.resonance)}]),
+			...resonances.filter(it => !it.entity).map(it => ({kind: "resonance", ref: it.ref})),
 		];
 
 		const resolved = {
 			material,
 			upgrades: upgrades.map(it => it.entity).filter(Boolean),
 			gemstones: gemstones.map(it => it.entity).filter(Boolean),
-			resonance,
+			resonance: resonances[0]?.entity ?? null,
+			resonances: resonances.map(it => it.entity).filter(Boolean),
 		};
 		const search = [
 			material?.name || item?.material?.name,
 			...upgrades.map(it => it.entity?.name || it.ref?.name),
 			...gemstones.map(it => it.entity?.name || it.ref?.name),
-			resonance?.name || item?.material?.resonance?.name,
+			...resonances.map(it => it.entity?.name || it.ref.name),
 			...resolved.upgrades.flatMap(it => it.entries || []),
 			...resolved.gemstones.flatMap(it => it.entries || []),
 			...(material?.entries || []),
@@ -300,7 +267,7 @@ export class ItemBuilderCore {
 		push("Material", item?.material, composition.resolved.material);
 		for (const ref of item?.appliedUpgrades || []) push("Upgrade", ref, _findByRef(composition.resolved.upgrades, ref));
 		for (const ref of item?.socketedGemstones || []) push("Gemstone", ref, _findByRef(composition.resolved.gemstones, ref));
-		push("Resonance", item?.material?.resonance, composition.resolved.resonance);
+		for (const ref of _resonanceRefs(item?.material)) push("Resonance", ref, _findByRef(composition.resolved.resonances, ref));
 		for (const missing of composition.missing) out.push(`{@note Unresolved ${missing.kind}: ${missing.ref.name}${missing.ref.source ? ` (${missing.ref.source})` : ""}. Install the referenced source to restore its mechanics.}`);
 		return out;
 	}
@@ -313,7 +280,12 @@ export class ItemBuilderCore {
 			&& !canonical.material?.name
 			&& !canonical.appliedUpgrades?.length
 			&& !canonical.socketedGemstones?.length
-		) return _copy(item);
+		) {
+			// Migration already made a detached copy. Only copy the original again
+			// when it had a projection wrapper or collections migration can remove.
+			if (!item || item._compositionRaw || item.appliedUpgrades !== undefined || item.socketedGemstones !== undefined) return _copy(item);
+			return canonical;
+		}
 		const draft = this.fromItem(canonical);
 		const canonicalLean = this.serialize(draft, catalogs);
 		const projected = this.projectForPreview(draft, catalogs);
@@ -344,7 +316,7 @@ export class ItemBuilderCore {
 		for (const item of items || []) {
 			if (item?.material) materialRefs.push(item.material);
 			upgradeRefs.push(...(item?.appliedUpgrades || []), ...(item?.socketedGemstones || []));
-			if (item?.material?.resonance) resonanceRefs.push(item.material.resonance);
+			resonanceRefs.push(..._resonanceRefs(item?.material));
 		}
 		const collect = (refs, pool, kind) => {
 			const entities = [];
@@ -459,7 +431,7 @@ export class ItemBuilderCore {
 	}
 
 	static packUid (ent) {
-		return ent?.name ? `${ent.name}|${ent.source || ""}` : null;
+		return packItemUid(ent);
 	}
 
 	static applyPreset (draft, preset, {source = null} = {}) {
@@ -556,10 +528,9 @@ export class ItemBuilderCore {
 				...normalized.material,
 				source: normalized.material.source || resolvedMaterial?.source || "",
 			};
-			if (material.resonance?.name && !material.resonance.source) {
-				const resolvedResonance = _findByRef(catalogs.resonances, material.resonance);
-				material.resonance = {...material.resonance, source: resolvedResonance?.source || ""};
-			}
+			const resolveSource = ref => ({...ref, source: ref.source || _findByRef(catalogs.resonances, ref)?.source || ""});
+			const resonances = _resonanceRefs(material).map(resolveSource);
+			if (resonances.length) material.resonance = Array.isArray(material.resonance) ? resonances : resonances[0];
 			out.material = _materialRef(material);
 		} else delete out.material;
 
@@ -603,25 +574,7 @@ export class ItemBuilderCore {
 		}
 
 		const upgradeEffects = getAggregatedUpgradeEffects({appliedUpgrades: upgrades}, {catalog: catalogs.upgrades});
-		for (const prop of [
-			"bonusWeaponAttack",
-			"bonusWeaponDamage",
-			"bonusSpellAttack",
-			"bonusSpellSaveDc",
-			"bonusAc",
-			"bonusSavingThrow",
-			"bonusAbilityCheck",
-			"bonusProficiencyBonus",
-			"bonusSavingThrowConcentration",
-			"bonusSpellDamage",
-		]) {
-			if (upgradeEffects[prop]) out[prop] = (Number(out[prop]) || 0) + upgradeEffects[prop];
-		}
-		if (upgradeEffects.critThresholdReduction) out.critThreshold = Math.max(2, (Number(out.critThreshold) || 20) - upgradeEffects.critThresholdReduction);
-		if (upgradeEffects.damageDieIncrease) {
-			out.dmg1 = _increaseDamageDie(out.dmg1, upgradeEffects.damageDieIncrease);
-			out.dmg2 = _increaseDamageDie(out.dmg2, upgradeEffects.damageDieIncrease);
-		}
+		out = projectUpgradeStats(out, upgradeEffects, CharacterSheetMaterials.stepDamageDie);
 		if (upgradeEffects.tags.length || upgradeEffects.notes.length || upgradeEffects.effects.length) {
 			out.effects = _mergeUnique(
 				out.effects,

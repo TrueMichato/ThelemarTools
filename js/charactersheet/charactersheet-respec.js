@@ -21,6 +21,7 @@ class CharacterSheetRespec {
 		this._btnCancel = null;
 		this._btnReview = null;
 		this._btnApply = null;
+		this._isSubmitting = false;
 	}
 
 	/**
@@ -56,10 +57,12 @@ class CharacterSheetRespec {
 	 */
 	render () {
 		if (!this._timeline) return;
+		let validation;
 		if (this._engine) {
 			this._engine.syncCleanDraft();
 			this._state = this._engine.state;
-			this._renderDraftStatus();
+			validation = this._engine.getValidation();
+			this._renderDraftStatus(validation);
 		}
 
 		const totalLevel = this._state.getTotalLevel();
@@ -80,7 +83,7 @@ class CharacterSheetRespec {
 		// The character base (species, background, origin ability choices) lives OUTSIDE the per-class
 		// level history, so it survives removing any class — including a class's first level. Render it as
 		// a dedicated, non-removable card at the root of the tree. Origin editing flows through here.
-		this._timeline.append(this._renderBaseCard());
+		this._timeline.append(this._renderBaseCard(validation));
 
 		// Multiclass characters render one branch per class so the player can change/remove the last
 		// level of EITHER class independently. Single-class keeps the original linear timeline.
@@ -108,10 +111,9 @@ class CharacterSheetRespec {
 		}
 	}
 
-	_renderDraftStatus () {
+	_renderDraftStatus (validation) {
 		if (!this._engine || !this._draftStatus) return;
-		const validation = this._engine.getValidation();
-		const changeCount = this._engine.getChangeSummary().length;
+		const changeCount = this._engine.getDecisionChanges().length;
 		const spellAttention = this._getSpellRepairDecisions(validation.errors).length;
 		const attention = validation.errors.length - spellAttention + (spellAttention ? 1 : 0);
 		const spellDetail = spellAttention > 1 ? ` (${spellAttention} spell choices grouped)` : "";
@@ -121,14 +123,39 @@ class CharacterSheetRespec {
 			? `${blockers ? `${blockers} blocking repair item${blockers === 1 ? "" : "s"}` : "Changes may be applied"}${remaining ? ` · ${remaining} unchanged issue${remaining === 1 ? "" : "s"} will remain` : ""}${spellDetail}${changeCount ? ` · ${changeCount} staged change${changeCount === 1 ? "" : "s"}` : ""}`
 			: `${changeCount} staged change${changeCount === 1 ? "" : "s"} · Ready to apply`;
 		this._draftStatus.classList.toggle("charsheet__respec-draft-status--invalid", attention > 0);
-		if (this._btnApply) this._btnApply.disabled = !this._engine.isDirty || !validation.canApply;
-		if (this._btnCancel) this._btnCancel.disabled = !this._engine.isDirty;
-		if (this._btnReview) this._btnReview.disabled = !this._engine.isDirty && !attention;
-		if (this._btnUndo) this._btnUndo.disabled = !this._engine.canUndo;
+		if (this._engine.undoUnavailableReason) this._draftStatus.textContent += ` · ${this._engine.undoUnavailableReason}`;
+		if (this._container) this._renderChangeReview();
+		this._updateDraftButtons(validation);
+	}
+
+	_renderChangeReview () {
+		const expanded = this._changeReview?.open;
+		const focused = this._changeReview?.querySelector("summary") === document.activeElement;
+		this._changeReview?.remove();
+		this._changeReview = null;
+		this._reviewError = null;
+		try {
+			const review = this._engine.getChangeReview();
+			if (!review.changes.length) return;
+			this._changeReview = globalThis.CharacterSheetProgressionReview.render({review, expanded});
+		} catch (error) {
+			this._reviewError = `Cannot preview these changes. Review or discard the draft. ${error.message}`;
+			this._changeReview = e_({tag: "p", clazz: "ve-alert ve-alert--warning", txt: this._reviewError});
+		}
+		this._container.querySelector("#charsheet-respec-toolbar").after(this._changeReview);
+		if (focused) this._changeReview.querySelector("summary")?.focus({preventScroll: true});
+	}
+
+	_updateDraftButtons (validation) {
+		this._container?.setAttribute("aria-busy", String(this._isSubmitting));
+		if (this._btnApply) this._btnApply.disabled = this._isSubmitting || !!this._reviewError || !this._engine.isDirty || !validation?.canApply;
+		if (this._btnCancel) this._btnCancel.disabled = this._isSubmitting || !this._engine.isDirty;
+		if (this._btnReview) this._btnReview.disabled = this._isSubmitting || (!this._engine.isDirty && !validation?.errors.length);
+		if (this._btnUndo) this._btnUndo.disabled = this._isSubmitting || !this._engine.canUndo;
 	}
 
 	_onCancelDraft () {
-		if (!this._engine?.isDraftActive) return;
+		if (this._isSubmitting || !this._engine?.isDraftActive) return;
 		this._engine.cancel();
 		this._state = this._liveState;
 		this.render();
@@ -136,51 +163,67 @@ class CharacterSheetRespec {
 	}
 
 	async _onApplyDraft () {
-		if (!this._engine) return;
+		if (this._isSubmitting || this._reviewError || !this._engine?.isDirty) return;
+		this._isSubmitting = true;
+		this._updateDraftButtons();
 		try {
 			const validation = this._engine.getValidation();
 			const remaining = validation.carriedForwardIssues;
-			if (validation.canApply && remaining.length) {
-				const description = e_({tag: "div"});
-				description.append(e_({tag: "p", txt: `These changes do not repair all of this character's problems. ${remaining.length} unchanged issue${remaining.length === 1 ? "" : "s"} will remain after Apply:`}));
-				const list = e_({tag: "ul"});
-				remaining.forEach(issue => list.append(e_({tag: "li", txt: `${issue.level ? `Level ${issue.level}: ` : ""}${issue.message}`})));
-				description.append(list, e_({tag: "p", txt: "The unresolved choices and their repair controls will be preserved. Apply only these changes?"}));
-				const confirmed = await InputUiUtil.pGetUserBoolean(/** @type {*} */ ({
-					title: "Apply Respec With Remaining Issues",
-					htmlDescription: description.outerHTML,
-					textYes: "Apply Changes and Keep Issues",
-					textNo: "Keep Reviewing",
-				}));
+			const isCurrent = this._engine.getDraftGuard();
+			if (validation.canApply) {
+				const confirmed = await globalThis.CharacterSheetProgressionReview.pConfirm({
+					review: this._engine.getChangeReview(),
+					issues: remaining,
+					title: remaining.length ? "Apply Respec With Remaining Issues" : "Confirm Respec Changes",
+				});
 				if (!confirmed) return;
 			}
-			await this._engine.apply();
-			this._state = this._liveState;
-			this.render();
-			JqueryUtil.doToast(remaining.length
-				? {type: "warning", content: `Changes applied; ${remaining.length} unresolved issue${remaining.length === 1 ? "" : "s"} remain for review. You can undo until you start another draft.`}
-				: {type: "success", content: "Respec applied. You can undo it until you start another draft."});
+			if (!await this._engine.apply(isCurrent)) return;
+			this._finishCommit(remaining.length
+				? {type: "warning", content: `Changes applied; ${remaining.length} unresolved issue${remaining.length === 1 ? "" : "s"} remain for review. You can undo before your next change.`}
+				: {type: "success", content: "Respec applied. You can undo it before your next change."});
 		} catch (error) {
 			JqueryUtil.doToast({type: "danger", content: error.message || "Could not apply the Respec draft."});
+		} finally {
+			this._isSubmitting = false;
+			this._updateDraftButtons(this._engine.isDraftActive ? this._engine.getValidation() : null);
 		}
 	}
 
 	async _onUndo () {
-		if (!this._engine?.canUndo) return;
+		if (this._isSubmitting || !this._engine) return;
+		this._isSubmitting = true;
+		this._updateDraftButtons();
 		try {
-			await this._engine.undo();
-			this._state = this._liveState;
-			this.render();
-			JqueryUtil.doToast({type: "success", content: "The previous character state was restored."});
+			if (!await this._engine.undo()) {
+				if (this._engine.undoUnavailableReason) JqueryUtil.doToast({type: "warning", content: this._engine.undoUnavailableReason});
+				return;
+			}
+			this._finishCommit({type: "success", content: "The previous character state was restored."});
 		} catch (error) {
 			JqueryUtil.doToast({type: "danger", content: error.message || "Could not undo the Respec."});
+		} finally {
+			this._isSubmitting = false;
+			this._updateDraftButtons(this._engine.isDraftActive ? this._engine.getValidation() : null);
 		}
+	}
+
+	_finishCommit (toast) {
+		this._state = this._engine.state;
+		if (this._engine.lastCommitWarning) return JqueryUtil.doToast({type: "warning", content: this._engine.lastCommitWarning});
+		try {
+			this.render();
+		} catch (error) {
+			return JqueryUtil.doToast({type: "warning", content: `Saved, but Respec could not refresh: ${error.message}. Reload the character.`});
+		}
+		JqueryUtil.doToast(toast);
 	}
 
 	async _showDraftReview () {
 		if (!this._engine) return;
 		const validation = this._engine.getValidation();
-		const changes = this._engine.getChangeSummary();
+		const changes = this._engine.getDecisionChanges();
+		const review = this._reviewError ? null : this._engine.getChangeReview();
 		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
 			title: "Review Respec Draft",
 			isMinHeight0: true,
@@ -189,6 +232,8 @@ class CharacterSheetRespec {
 			cbClose: () => {},
 		});
 		const content = e_({tag: "div", clazz: "charsheet__respec-review"});
+		if (this._reviewError) content.append(e_({tag: "p", clazz: "ve-alert ve-alert--warning", txt: this._reviewError}));
+		else if (review.changes.length) content.append(globalThis.CharacterSheetProgressionReview.render({review, expanded: true}));
 		for (const [heading, issues, explanation] of [
 			["Blocking repairs", validation.blockingErrors, "must be repaired before Apply"],
 			["Unchanged issues", validation.carriedForwardIssues, "will remain after Apply; their choices and repair controls are preserved"],
@@ -199,7 +244,26 @@ class CharacterSheetRespec {
 			const repairCount = nonSpellErrors.length + (spellRepairs.length ? 1 : 0);
 			content.append(e_({tag: "h4", txt: heading}), e_({tag: "div", clazz: "ve-alert ve-alert--warning mb-2", txt: `${repairCount} repair item${repairCount === 1 ? "" : "s"} ${explanation}.`}));
 			const issueList = e_({tag: "ul", clazz: "charsheet__respec-review-list"});
-			nonSpellErrors.forEach(issue => issueList.append(e_({tag: "li", txt: `${issue.level ? `Level ${issue.level}: ` : ""}${issue.message}`})));
+			nonSpellErrors.forEach(issue => {
+				const item = e_({tag: "li", txt: `${issue.level ? `Level ${issue.level}: ` : ""}${issue.message}`});
+				const decision = this._engine.getDecision(issue.decisionId);
+				const level = decision?.characterLevel;
+				const entry = level && this._state.getLevelHistoryEntry(level);
+				const root = this._engine.manifest.decisions.find(row => row.semanticKey === decision?.rootSemanticKey);
+				const origin = {originRace: "species", originBackground: "background"}[root?.type];
+				if (entry || origin) {
+					const edit = e_({tag: "button", clazz: "ve-btn ve-btn-default ve-btn-sm ml-2", txt: `Edit ${origin || `level ${level}`}`});
+					edit.addEventListener("click", () => {
+						doClose();
+						if (!origin) return this._onEditLevel(level, entry);
+						const history = this._state.getLevelHistoryEntry(1) || {level: 1, choices: {}};
+						if (origin === "species") return this._editRace(1, history, null);
+						return this._editBackground(1, history, null);
+					});
+					item.append(edit);
+				}
+				issueList.append(item);
+			});
 			if (spellRepairs.length) {
 				const levels = spellRepairs.map(decision => decision.characterLevel).sort((a, b) => a - b);
 				issueList.append(e_({
@@ -230,7 +294,7 @@ class CharacterSheetRespec {
 				changeList.append(e_({tag: "li", txt: `${location}: ${change.label} — ${before} → ${after}`}));
 			});
 			content.append(e_({tag: "h4", txt: "Staged changes"}), changeList);
-		} else {
+		} else if (review && !review.changes.length) {
 			content.append(e_({tag: "p", clazz: "ve-muted", txt: "No changes are staged."}));
 		}
 		const close = e_({tag: "button", clazz: "ve-btn ve-btn-default mt-2", txt: "Close"});
@@ -395,7 +459,7 @@ class CharacterSheetRespec {
 	 * first level). Origin editing (species/background) flows through this card's Edit buttons.
 	 * @returns {HTMLElement}
 	 */
-	_renderBaseCard () {
+	_renderBaseCard (validation = this._engine?.getValidation()) {
 		const race = this._state.getRace();
 		const background = this._state.getBackground();
 		// Use the level-1 history entry only as a legacy fallback for grant rendering; the authoritative
@@ -448,7 +512,7 @@ class CharacterSheetRespec {
 				&& (decision.provenance?.ownerType === "background" || decision.meta?.originFreeAbility),
 		);
 		const isFree = backgroundAbilityDecisions.some(decision => decision.meta?.originFreeAbility);
-		const freeEvidenceIssue = this._engine?.getValidation()?.issues?.find(issue =>
+		const freeEvidenceIssue = validation?.issues?.find(issue =>
 			issue.code === "free-origin-ability-evidence",
 		);
 		if (background && isFree && freeEvidenceIssue && !freeEvidenceIssue.repairable) {
@@ -4611,7 +4675,7 @@ class CharacterSheetRespec {
 		const knownFeatNames = new Set((this._state.getFeats() || [])
 			.filter(f => !(f.name === entry.name && f.source === entry.source))
 			.map(f => `${f.name}|${f.source}`.toLowerCase()));
-		const pool = CharacterSheetClassUtils.filterFeatsByCategory(allFeats, entry.category || ["FS"])
+		const pool = CharacterSheetClassUtils.filterFeatsByCategory(allFeats, entry.category || ["FS"], {isClassGrant: !!entry.category?.length})
 			.filter(f => !knownFeatNames.has(`${f.name}|${f.source}`.toLowerCase()))
 			.sort((a, b) => a.name.localeCompare(b.name));
 

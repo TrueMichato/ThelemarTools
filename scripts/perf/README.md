@@ -4,10 +4,202 @@ See [Reference-list rendering](../../docs/list-virtualization.md) for the virtua
 row lifecycle, compatibility option, rollout boundary, and measured results.
 
 - **`measure.mjs`** measures load/interaction response and checks logical content.
+- **`measure-site.mjs`** follows real menu clicks and global search across documents.
+- **`measure-sheet.mjs`** measures actual Sheet input and verifies independent durable readback (below). It does not use list readiness.
 - **`profile.mjs`** ranks sampled CPU self time during a real page load.
 
 Requires the existing `playwright` and `http-server` development dependencies and Playwright
 Chromium. Run benchmarks sequentially, without other browser tests or CPU-heavy jobs.
+
+## Site navigation and global search: `site-trusted-v1`
+
+```bash
+node scripts/perf/measure-site.mjs --catalog "$PUBLIC_MANIFEST" --pages index,items,actions --runs 3 --out "$OUT/site.json"
+```
+
+Use installed headless Chrome (1440×1000, 1× CPU) or `--channel chromium --touch`
+for emulation. The public manifest needs its sibling `r5-indexed/` response directory;
+omit `--catalog` for a lean run with no auto books (excludes Crafting). This isolated
+loopback run mirrors fetch/XHR, blocks external DNS and service workers, and stubs
+remote fonts/images and missing `/img`. Never use personal data. `index` types a
+primer and ten queries, opens the XPHB Fireball result and searches again in Spells.
+Other destinations use Home menu clicks or `--direct`. Times cover clicks across time
+origins or final input through a two-frame opportunity, not INP or persistence.
+Use `--interactions` for Items/Spells list controls, `--history enabled|disabled`
+for restoration, and `--profile` separately. Compare ordered outcomes and configuration
+with `--compare FILE` using the same driver. Run `--controls` without the catalog for
+delayed/wrong results and with it for a missing book.
+
+## Repeated Sheet actions: `sheet-actions-v1`
+
+```bash
+# Use the same runner on both revisions. Keep outputs outside the checkout.
+node scripts/perf/measure-sheet-actions.mjs --cycles 11 --out "$OUT/before.json"
+node scripts/perf/measure-sheet-actions.mjs --cycles 11 --compare "$OUT/before.json" --out "$OUT/after.json"
+node scripts/perf/measure-sheet-actions.mjs --channel chromium --device narrow --cycles 11 --out "$OUT/touch.json"
+node scripts/perf/measure-sheet-actions.mjs --profile --cycles 1 --sessions 1 --out "$OUT/phases.json"
+```
+
+This is installed headless Chrome by default. `measure-sheet.mjs` below also accepts
+`--channel chrome` but still defaults to bundled Chromium. No silent fallback. Use
+`--rows 3` for the lean inventory, `--flow gear` or `--flow pickers` to isolate a path.
+The default is three fresh contexts with the synthetic complex character, a namesake,
+40 real catalog items, and the B1P pack. The font route disables HTTP caching; no
+public library, service worker, network latency, personal save or physical phone is modeled.
+
+Time a trusted click/tap or last input through two consecutive correct frames. Check
+the active ID, visible pane content, summary row, AC, Constitution save, weapon attack,
+and an independent IndexedDB read (polling upper bound, not write duration). Check
+focus on Add Item / Add Spell, search, clear and reopen; the shared spell section is
+mounted directly and a real spell selection verified, not a timed whole wizard.
+Digests cover rendered query rows, not offscreen virtual results. `inputFramesMs`
+measures each input to the next animation callback, not native key queuing or INP.
+DOM/listener/heap samples follow forced collection outside actions. Profile phases are
+synchronous, nested and overlapping; never add them or compare to clean samples.
+
+`--compare` rejects mismatched configurations, incomplete baselines or different
+ordered results. Inspect first use separately, then compare session medians and p75
+over at least ten warm cycles in both orders. Require gains above one 60 Hz frame,
+10% of the baseline and twice the run-to-run noise; repeat ranges over 20% before
+drawing conclusions. Also inspect the worst pause, long tasks and durable results.
+
+## Character Sheet: `sheet-trusted-hp-v1`
+
+```bash
+# Point OUT at an existing directory outside the checkout. Run serially.
+node scripts/perf/measure-sheet.mjs --controls --out "$OUT/controls.json"
+node scripts/perf/measure-sheet.mjs --runs 3 --out "$OUT/baseline.json"
+# Recheck a single stratum; omit any selector to include all of its values.
+node scripts/perf/measure-sheet.mjs --device narrow --fixture complex --pack present --cache primed --runs 3 --out "$OUT/repeat.json"
+node scripts/perf/measure-sheet.mjs --device desktop --fixture roster --path switch --runs 3 --out "$OUT/switch-repeat.json"
+# B2 only: a separate comparison, expected to FAIL on unchanged Stage A.
+node scripts/perf/measure-sheet.mjs --auto --runs 3 --out "$OUT/automatic.json"
+```
+
+**Decision rule before optimization:** compare only matching versions, fixture digest, browser,
+machine, viewport, cache, pack, path and sample counts; no errors, failed primers, missing
+coverage or changed outcomes. Use three or more observations per cell. Noise allowance is the
+larger of 5% of the baseline median and 1.4826 times its median absolute deviation. A meaningful
+median improvement must clear **all** of 100 ms, 10% and twice that noise, with no p75 or
+other-path regression beyond that path's allowance. Repeat cells with range over 20% of
+the median before drawing conclusions. `summary.noise` applies to navigation-to-acceptance
+except for switches, where the comparison starts at selection. Use separate repeated baselines
+to check drift. If unchanged medians differ by more than the allowance or a repeat remains
+noisy, leave that comparison unresolved. Nearest-rank p75 at n=3 is the maximum, not a stable tail estimate. These are
+screening thresholds, not a release SLA or evidence for a physical-device warm-resume goal.
+
+### What the Sheet run measures
+
+- `empty/start`: plain navigation with no saves. Time the visible start actions, then click
+  Blank and add one temporary HP to that draft (its maximum HP is zero). Verify the same
+  generated ID becomes a saved character. No character JSON or personal profile is needed.
+- `simple`, `complex`, `roster`: direct saved `?id=`, explicit Resume on a bare URL, and
+  switching from another saved character using native selector typeahead. The two-row
+  fixtures target a level-one fighter or a Fighter 5 / Wizard 5 / synthetic Wayfinder 1
+  with a raised Intelligence maximum and an Athletics ability pin. The 100-row fixture
+  includes identical names, levels, classes and HP. Rows are deliberately lean, exercising
+  load-time reconciliation rather than modeling the size of a particular player's save.
+- `--auto` runs **only** the B2 bare-URL path. It seeds `charsheet-last-character-id`
+  to a different row from the newest, leaves `charsheet-reopen-last-character` at its
+  default, and sends no selection input. Ordinary runs clear both preferences, including
+  between HTTP-primed samples. Thus explicit Resume still targets the newest `_savedAt`
+  by click after B2 lands. Do not compare an automatic opening to a `?id` navigation
+  as though they were the same scenario.
+
+`startMs` and `toolsLoadedMs` are diagnostics, **not** successful character loads.
+After the blocking overlay disappears, the driver checks the active state, controller,
+selector and URL against the expected ID before editing. `inputMs` records a trusted
+number-input arrow step (−1 current HP for saved characters). `acceptedMs` is navigation
+to the bubbling trusted change after state and the second combat display agree.
+`actionToAcceptedMs` starts at the trusted blank/Resume click or selector change.
+These include Playwright input, actionability and scrolling, not human think time.
+`durableMs` is a separate upper bound from navigation to an independent same-origin
+reader observing the new value in IndexedDB. It neither asks the Sheet to save nor
+reloads it, which could let unload recovery mask a failed save. The rescue mirror must
+clear. All IDs and non-target HP must survive. Ability scores, class effects, local
+feature entries, overrides and catalog sizes are checked before admitting a sample.
+
+### Controls and limits
+
+Each cell uses Chromium at 1× CPU, desktop 1440×1000 or **touch-enabled** narrow
+390×844, service workers blocked, an isolated loopback server and fresh storage. Cold
+explicitly clears HTTP cache; primed reuses the same context after a verified uncounted
+same-path load. The runner replaces only the local brew index and serves a synthetic
+dependency-free pack through the actual loader. It stubs the remote font stylesheet
+with empty CSS and blocks external DNS. No default remote books, personal data, deployed
+compression, live-network or physical-device timings are included.
+
+`present` requires a successful pack merge. `interrupted` returns a non-cacheable
+503 for that pack on every attempt, including primers. Its expected errors remain in
+the raw log. Independent characters must still work with a book warning. The complex
+character must instead show the missing-rules dialog and preserve the original target
+row: report `blockedMs` (and `actionToBlockedMs` where applicable), never a fast edit.
+
+### Indexed books and outage trials (opt in)
+
+```bash
+node scripts/perf/measure-sheet.mjs --fixture complex --pack indexed --runs 3 --out "$OUT/indexed.json"
+node scripts/perf/measure-sheet.mjs --fixture complex --pack retained --cache primed --runs 3 --out "$OUT/retained.json"
+node scripts/perf/measure-sheet.mjs --fixture complex --pack missing-parent --cache cold --runs 3 --out "$OUT/missing-parent.json"
+```
+
+These use a different fixture digest. Only the public parent supplies the
+Wayfinder feature text. CDP supplies synthetic responses at the configured
+book, both lookup indexes and the indirect parent; no third-party network
+access or service worker is needed. The ordinary local pack remains unchanged.
+`indexed` keeps the four responses available. `retained` warms a fresh profile
+once with the complete set, closes the Sheet, then refuses book requests with
+503s. The separate saved-book database survives between visits; the character
+roster and local preferences are reset. The instrumented HP edit, durable
+readback and inherited rule must all pass, and retained visits must report
+saved rules without a single successful public response. Inspect `books`,
+`bookStatus`, `parentVerified` and the primer before comparing times. The
+primer must reach all four URLs. A failure is not an offline timing sample.
+These trials test a book-server outage, not a first visit without site assets.
+
+`missing-parent` has no primer or automatic reopen. It serves the indexed
+book and both lookup indexes, but returns 503 for the indirect parent alone.
+The direct file must be listed as loaded, the merge must fail naming the
+missing source, and the original character must remain protected. A valid
+refusal reports `blockedMs`, **not** an accepted or durable edit.
+
+`phases.prepareBooks` times the shared preparation before Sheet `pInit`,
+once rather than once per waiting caller. `_pMergeBooks` is the homebrew
+merge, which can run inside preparation for indexed books or later for
+local-only packs. `_pGetBrewProcessed_` can consume an already prepared
+result. These overlapping spans are diagnostics; don't sum them or count
+a missing phase as zero work.
+
+`--controls` first exercises an uncounted Resume click, then injects faults at
+`_pLoadCharacter_` in isolated documents only. A saved
+link must be rejected for actually activating its indistinguishable sibling. After a
+normal Resume reference, a 5 s hold on the real activation **after** the start shell
+must add at least 75% of the hold to both navigation and click-to-acceptance, with
+the real edit and durable readback still passing. The command fails if either control
+is insensitive. Neither controls nor primers enter baseline summaries.
+
+`series[device/fixture/path/pack/cache]` retains `runs`, `summary` and any `primer`.
+Review top-level `errors` and `finishedAt` before using a report. Network totals include
+same-origin navigation and resources in a 4,096-entry buffer; module counts use script
+initiators excluding classic script tags. Cache hits are zero-transfer, nonempty decoded
+bodies. Raw long tasks and overlapping method spans cover the whole navigation through
+verification plus a 100 ms delivery tail. `actionPhases` and `actionNetwork` isolate work
+starting after the selection. `largeJsonParse` covers explicit JS `JSON.parse` calls on
+strings of at least 1,024 characters, **not** all browser parsing, compilation or CPU time.
+Instrumentation adds overhead. A missing expected phase, partial catalog, unexpected error,
+or failed primer invalidates the run; changed data or loading contracts require review
+and a new baseline. Run `node --test scripts/perf/*.test.mjs` separately from measurements.
+
+### Stage A reference observation
+
+On `b956bbcb9` (macOS x64, Chromium 149.0.7827.55), 80 cells × 3 observations
+yielded 204 verified edits and 36 expected blocks, excluding 40 primers. With the pack
+present, the narrow primed complex character took **3,548 / 3,598 ms** (median / p75)
+from navigation via Resume, **1,774 / 1,804 ms** from the click. The local HTTP cache
+served all 219 same-origin entries, including 135 modules. This does not isolate the
+cause of the wait. Nine cells triggered the range rule. Independent repeats also showed
+drift, e.g. the same narrow primed complex Resume median reached 3,836 ms, outside the
+177 ms noise allowance. Re-establish a matched baseline before attributing a gain.
 
 ## Repeatable before/after measurements
 

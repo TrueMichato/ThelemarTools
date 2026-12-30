@@ -265,8 +265,8 @@ async function applyQuickBuildTo (targetLevel, state = null) {
 	const quickBuild = Object.create(CharacterSheetQuickBuild.prototype);
 	quickBuild._state = state;
 	quickBuild._page = makePage(state);
-	quickBuild._fromLevel = 2;
-	quickBuild._targetLevel = targetLevel;
+	quickBuild._fromLevel = state.getTotalLevel();
+	quickBuild._targetLevel = quickBuild._fromLevel + targetLevel - 2;
 	quickBuild._classAllocations = [{
 		className: "Artificer",
 		classSource: "EFA",
@@ -276,7 +276,7 @@ async function applyQuickBuildTo (targetLevel, state = null) {
 	quickBuild._levelAnalysis = Array.from({length: targetLevel - 2}, (_, ix) => {
 		const classLevel = ix + 3;
 		return {
-			characterLevel: classLevel,
+			characterLevel: quickBuild._fromLevel + ix + 1,
 			className: "Artificer",
 			classSource: "EFA",
 			classLevel,

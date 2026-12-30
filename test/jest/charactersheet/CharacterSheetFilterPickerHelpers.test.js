@@ -16,6 +16,7 @@
  */
 
 import "./setup.js";
+import {jest} from "@jest/globals";
 import {readFileSync} from "node:fs";
 
 const REAL_ITEMS = JSON.parse(readFileSync(new URL("../../../data/items.json", import.meta.url), "utf8")).item;
@@ -135,11 +136,50 @@ const {
 	computeAnchoredPopoverPlacement,
 	shouldShowTypeFamily,
 	createExclusivePopoverController,
+	bindPickerEvents,
 	clearAnchoredPopoverStyles,
 	ATTUNEMENT_FILTER_MODES,
 	itemRequiresAttunement,
 	itemMatchesAttunementFilter,
 } = await import("../../../js/charactersheet/charactersheet-filter-picker-helpers.js");
+
+test("search paints only the latest input and a closed picker releases its frame and global listeners", () => {
+	const previous = {window: globalThis.window, document: globalThis.document};
+	const frames = new Map();
+	const controller = new AbortController();
+	const search = new EventTarget();
+	search.focus = jest.fn();
+	const closeAll = jest.fn();
+	const rendered = [];
+	try {
+		globalThis.window = new EventTarget();
+		globalThis.document = new EventTarget();
+		window.requestAnimationFrame = fn => { frames.set(fn, fn); return fn; };
+		window.cancelAnimationFrame = id => frames.delete(id);
+		bindPickerEvents({search, modalInner: {}, popovers: {closeAll}, renderList: () => rendered.push(search.value), signal: controller.signal});
+		for (const value of ["fi", "fire", "fireball"]) {
+			search.value = value;
+			search.dispatchEvent(new Event("input"));
+		}
+		expect(frames.size).toBe(1);
+		for (const fn of frames.values()) fn();
+		frames.clear();
+		expect(rendered).toEqual(["fireball"]);
+		document.dispatchEvent(new Event("click"));
+		window.dispatchEvent(new Event("resize"));
+		expect(closeAll).toHaveBeenCalledTimes(2);
+		search.dispatchEvent(new Event("input"));
+		expect(frames.size).toBe(1);
+		controller.abort();
+		document.dispatchEvent(new Event("click"));
+		window.dispatchEvent(new Event("resize"));
+		search.dispatchEvent(new Event("input"));
+		expect(frames.size).toBe(0);
+		expect(closeAll).toHaveBeenCalledTimes(2);
+	} finally {
+		Object.assign(globalThis, previous);
+	}
+});
 
 describe("CharacterSheetFilterPickerHelpers — empty predicate", () => {
 	it("treats empty arrays as empty", () => {

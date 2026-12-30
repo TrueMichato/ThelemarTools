@@ -2,6 +2,8 @@
 
 **Decision review · 19 December 2026 · Trackers reviewed 22 December · Game day, independence and schema strategy updated 23 December**
 
+**Implementation follow-up:** [Standalone and Campaign Hub responsibilities, roadmap and first handoff](standalone-and-hub.md).
+
 [Sheet at planning update · 14cd7450](https://github.com/TrueMichato/ThelemarTools/tree/14cd7450b4ad4bed87016186c2c8d3815cbdfd6a) · [Tracker review · 5c7ed828](https://github.com/TrueMichato/ThelemarTools/tree/5c7ed828cbcc62d9c92b645699ea5b590d8ee9a2) · [Original Sheet baseline · e7e5584f](https://github.com/TrueMichato/ThelemarTools/tree/e7e5584fbf57df5c764023c4631b7dd9799c01fc) · [Campaign Hub · 594103b1](https://github.com/TrueMichato/ThelemarTools/tree/594103b1a2a6440e17a0a32167e3949d797a3d7c)
 
 **Keep the product. Replace the parts that let two screens tell different stories about the same game.** Do not fund a rewrite of the whole site, a general-purpose virtual tabletop, or another large batch of automated abilities yet. Give the next development cycle one outcome: a DM and two players can bring their characters, play a short encounter, lose a connection and come back without asking the developer which numbers are real.
@@ -129,6 +131,12 @@ On the homepage, keep the role-based directory and fast search. Add one compact 
 **An export preview can be wrong even when the file is correct.** With Rowan, the raw-data textarea did not parse as JSON; an encoded quotation mark inside a rendered dice attribute had become a literal quotation mark. The downloaded file parsed and passed validation. [Create the textarea first and assign its value](https://github.com/TrueMichato/ThelemarTools/blob/e7e5584f/js/charactersheet/charactersheet-export.js#L123-L126) from the same serialized string used for copying. Compare parsed content after accounting for file metadata. This is not evidence of a corrupt download.
 
 **Missing optional books should not take over the screen.** Both pinned homebrew indexes list 52 imports, 49 remote. With external requests deliberately unavailable, [per-source alerts](https://github.com/TrueMichato/ThelemarTools/blob/e7e5584f/js/utils-brew/utils-brew-base.js#L345-L381) stacked over the controls and told phone users to consult a developer console. This is a failure-mode observation, not an outage claim. The loader also has a deployment-mode guard. Aggregate failures into one message: “Some books couldn't load. Rowan can still open. Retry · See affected choices.” If a missing book is essential, mark those calculations unavailable and protect stored choices. Don't silently recalculate a weaker character.
+
+**Local index recovery (24 December follow-up).** On self-hosted copies, **Details** lists the files that couldn't load. **Retry** fetches only those files and updates the same notice. It never reloads the page or writes to saved characters or installed books. Already-open pages may still use their original catalogs. Save your edits before refreshing, and check any choices or totals that depend on missing books.
+
+`BrewUtil2.getLocalBrewLoadStatus()` and `PrereleaseUtil.getLocalBrewLoadStatus()` return `null` for an unchecked or skipped index, otherwise `{loaded, failed, isRetrying, processing}`. The file lists cover that index only. Loaded entries include declared source IDs and `isRecovered`; failed filenames don't establish source IDs. `pRetryLocalBrew()` returns the updated snapshot. `processing` tracks the combined brew merge (`pending`, `merged` or `failed`), not the open page's catalog. A download doesn't verify a rule or refresh a sheet's calculations.
+
+**Local Sheet recovery.** The [class and subclass guard](../charactersheet/04-state-management.md#character-drafts-roster-persistence-and-deletion) checks the winning save against the Sheet's actual definitions before automatic repairs. If required rules are missing, download the original JSON, restore the books and reopen the character. This is not a check of every content dependency.
 
 ## 3A. The new DM experience: Party Tracker and Journey Tracker
 

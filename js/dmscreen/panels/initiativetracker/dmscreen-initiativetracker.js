@@ -422,8 +422,8 @@ export class InitiativeTrackerComponent extends BaseComponent {
 		const isImported = pending && this._state.importedEncounterHandoffIds?.includes(pending.id);
 		if (this._handoffReadError) summary.textContent = "The Encounter Workspace queue could not be read. It has not been cleared.";
 		else if (pending) {
-			summary.textContent = `Encounter Workspace: ${pending.source.name} · ${pending.entries.length} ${pending.entries.length === 1 ? "monster" : "monsters"} · queued ${new Date(pending.createdAt).toLocaleString()}. One-time import; later changes do not sync. Area notes and roll modifiers stay in the workspace.${isImported ? " Already imported into this panel; do not import again." : ""}`;
-		} else summary.textContent = "No Encounter Workspace snapshot queued. Queue selected monsters there, then refresh this panel.";
+			summary.textContent = `Encounter Workspace: ${pending.source.name} · ${pending.entries.length} combatant${pending.entries.length === 1 ? "" : "s"} · queued ${new Date(pending.createdAt).toLocaleString()}. One-time initiative snapshot. Later edits stay separate. Shared turns, notes and roll effects stay in the workspace.${isImported ? " Already imported into this panel; do not import again." : ""}`;
+		} else summary.textContent = "No snapshot queued. Use Send to DM Screen in Encounter Workspace, then refresh this panel.";
 		btnImport.disabled = this._isHandoffBusy || this._handoffReadError || !pending || !!this._state.isLocked || !!isImported;
 		btnClear.disabled = this._isHandoffBusy || !(pending || this._corruptHandoffToken);
 		btnClear.textContent = this._corruptHandoffToken ? "Clear damaged queue" : "Clear queue";
@@ -479,7 +479,7 @@ export class InitiativeTrackerComponent extends BaseComponent {
 			if (this._state.importedEncounterHandoffIds?.includes(expectedId)) throw new Error("Already imported into this panel. Clear the pending queue; do not import it again.");
 			if (!await InputUiUtil.pGetUserBoolean({
 				title: "Import Queued Encounter Here",
-				htmlDescription: "Append all queued monsters to this Initiative Tracker? Area notes and custom roll modifiers stay in Encounter Workspace. Future HP, conditions, and turns will not sync.",
+				htmlDescription: `Add ${this._pendingHandoff.entries.length} combatant${this._pendingHandoff.entries.length === 1 ? "" : "s"} as separate rows in this Initiative Tracker? Shared turns, notes and roll effects stay in Encounter Workspace. Later edits stay separate.`,
 				textYes: "Import Here",
 				textNo: "Cancel",
 			})) {
@@ -504,7 +504,7 @@ export class InitiativeTrackerComponent extends BaseComponent {
 				},
 			});
 			this._setEncounterHandoffStatus(result.ok
-				? `Imported ${result.count} monsters into this panel. The queue was cleared; no later changes will sync.`
+				? `Imported ${result.count} combatant${result.count === 1 ? "" : "s"} into this panel. The queue was cleared; no later changes will sync.`
 				: `${result.message} The pending snapshot was kept.`, {isError: !result.ok});
 		} catch (e) {
 			this._setEncounterHandoffStatus(`Import could not be completed: ${e.message}. The queue may still be pending; refresh before retrying.`, {isError: true});

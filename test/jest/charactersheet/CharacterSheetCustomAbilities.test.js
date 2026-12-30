@@ -368,6 +368,43 @@ describe("Character Sheet Custom Abilities", () => {
 	// Uses/Charges System Tests
 	// ===================================================================
 	describe("Custom Ability Uses System", () => {
+		test.each(["limited", "toggleable"])("%s costs and manual corrections update the linked feature and innate spell once", mode => {
+			charState.addFeature({name: "Shared pool", uses: {current: 3, max: 3, recharge: "short"}});
+			const feature = charState.getFeatures().find(it => it.name === "Shared pool");
+			const pool = charState.getResources().find(it => it.featureId === feature.id);
+			pool.linkedInnateSpellId = charState.addInnateSpell({
+				name: "Aid", source: "PHB", level: 2, uses: 3, recharge: "short", linkedResourceId: pool.id,
+			});
+			const other = charState.addResource({id: "independent", name: pool.name, current: 3, max: 3});
+			const cost = {resourceId: pool.id, cost: 2};
+			const id = charState.addCustomAbility({
+				name: "Flare",
+				mode,
+				...(mode === "limited" ? {resourceSource: {type: "linked", ...cost}} : {resourceCost: cost}),
+			});
+			const expectRemaining = n => {
+				expect(pool.current).toBe(n);
+				expect(feature.uses.current).toBe(n);
+				expect(charState.getInnateSpells().find(it => it.id === pool.linkedInnateSpellId).uses.current).toBe(n);
+				expect(other.current).toBe(3);
+			};
+
+			if (mode === "limited") {
+				expect(charState.useCustomAbility(id)).toBe(true);
+				expectRemaining(1);
+				expect(charState.useCustomAbility(id)).toBe(false);
+				expectRemaining(1);
+				expect(charState.restoreCustomAbilityUse(id)).toBe(true);
+				expectRemaining(2);
+			} else {
+				expect(charState.toggleCustomAbility(id)).toBe(true);
+				expectRemaining(1);
+				expect(charState.toggleCustomAbility(id)).toBe(false);
+				expect(charState.toggleCustomAbility(id)).toBeNull();
+				expectRemaining(1);
+			}
+		});
+
 		test("should track uses when uses object is provided", () => {
 			const abilityId = charState.addCustomAbility({
 				name: "Limited Power",

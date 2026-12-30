@@ -6,7 +6,7 @@ import {clearCharacterStorage} from "../utils/characterStorage";
 async function start (page: Page): Promise<ItemEditorPage> {
 	await page.goto("/charactersheet.html", {waitUntil: "domcontentloaded"});
 	await page.waitForFunction(() => !!(globalThis as any).charSheet?.spawn, null, {timeout: 120_000});
-	await new CharacterSheetPage(page).spawnCharacter("fighter//1");
+	await new CharacterSheetPage(page).spawnSavedCharacter("fighter//1", "Item editor fighter");
 	return new ItemEditorPage(page);
 }
 

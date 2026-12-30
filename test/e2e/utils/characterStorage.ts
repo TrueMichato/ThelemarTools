@@ -1,4 +1,4 @@
-import {Page} from "@playwright/test";
+import type {Page} from "@playwright/test";
 
 export interface CharacterFixture {
 	id: string;
@@ -12,30 +12,28 @@ export interface CharacterFixture {
  * Clears both localStorage and IndexedDB (localforage) entries.
  */
 export async function clearCharacterStorage (page: Page): Promise<void> {
+	const localKeys = ["charsheet-characters", "charsheet-current-character", "charsheet-reopen-last-character", "charsheet-last-character-id"];
 	// Clear the current document immediately, then install a one-shot init
 	// guard for the next navigation. Without the guard, every page reload in a
 	// persistence test would erase the character before the app can load it.
-	await page.evaluate(() => {
+	await page.evaluate(keys => {
 		sessionStorage.removeItem("__charsheet_test_storage_cleared");
-		localStorage.removeItem("charsheet-characters");
-		localStorage.removeItem("charsheet-current-character");
+		for (const key of keys) localStorage.removeItem(key);
 		try {
 			const req = indexedDB.deleteDatabase("localforage");
 			req.onerror = () => {};
 		} catch { /* ignore */ }
-	}).catch(() => {});
-	await page.addInitScript(() => {
+	}, localKeys).catch(() => {});
+	await page.addInitScript(keys => {
 		if (sessionStorage.getItem("__charsheet_test_storage_cleared")) return;
 		sessionStorage.setItem("__charsheet_test_storage_cleared", "1");
-		// Clear localStorage keys
-		localStorage.removeItem("charsheet-characters");
-		localStorage.removeItem("charsheet-current-character");
+		for (const key of keys) localStorage.removeItem(key);
 		// Clear IndexedDB (localforage) — the app actual storage backend
 		try {
 			const req = indexedDB.deleteDatabase("localforage");
 			req.onerror = () => {};
 		} catch { /* ignore */ }
-	});
+	}, localKeys);
 }
 
 /**

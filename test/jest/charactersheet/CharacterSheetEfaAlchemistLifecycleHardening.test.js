@@ -213,7 +213,7 @@ describe("EFA Alchemist Respec candidate isolation", () => {
 			getSpells: () => XPHB_SPELLS,
 			getFilteredSpellData: () => XPHB_SPELLS,
 			filterByAllowedSources: values => values,
-			saveCharacter: jest.fn().mockResolvedValue(undefined),
+			saveCharacter: jest.fn().mockResolvedValue(true),
 			renderCharacter: jest.fn(),
 		};
 		const respec = new CharacterSheetRespec({page, state});
@@ -238,7 +238,7 @@ describe("EFA Alchemist Respec candidate isolation", () => {
 
 		await respec._engine.apply();
 
-		expect(liveLoadSpy).toHaveBeenCalledTimes(1);
+		expect(liveLoadSpy).not.toHaveBeenCalled();
 		expect(state.getClasses()[0].subclass).toMatchObject({name: "Artillerist", source: "EFA"});
 		expectExactCleanup(state, artifacts);
 		expect(page.saveCharacter).toHaveBeenCalledTimes(1);

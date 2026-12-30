@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCE_PATH = ROOT / "homebrew" / "TravelersGuidetoThelemar.json"
 MANIFEST_PATH = ROOT / "tools" / "config" / "alloy_recipes.yaml"
 GENERATED_PATH = ROOT / "data" / "crafting.json"
+SHEET_CATALOG_PATH = ROOT / "data" / "generated" / "gendata-item-materials.json"
 AXIS_VALUES = {"na", "infinity", "-infinity"}
 MATERIAL_CATEGORIES = {"metal", "wood", "stone", "crystal", "cloth", "organic", "constructed", "condensate"}
 APPLIES_TO = {"weapon", "armor", "shield", "other"}
@@ -238,11 +239,14 @@ def main():
         # JSON is a strict subset of YAML 1.2, so the recipe manifest stays dependency-free.
         manifest = _load_json(MANIFEST_PATH)
         generated = _load_json(GENERATED_PATH)
+        sheet_catalog = _load_json(SHEET_CATALOG_PATH)
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1
 
     issues, reports, waivers = validate(catalog, manifest, generated)
+    if sheet_catalog != {key: generated.get(key) for key in ("itemMaterial", "draconicResonance")}:
+        issues.append("Generated sheet materials and resonances differ from the full crafting catalog.")
     if args.report:
         for name, recipe, field_count, passed in reports:
             status = "PASS" if passed else "FAIL"

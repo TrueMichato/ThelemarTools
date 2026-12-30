@@ -56,6 +56,42 @@
 		&tab_hidden {
 			display: none !important;
 		}
+
+		&start {
+			flex: none;
+			max-width: min(100%, 300px);
+			padding: 10px;
+
+			h3 {
+				font-size: 20px;
+			}
+
+			a {
+				display: inline-flex;
+				align-items: center;
+				gap: 5px;
+				min-height: 36px;
+				color: vars.$rgb-active-blue--dark;
+			}
+
+			.glyphicon {
+				font-size: 11px;
+			}
+		}
+
+		&start-row {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			justify-content: center;
+			gap: 0 14px;
+		}
+
+		&add-modal {
+			min-height: 0;
+			max-height: calc(100% - 16px);
+			max-width: calc(100% - 16px);
+		}
 	}
 
 	.dm__panel-bg {
@@ -117,7 +153,8 @@
 		display: none !important;
 	}
 
-	.panel-control-bar:hover {
+	.panel-control-bar:hover,
+	.panel-control-bar:focus-visible {
 		opacity: 1;
 		transition: opacity 0.1s;
 	}
@@ -147,8 +184,20 @@
 		right: initial;
 		bottom: 0;
 		left: 0;
+		border: 0;
+		padding: 2px;
+		cursor: pointer;
 		border-bottom-left-radius: 0;
 		border-top-right-radius: 5px;
+
+		&:focus-visible {
+			background: vars.$rgb-active-blue--dark;
+		}
+	}
+
+	// Leave the Initiative Tracker footer's Add Player button clickable.
+	.dm-screen-panel:has(.dm-init__wrp-controls) .panel-control-addtab {
+		bottom: 29px;
 	}
 
 	.panel-control-icon:first-of-type {
@@ -167,15 +216,19 @@
 
 	.panel-add {
 		display: flex;
-		justify-content: center;
+		flex-direction: column;
+		justify-content: safe center;
 		align-items: center;
-		font-size: 5rem;
-		color: vars.$rgb-border-grey;
+		overflow: auto;
 	}
 
 	.ve-btn-panel-add {
 		padding: 3px 3px 5px 6px;
-		display: block;
+		display: flex;
+		flex: none;
+		font-size: 5rem;
+		color: vars.$rgb-font--muted;
+		background: transparent;
 		border-radius: 5px;
 		cursor: pointer;
 		user-select: none;
@@ -185,6 +238,16 @@
 		&.faux-hover {
 			background: #e0e0e0;
 		}
+	}
+
+	.ve-btn-panel-add,
+	.dms__start :is(a, button) {
+		@include vars.mix-focus-visible;
+	}
+
+	.panel-control-addtab,
+	button.content-tab {
+		@include vars.mix-focus-visible($offset: -2px);
 	}
 
 	.board-content-hovering .ve-btn-panel-add {
@@ -743,11 +806,13 @@
 			color: rgb(255 255 255 / 70%);
 		}
 
-		.panel-add {
-			color: vars.$rgb-border-grey;
+		.dms__start a {
+			color: vars-night.$rgb-link-blue--night;
 		}
 
 		.ve-btn-panel-add {
+			color: vars-night.$rgb-font--night;
+
 			&:hover,
 			&.faux-hover {
 				background: #404040;

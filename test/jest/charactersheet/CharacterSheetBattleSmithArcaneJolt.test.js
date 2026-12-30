@@ -225,7 +225,7 @@ describe("EFA Battle Smith Arcane Jolt resource ownership", () => {
 			getClassFeatures: () => [],
 			getSubclassFeatures: () => [],
 			getOptionalFeatures: () => [],
-			saveCharacter: jest.fn(async () => {}),
+			saveCharacter: jest.fn(async () => true),
 			renderCharacter: jest.fn(),
 		};
 		const engine = new CharacterSheetRespecEngine({page, state});

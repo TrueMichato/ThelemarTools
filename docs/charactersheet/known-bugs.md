@@ -512,6 +512,206 @@ issue numbers stay stable.
 
 ## Resolved
 
+### CS-BUG-203 — Gilded Transference had no reaction uses — FIXED
+
+On a TGTT-AR Circle of the Gilded Druid, the Ar5 feature arrived at level 3
+but its spell trigger and minimum of one use looked like a free spell cast.
+The Sheet now recognizes an explicit ability-based reaction limit before
+checking for free casts, without overriding named shared costs. With Wisdom
+16, spending one of three uses leaves two through reload and a short rest;
+a long rest restores three. `CharacterSheetFeatureUseLimits.test.js` also
+covers a missing legacy counter, a shared cost and a real free cast. This
+does not select a gem or change Wild Shape costs. Fix: `b38bc119e`.
+
+### CS-BUG-202 — Blighted Shape did not grant Intimidation — FIXED
+
+The level-3 TGTT-2014 Druid received the Tal'Dorei feature but the ability
+label before the skill name prevented the fixed proficiency from applying.
+The subclass parser now recognizes the unconditional grant. With Charisma
+18, Intimidation changes from +4 to +6. Existing expertise, conditional
+text, rebuild, removal and reload are covered by
+`CharacterSheetSubclassFeatureProficiencies.test.js`. Fix: `b38bc119e`.
+
+### CS-BUG-201 — Quick Build combined Draconic editions on a saved Sorcerer — FIXED
+
+Continue a level-3 TGTT Draconic Sorcerer to 18 in Quick Build. The saved
+subclass had spell grants but no feature list, so the old lookup collected
+every Draconic printing, including duplicate Affinity and Wings and an extra
+Dragon Companion use. Quick Build now uses the same source-qualified
+subclass lookup as reload. It follows TGTT's explicit XPHB features at
+6 and 14 and PHB Draconic Presence at 18, matching ordinary Level Up.
+`CharacterSheetLoaderCopyResolution.test.js` also removes the TGTT entry
+to check that another printing cannot supply the missing progression.
+No book edits or automatic removal of previously stored grants. Fix: `58f026670`.
+
+### CS-BUG-200 — An old confirmation could break another character's Ioun bond — FIXED
+
+If the character changed while **End Ioun bond?** was open, confirming could
+break a bond on a different save with the same item ID. The confirmation now
+checks the original character, load generation and inventory row before
+committing. `CharacterSheetIounBondUi.test.js` covers changing characters,
+declining, confirming and ordinary attunement. Fix: `c20172cdd`.
+
+### CS-BUG-199 — Invisible could be missing from Conditions after Apply to Self — FIXED
+
+The Overview spell row showed **Grants: Invisible**, but the condition chip
+was missing until a full render, or stayed after concentration ended.
+Apply to Self and ending concentration now refresh Overview and Combat
+conditions directly. `lore-conditions-ui.spec.ts` checks the visible source
+and attack advantage through the actual controls.
+
+### CS-BUG-198 — Ending one grant erased an independent condition — FIXED
+
+Ending Greater Invisibility removed manual Invisible and its attack advantage.
+The first of two expiring toggles could do the same to the second. Combat's
+End button also removed an earlier +2 AC bonus instead of the selected spell;
+it now ends the selected custom effect by its instance ID. Spells and
+toggles share a single condition row by exact identity and release only
+their own grants. Removing the chip explicitly breaks those links. Expiry
+visits a snapshot so removing a condition cannot skip the next effect's timer.
+`CharacterSheetSpellEffects`, `CharacterSheetConditions`, `CharacterSheetActiveStateTeardown`,
+`CharacterSheetCompanionActor`, `CharacterSheetResourceSynchronization` and
+`CharacterSheetConcentrationConsumers` cover
+rest, reload, immunity, separate casters, lingering recasts and HP-only Undo.
+
+### CS-BUG-197 — The last suppressed item lost its restore button — FIXED
+
+When the Cloak of Displacement was the only combat effect, taking damage
+removed its bonus and the empty-state message replaced its controls.
+Combat now checks whether anything rendered before collapsing the panel.
+`CharacterSheetItemRecoveryFlight.test.js` covers suppression, restoring
+displacement and the genuinely empty panel after unequipping the cloak.
+
+### CS-BUG-196 — A delayed concentration decision could end a replacement cast — FIXED
+
+Closing during animation returned before the failed roll took effect. The
+late callback could then break a new character's spell or a recast with the
+same ID. A late Strain choice could charge new powers. Separately, the last
+round of a Lingering Spell could clear concentration on a fresh cast by name.
+The Sheet now commits ordinary failures at roll time, guards decisions by
+load and exact entries, and lets the old effect expire independently.
+`CharacterSheetConcentrationConsumers.test.js` covers the delayed controls,
+Combat quick save, simultaneous powers and one-round expiry.
+
+### CS-BUG-195 — A pending damage prompt could repeat a hit or absorb a later edit into Undo — FIXED
+
+Two submissions of 7 damage could take 40 HP to 26 instead of 33. Closing
+Advanced could apply a hit, and closing a later check could replace HP Undo
+with a snapshot of intervening edits. A full refresh could clear a pending
+attack; Combat's Bloodied badge and AC after dropping to zero could stay
+stale. The Sheet now consumes the amount once, records Undo at the hit,
+refreshes affected views, and resolves material backlash as a distinct hit.
+`CharacterSheetDamageIntake.test.js`
+and `spell-materials-and-shield.spec.ts` cover mitigations, interventions,
+paid spell outcomes, a namesake, independent saved rows, refused writes,
+Retry save and reload.
+
+### CS-BUG-194 — Apply to Self could revive an ended spell and leave Overview AC stale — FIXED
+
+A paid Shield of Faith left Overview at 12 instead of 14 after Apply, or at
+14 instead of 12 after End. A late Apply could recreate the effect after
+concentration ended, even after the same spell was cast again. The button now
+checks the actual committed concentration entry. Both actions update the
+calculated displays and use guarded persistence rather than reporting success
+after a refused write. `CharacterSheetResourceSynchronization.test.js` covers
+payment, cancellation, replacement, actor changes and failed saves.
+`spell-materials-and-shield.spec.ts` checks visible AC and canonical saves
+before and after both reloads.
+
+### CS-BUG-193 — Effect sizes granted extra uses and an unrelated rest restored Eternal Hero — FIXED
+
+The Gnoll mark could go from one expenditure at level 4 to **2/3** at level 5.
+Sacred Protection counted damage, Prestissimo counted targets, and Eternal
+Hero recovered on the rest used for an unrelated transfer. Official grants
+also counted targets or duration; preparation and infusion text created
+spendable pools. Source-qualified limits now apply at acquisition, load and
+recalculation. Only linked counters supply evidence of expenditure.
+`CharacterSheetFeatureUseLimits.test.js` exercises the grants, refusal, rests
+and Undo; `CharacterSheetQuickBuildSafety.test.js` checks Review and both
+advancement writers through saved reload.
+
+The bundled screen used individual class features, subclass features,
+optional features and named species/subrace traits. Of 29 TGTT entries
+mentioning both proficiency bonus and short/long rest, four miscounted
+uses (Sacred Protection, Aerial Surveyor, Unstable Poison, Thrill of the
+Hunt). Ten described genuine proficiency-based counts, four already had
+single-use limits, and eleven were passive, wrapper or separately managed
+rules. TGTT-IllR added Combat Methods and Suggestive Words. Checking ability
+modifiers separately exposed Prestissimo, Eternal Bastion and Eternal Hero.
+This is a targeted screen, not a count of every feature in all books.
+
+### CS-BUG-188 — Legacy Skill Expert had no editable level owner — FIXED
+
+Older saves can record a feat pick where today's class offers ASI or feat.
+Respec now checks the unique acquisition, both skill transitions and the
+original feat-ID claims before linking that feat to the rebuilt decision in
+the draft. Earlier class skills count for the initial Expertise options.
+`CharacterSheetRespecLevelFeatSkills.test.js` covers the edit, preservation of
+the underlying proficiency, reload, Undo and conflicting evidence.
+
+### CS-BUG-187 — Single-use species traits scaled with proficiency — FIXED
+
+Leveling a character with older Healing Hands uses could save 2/1. Celestial
+Revelation could also grow to 3/3 at level 5. Both traits now use the
+one-per-long-rest rule at acquisition, load and recalculation. The linked
+pool follows the feature without refreshing a spent use. See
+`CharacterSheetHealingHands.test.js`.
+
+### CS-BUG-186 — Quick Build lost the level that granted a subclass — FIXED
+
+On `5e0b63338`, take the same XPHB Fighter from 1 to 3 with Champion and average
+HP, either one level at a time or in Quick Build. Both granted the same features,
+but after reload only the ordinary route had a resolved
+`fighter|xphb:cl3:subclass:subclass:slot0`. Rebuilding the wizard removed the
+completed picker, and the history writer mistook that for no acquisition.
+`d8cf05458` separates earning a subclass from needing to pick it. See
+`CharacterSheetQuickBuildSafety.test.js` and `respec-workspace.spec.ts`; the
+Respec fixture now checks the actual level-3 choice instead of writing one.
+
+### CS-BUG-185 — Temporary spawns persisted a character and recovery copy — FIXED
+
+On `5e0b63338`, `charSheet.spawn("fighter/champion/5", {save: false})` could
+write once from Builder and again from Quick Build. Leaving the sheet also
+mirrored the supposedly temporary actor. `d8cf05458` keeps the actor temporary
+through both wizards and commits only a requested saved build, with its
+metadata. `spawn.spec.ts` keeps a saved sibling and checks both the roster
+and the temporary actor's recovery key after navigation.
+
+### CS-BUG-184 — Quick Actions obscured at 200% text in phone WebKit — FIXED
+
+**Reproduction on `c7f7136ee`**: At 390×844, night, the saved Ranger's
+Quick Actions button occupied y=676–724. At 100% the strip started at
+y=739. At 200% it started at y=646; both the center hit test and an
+ordinary tap hit Favored Foe instead. This was not a dice failure.
+
+**Fix**: Measure both bottom bars including safe-area padding and anchor
+them and Quick Actions to the visual viewport. A wider Chromium layout
+viewport can otherwise put the whole stack off-screen. `player-d20.spec.ts`
+checks the real targets at both sizes, taps initiative at 390×844 and death
+save at 320×640, then opens the AC breakdown from the strip. Both WebKit
+and Chromium phone emulation passed without forced taps.
+
+### CS-BUG-183 — Player checks, saves and attacks bypassed exhaustion tiers — FIXED
+
+On `65439acf9`, a 2014 level-3 Wisdom save at +2 used 12 for 14 instead of
+keeping 2 for 4. Several direct rolls also missed flat penalties. Separate
+fixes through `e98c3c394` cover the actual player callers. See the
+[roll audit](player-d20-audit.md) for controls, remaining exceptions and the
+numeric conditional follow-up in `85a231831`. `player-d20.spec.ts` checks the rendered
+save and persisted death failure.
+
+### CS-BUG-181 — Player skill checks ignored 2014 exhaustion — FIXED
+
+**Reproduction on `9f180a230`**: With 2014 exhaustion 2, Survival +5 and
+dice 12 and 2, a normal click after reload showed 17 instead of 7. Command-click
+worked because it explicitly supplied disadvantage.
+
+**Fix**: `_rollSkillCheck` now includes the existing check tier alongside
+other dice sources. It retains both sides of a cancellation and respects
+the chosen ability, opted-in effects and removals. The flat penalty remains
+zero under 2014 rules. `CharacterSheetExhaustionSkills.test.js` checks the
+actual DC outcome; `skill-exhaustion.spec.ts` checks the rendered rolls.
+
 ### CS-BUG-180 — Simulacrum cards, capped laboratory submission, and terminal visibility — FIXED
 
 **Status**: Fixed during Simulacrum integration on top of `e0834d4e0`.
@@ -3674,8 +3874,8 @@ green-on-revert and proved nothing.
 
 ### What the change actually did
 
-`_recalculateCustomModifiers()` gates on `mod.enabled` **alone** and never on
-`mod.conditional`. So storing a numeric conditional `enabled: true` leaks its
+At the time, `_recalculateCustomModifiers()` gated on `mod.enabled` **alone** and never on
+`mod.conditional`. So storing a numeric conditional `enabled: true` leaked its
 value into `customModifiers.skills` — and from there into `getSkillMod()`,
 which is both the number printed on the sheet and the modifier every skill
 roll uses.
@@ -3687,18 +3887,11 @@ Measured, same character, INT +1:
 | original code | **5** (correct) |
 | with the "fix" | **6** — the shove-only bonus applied to *every* Athletics check |
 
-This violates the documented invariant that conditional modifiers are not
-auto-applied. It is also inconsistent across the three roll handlers, because
-they compose differently:
-
-- `_rollSkillCheck` / `_rollSavingThrow` use `getSkillMod()` / `baseMod` only
-  and never add `aggregated.bonus` -> the conditional applies **always**.
-- `_rollAbilityCheck` adds `aggregated.bonus` **on top of** `baseMod` -> an
-  opted-in conditional `check:*` modifier is **double-counted**.
-
-So the change traded "offered but inert at roll time" for "silently always on,
-and double-counted on ability checks". Both are wrong; the second is worse
-because it puts a wrong number on the character sheet.
+This violated the documented invariant that conditional modifiers are not
+auto-applied. Skill and ordinary save rolls used the standing total without
+adding a selected adjustment. The suspected double count on direct ability
+checks did **not** reproduce in the follow-up: their starting point is the
+ability modifier alone, not the standing check total.
 
 ### Resolution
 
@@ -3708,8 +3901,8 @@ Reverted to:
 enabled: effect.enabled !== false && (carriesAdvFlag || !effect.conditional),
 ```
 
-Disabling a numeric conditional costs nothing (the picker still offers it) and
-is currently the only thing keeping it out of the quick-total.
+Disabling a numeric conditional kept it out of the old quick-total without
+removing it from the picker.
 
 ### Regression pins (falsified)
 
@@ -3734,15 +3927,16 @@ under the regression. It also needs an explicit `_recalculateCustomModifiers()`
 
 Full charactersheet suite: 432 suites / 13,100 tests green.
 
-### Genuine follow-up left open
+### Numeric follow-up — fixed separately
 
-Opting a **numeric** conditional in via the picker does not change a skill or
-save roll total, because `_rollSkillCheck` and `_rollSavingThrow` never consume
-`aggregated.bonus`. That is a real, pre-existing gap — it predates this batch
-and is not what CS-BUG-065 described. Fixing it means reconciling the three
-roll handlers' composition conventions (and removing the resulting
-double-count risk in `_rollAbilityCheck`), which is a generic change, not a
-subclass one.
+Both enabled and parser-default-off conditionals now stay out of standing
+skill, check, save and initiative bonuses. The [roll handlers](06-combat-system.md#conditional-modifier-picker-pre-roll-flow)
+apply the selected amount once. `CharacterSheetExhaustionSkills` exercises
+both registrations on a +5 skill with a fixed 12 against DC 18: clear,
+decline, accept, decline, remove gives **17, 17, 19, 17, 17**.
+`CharacterSheetExhaustionRolls` covers saves, both initiative handlers and
+the unchanged direct ability and tool controls. This does not change the
+withdrawn finding about picker reachability.
 
 ---
 

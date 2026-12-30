@@ -4,15 +4,32 @@ import {ItemEditorPage} from "../pages/ItemEditorPage";
 import {ItemPowerStatusPage} from "../pages/ItemPowerStatusPage";
 import {clearCharacterStorage} from "../utils/characterStorage";
 
-async function start (page: Page): Promise<{editor: ItemEditorPage; status: ItemPowerStatusPage}> {
+async function start (page: Page, {caster = false} = {}): Promise<{editor: ItemEditorPage; status: ItemPowerStatusPage}> {
 	await page.goto("/charactersheet.html", {waitUntil: "domcontentloaded"});
 	await page.waitForFunction(() => !!(globalThis as any).charSheet?.spawn, null, {timeout: 120_000});
-	await new CharacterSheetPage(page).spawnCharacter("fighter//1");
+	const sheet = new CharacterSheetPage(page);
+	if (caster) await sheet.spawnSavedCharacter("wizard[XPHB]/1/human", "Staff user");
+	else await sheet.spawnSavedCharacter("fighter//1", "Boots user");
 	return {editor: new ItemEditorPage(page), status: new ItemPowerStatusPage(page)};
 }
 
 test.describe("Operational item powers in Active States", () => {
 	test.beforeEach(async ({page}) => clearCharacterStorage(page));
+
+	test("Combat saves the staff charge and action with the spell, but not on cancellation", async ({page}) => {
+		test.setTimeout(180_000);
+		const {editor, status} = await start(page, {caster: true});
+		const id = await status.prepareChargedStaff();
+		await status.chooseStaffSpell("cancel");
+		expect(await status.powerTurn()).toEqual({concentration: "Detect Magic", actionAvailable: true, slots: 2});
+		expect((await editor.getRawItem(id)).chargesCurrent).toBe(3);
+		await status.chooseStaffSpell("confirm");
+		const paid = {concentration: "Levitate", actionAvailable: false, slots: 2};
+		expect(await status.powerTurn()).toEqual(paid);
+		await status.reload(id);
+		expect((await editor.getRawItem(id)).chargesCurrent).toBe(1);
+		expect(await status.powerTurn()).toEqual(paid);
+	});
 
 	for (const source of ["DMG", "XDMG"]) {
 		test(`${source} Boots power appears only while truly active across all three surfaces and reload`, async ({page}) => {
@@ -46,8 +63,9 @@ test.describe("Operational item powers in Active States", () => {
 			await status.expectActive(deactivateFrom, id, "Boots of Speed");
 			await status.openFromStatusWithKeyboard(deactivateFrom, id);
 			await status.deactivateFocusedPower(powerName);
-			await status.expectAbsent(deactivateFrom, id);
+			// Check the modal's restoration before expectAbsent clicks the tab again.
 			await status.expectFallbackFocus(deactivateFrom);
+			await status.expectAbsent(deactivateFrom, id);
 			await status.expectWalkSpeed(30);
 			for (const surface of ["overview", "combat", "play"] as const) await status.expectAbsent(surface, id);
 			await status.waitForPersistedPower(id, speedPower.id, false);
@@ -86,8 +104,8 @@ test.describe("Operational item powers in Active States", () => {
 		await status.expectStatusFocus("combat", ids[0]);
 		await status.openFromStatusWithKeyboard("combat", ids[0]);
 		await status.deactivateFocusedPower("Quick Step");
-		await status.expectAbsent("combat", ids[0]);
 		await status.expectFallbackFocus("combat");
+		await status.expectAbsent("combat", ids[0]);
 		await status.expectWalkSpeed(30);
 
 		await status.invokeFromInventory(ids[1], "Quick Step", "Activate");

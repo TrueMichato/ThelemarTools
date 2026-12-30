@@ -75,7 +75,7 @@ function getFixture ({classic = false, asi = false} = {}) {
 		getRaces: () => [],
 		getBackgrounds: () => [],
 		filterByAllowedSources: values => values,
-		saveCharacter: jest.fn().mockResolvedValue(undefined),
+		saveCharacter: jest.fn().mockResolvedValue(true),
 		renderCharacter: jest.fn(),
 	};
 	const respec = new CharacterSheetRespec({page, state});
@@ -114,7 +114,83 @@ async function stageChild (respec, type, selection) {
 	});
 }
 
+function legacySkillExpert (mutate = () => {}) {
+	const {state, page} = getFixture({classic: true});
+	const [fighter] = page.getClasses();
+	fighter.startingProficiencies = {skills: [{choose: {from: SKILLS, count: 2}}]};
+	page.getClasses = () => [fighter];
+	const save = state.toJson();
+	const feat = {
+		id: "old-skill-expert",
+		name: SKILL_EXPERT.name,
+		source: SKILL_EXPERT.source,
+		choices: {skills: ["stealth"], expertise: ["athletics"], ability: "con"},
+		appliedEffects: {skillProficiencies: {stealth: {before: 0, after: 1}, athletics: {before: 1, after: 2}}},
+	};
+	save.feats = [feat];
+	save.skillProficiencies = {athletics: 2, stealth: 1, persuasion: 1};
+	save.levelHistory[0].choices.skills = ["Athletics", "Persuasion"];
+	save.levelHistory[3].choices.feat = {name: feat.name, source: feat.source};
+	for (const row of save.levelHistory) delete row.decisions;
+	save.levelHistory[3].decisions = [{type: "feat", status: "resolved", selection: copy(save.levelHistory[3].choices.feat)}];
+	save.progressionOwnership = {
+		version: 1,
+		initialized: false,
+		values: {
+			skills: {stealth: {value: "stealth", sources: [`feat:${feat.id}`], preserved: false}},
+			expertise: {athletics: {value: "athletics", sources: [`feat:${feat.id}`], preserved: false}},
+		},
+	};
+	mutate(save, feat);
+	state.loadFromJson(save);
+	const respec = new CharacterSheetRespec({page, state});
+	respec._state = respec._engine.begin();
+	return {respec, state, page};
+}
+
 describe("Respec level-owned feat skill and expertise", () => {
+	it("recovers a unique unkeyed level feat from exact skill transitions and keeps the earlier class proficiency", async () => {
+		const {respec, state, page} = legacySkillExpert();
+		const before = state.toJson();
+		const child = getChild(respec, "nestedExpertise");
+		expect(child.status).toBe("resolved");
+		expect(child.options).toEqual(expect.arrayContaining(["athletics", "persuasion"]));
+		expect(respec._engine.state.getFeats()[0].sourceDecisionKey).toBe(child.parentSemanticKey);
+		await stageChild(respec, "nestedExpertise", ["persuasion"]);
+		expect(state.toJson()).toEqual(before);
+		expect(respec._engine.state.getSkillProficiency("athletics")).toBe(1);
+		expect(respec._engine.state.getSkillProficiency("persuasion")).toBe(2);
+		respec._engine.cancel();
+		expect(state.toJson()).toEqual(before);
+		respec._state = respec._engine.begin();
+		await stageChild(respec, "nestedExpertise", ["persuasion"]);
+		await expect(respec._engine.apply()).resolves.toBe(true);
+		const reopened = new CharacterSheetState();
+		reopened.loadFromJson(state.toJson());
+		const next = new CharacterSheetRespec({page: {...page, getState: () => reopened}, state: reopened});
+		next._engine.begin();
+		expect(getChild(next, "nestedExpertise")).toMatchObject({selection: ["persuasion"], status: "resolved"});
+		expect(reopened.getSkillProficiency("athletics")).toBe(1);
+		expect(reopened.getSkillMod("persuasion")).toBe(reopened.getAbilityMod("cha") + 2 * reopened.getProficiencyBonus());
+		await expect(respec._engine.undo()).resolves.toBe(true);
+		expect(state.getSkillProficiency("athletics")).toBe(2);
+		expect(state.getFeats()[0].sourceDecisionKey).toBeUndefined();
+	});
+
+	it.each([
+		["another acquisition", (save, feat) => save.feats.push({...feat, id: "second"})],
+		["a different owner", save => save.progressionOwnership.values.expertise.athletics.sources = ["feat:other"]],
+		["a conflicting recorded pick", save => save.levelHistory[3].decisions[0].selection = copy(OLD_FEAT)],
+		["a missing transition", (save, feat) => delete feat.appliedEffects.skillProficiencies.athletics],
+		["a contradictory rank", save => save.skillProficiencies.athletics = 1],
+	])("does not adopt legacy Expertise with %s", async (reason, mutate) => {
+		const {respec, state} = legacySkillExpert(mutate);
+		const before = state.toJson();
+		await expect(stageChild(respec, "nestedExpertise", ["persuasion"])).rejects.toThrow(/could not be identified|cannot safely/i);
+		expect(respec._engine.state.getFeats().some(feat => feat.sourceDecisionKey)).toBe(false);
+		expect(state.toJson()).toEqual(before);
+	});
+
 	it("discovers and edits Skill Expert beneath a classic PHB Fighter's ASI-or-feat choice", async () => {
 		const {respec, state, page} = getFixture({classic: true});
 		const parent = respec._engine.manifest.decisions.find(decision =>

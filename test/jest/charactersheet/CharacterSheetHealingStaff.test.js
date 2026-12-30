@@ -11,6 +11,7 @@
  */
 
 import "./setup.js";
+import {jest} from "@jest/globals";
 
 if (typeof globalThis.document === "undefined") {
 	globalThis.document = {
@@ -155,6 +156,43 @@ describe("R26 #3 — Staff of Healing helpers", () => {
 	// cast must NOT auto-heal: it rolls the amount, spends the charge, and surfaces a
 	// non-blocking "Apply to Self" affordance so the value can go to an ally or to self.
 	describe("R27 #4 — cast does not auto-heal; offers apply-to-self", () => {
+		afterEach(() => jest.restoreAllMocks());
+
+		it("rejects an unequipped staff before rolling the chosen level", async () => {
+			const state = clericState();
+			state.addItem(healingStaff());
+			const [{id}] = state.getItems();
+			const inv = makeInventory(state);
+			inv._page.saveCharacter = jest.fn();
+			const roll = jest.spyOn(inv, "_rollStaffHealing");
+			jest.spyOn(InputUiUtil, "pGetUserEnum").mockResolvedValueOnce(0).mockImplementationOnce(async () => {
+				state.setItemEquipped(id, false);
+				return 1;
+			});
+			await inv._pCastHealingStaff(id);
+			expect(roll).not.toHaveBeenCalled();
+			expect(state.getItemRaw(id).chargesCurrent).toBe(10);
+			expect(inv._page.saveCharacter).not.toHaveBeenCalled();
+		});
+
+		it("spends the last two charges once and saves destruction before reporting the result", async () => {
+			const state = clericState();
+			state.addItem(healingStaff({chargesCurrent: 2}));
+			const [{id}] = state.getItems();
+			const inv = makeInventory(state);
+			inv._page.saveCharacter = jest.fn(async () => !state.getItemRaw(id));
+			const toast = jest.spyOn(JqueryUtil, "doToast");
+			jest.spyOn(InputUiUtil, "pGetUserEnum").mockResolvedValue(1);
+			const random = jest.spyOn(Math, "random").mockReturnValue(0);
+			await Promise.all([inv._pCastHealingStaff(id), inv._pCastHealingStaff(id)]);
+			expect(random).toHaveBeenCalledTimes(1);
+			expect(state.getItemRaw(id)).toBeNull();
+			expect(inv._page.saveCharacter).toHaveBeenCalledTimes(1);
+			expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+				type: "danger", content: expect.stringMatching(/2 → 0\/10.*destroyed.*Saved/),
+			}));
+		});
+
 		it("casting Cure Wounds spends a charge but leaves the wielder's HP unchanged", async () => {
 			const state = clericState();
 			state._data.hp = {current: 1, max: 30};

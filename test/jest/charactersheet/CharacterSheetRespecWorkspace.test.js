@@ -46,7 +46,7 @@ describe("CharacterSheetRespec workspace", () => {
 			getSubclassFeatures: () => [],
 			getOptionalFeatures: () => [],
 			getSkillsList: () => ["athletics", "perception"],
-			saveCharacter: async () => {},
+			saveCharacter: jest.fn().mockResolvedValue(true),
 			renderCharacter: () => {},
 		};
 		respec = new CharacterSheetRespec({page, state});
@@ -272,6 +272,183 @@ describe("CharacterSheetRespec workspace", () => {
 
 		expect(respec._state.getSkillProficiency("athletics")).toBe(1);
 		expect(respec._state.getSkillProficiency("perception")).toBe(1);
+	});
+
+	it.each([true, false])("reviews the actual skill bonus and remaining owner before saving (shared: %s)", async shared => {
+		const {_engine: engine, _page: page} = respec;
+		if (shared) state.setBackground({name: "Scout", source: "TST", skillProficiencies: [{athletics: true}]});
+		state.addSkillProficiency("athletics");
+		state.updateLevelChoice(1, {skills: ["athletics"]});
+		state.addNamedModifier({name: "Independent", type: "skill:perception", value: 3});
+		respec._state = engine.begin();
+		const original = structuredClone(state._data);
+		const skill = engine.manifest.decisions.find(it => it.type === "skills" && it.className === "Fighter");
+		await engine.stageGraphMutation(skill.id, ["perception"], {
+			reverseParent: true,
+			apply: ({state: draft}) => respec._applyManifestSelectionMechanics(skill, ["perception"], skill.options, draft),
+		});
+		const draft = structuredClone(engine.state._data);
+		const review = engine.getChangeReview();
+		expect(engine.getChangeReview()).toEqual(review);
+		const kept = review.changes.find(row => row.label === "Athletics");
+		const gained = review.changes.find(row => row.label === "Perception");
+		expect(gained).toMatchObject({before: {rank: 0, bonus: 3}, after: {rank: 1, bonus: 5}});
+		expect(gained.detail).toContain("Fighter [XPHB] level 1");
+		expect(kept).toMatchObject({before: {rank: 1, bonus: 2}, after: {rank: shared ? 1 : 0, bonus: shared ? 2 : 0}});
+		if (shared) {
+			expect(kept.detail).toContain("Scout [TST]");
+			expect(review.losses).toEqual([]);
+		} else expect(review.losses).toContain(kept);
+		expect(state._data).toEqual(original);
+		expect(engine.state._data).toEqual(draft);
+		expect(globalThis.__csState).toBe(state);
+		expect(page.saveCharacter).not.toHaveBeenCalled();
+		const confirm = jest.spyOn(InputUiUtil, "pGetUserBoolean").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+		try {
+			await respec._onApplyDraft();
+			if (!shared) {
+				expect(confirm).toHaveBeenCalledWith(expect.objectContaining({htmlDescription: expect.stringContaining("Athletics")}));
+				expect(state._data).toEqual(original);
+				expect(engine.isDirty).toBe(true);
+				await respec._onApplyDraft();
+			} else expect(confirm).not.toHaveBeenCalled();
+			expect(page.saveCharacter).toHaveBeenCalledTimes(1);
+			const loaded = CharacterSheetState.deserialize(state.serialize());
+			for (const actor of [state, loaded]) {
+				expect(actor.getSkillMod("perception")).toBe(gained.after.bonus);
+				expect(actor.getSkillMod("athletics")).toBe(kept.after.bonus);
+			}
+		} finally {
+			confirm.mockRestore();
+		}
+	});
+
+	it("compares spent pools once, even with a linked feature and an identically named independent pool", () => {
+		state.addFeature({id: "wind", name: "Wind", source: "TST", uses: {current: 1, max: 3, recharge: "long"}});
+		const linked = state._data.resources[0];
+		state.addResource({id: "other", name: "Wind", current: 2, max: 2, recharge: "long"});
+		state.commitTurnReceipt({key: "wind", ownerUid: "wind|tst", sourceUid: "wind|tst", actionUid: "Second wind"});
+		state.setSpellSlots(1, 3, 2);
+		state.setCurrentHp(8);
+		const after = state.createDetachedCopy();
+		after.setCurrentHp(4);
+		after.setSpellSlotCurrent(1, 1);
+		after._data.resources.reverse();
+		after.setResourceCurrent(linked.id, 0);
+		const raw = structuredClone(state._data);
+		const draft = structuredClone(after._data);
+		const random = jest.spyOn(Math, "random");
+		const resources = jest.spyOn(CharacterSheetState.prototype, "getResources");
+		try {
+			const review = globalThis.CharacterSheetProgressionReview.compare({before: state, after});
+			expect(review.losses.map(row => row.summary).sort()).toEqual(["HP 8/10 → 4/10", "Level 1 slots 2/3 → 1/3", "Wind 1/3 → 0/3"]);
+			expect(review.changes.filter(row => row.label === "Wind")).toHaveLength(1);
+			expect(review.changes).toContainEqual(expect.objectContaining({kind: "turn", unchanged: true, summary: expect.stringContaining("used this turn")}));
+			expect(state._data).toEqual(raw);
+			expect(after._data).toEqual(draft);
+			expect(random).not.toHaveBeenCalled();
+			expect(resources).not.toHaveBeenCalled();
+		} finally {
+			random.mockRestore();
+			resources.mockRestore();
+		}
+	});
+
+	it("keeps repeat acquisitions distinct without warning on a surviving grant or a reorder", () => {
+		const grant = {name: "Skill Training", source: "TST"};
+		state._data.feats = [{...grant, id: "first", sourceDecisionKey: "one"}, {...grant, id: "second", sourceDecisionKey: "two"}];
+		const beforeManifest = {decisions: ["one", "two"].map((semanticKey, i) => ({
+			semanticKey,
+			className: "Fighter",
+			classSource: "XPHB",
+			classLevel: i === 0 ? 4 : 6,
+			label: grant.name,
+		}))};
+		const after = state.createDetachedCopy();
+		after._data.feats.reverse();
+		const compare = () => globalThis.CharacterSheetProgressionReview.compare({before: state, after, beforeManifest, afterManifest: beforeManifest});
+		expect(compare().changes).toEqual([]);
+		after._data.feats.pop();
+		expect(compare().losses).toEqual([]);
+		expect(compare().changes[0]).toMatchObject({
+			summary: "Keep Skill Training [TST]",
+			before: [expect.stringContaining("level 4"), expect.stringContaining("level 6")],
+			after: [expect.stringContaining("level 6")],
+		});
+	});
+
+	it("does not infer a legacy ability gain or assign an ambiguous balance to the first matching resource", () => {
+		state._data.feats.push({id: "old", name: "Training", source: "TST", choices: {ability: "con"}});
+		const pool = {id: "duplicate", name: "Energy", max: 4, recharge: "long"};
+		state._data.resources.push({...pool, current: 3}, {...pool, current: 1});
+		const after = state.createDetachedCopy();
+		after._data.resources.reverse();
+		const compare = () => globalThis.CharacterSheetProgressionReview.compare({before: state, after});
+		expect(compare().changes).toEqual([]);
+		after._data.feats[0].appliedEffects = {abilityDeltas: {con: 0}};
+		after._data.resources[0].current = 0;
+		const review = compare();
+		expect(review.changes).toContainEqual(expect.objectContaining({
+			kind: "ability",
+			before: 10,
+			after: 10,
+			detail: expect.stringMatching(/Training .*unknown.*Training .*\+0/),
+		}));
+		expect(review.losses).toEqual([expect.objectContaining({label: "Unverified uses", detail: expect.stringContaining("Energy 0/4")})]);
+	});
+
+	it("does not consume an earlier Undo, spend a use or change live evidence by previewing and discarding another edit", async () => {
+		const {_engine: engine, _page: page} = respec;
+		await engine.stageCandidateMutation(({state: draft}) => {
+			draft.setName("First");
+			draft.addResource({name: "Stamina", current: 1, max: 3, recharge: "short"});
+		});
+		await engine.apply();
+		const raw = state._data;
+		const before = structuredClone(raw);
+		const liveSerialize = jest.spyOn(state, "toJson");
+		const undo = engine._undoSnapshot;
+		respec._state = engine.begin();
+		await engine.stageCandidateMutation(({state: draft}) => draft.setName("Not saved"));
+		for (let i = 0; i < 2; i++) {
+			expect(engine.getChangeSummary()).toContainEqual(expect.objectContaining({summary: "Stamina stays 1/3", unchanged: true}));
+			expect(engine.getChangeReview().losses).toEqual([]);
+		}
+		engine.cancel();
+		expect(engine._undoSnapshot).toBe(undo);
+		expect(engine.canUndo).toBe(true);
+		expect(state._data).toBe(raw);
+		expect(state._data).toEqual(before);
+		expect(liveSerialize).not.toHaveBeenCalled();
+		expect(page.saveCharacter).toHaveBeenCalledTimes(1);
+	});
+
+	it("distinguishes same-name editions, preparation, companion retirement and lost child choices in one acknowledgement", async () => {
+		state.addSpell({name: "Light", source: "PHB", level: 0});
+		state.addSpell({name: "Shield", source: "PHB", level: 1, prepared: true}, true);
+		state._data.companions.push({id: "dog", name: "<Rex>", active: true});
+		const after = state.createDetachedCopy();
+		after._data.spellcasting.cantripsKnown[0].source = "XPHB";
+		after._data.spellcasting.spellsKnown[0].prepared = false;
+		after._data.companions[0].active = false;
+		const beforeManifest = {decisions: [
+			{semanticKey: "root", label: "Chosen feature"},
+			{semanticKey: "old", label: "Training", parentSemanticKey: "root", selection: ["Survival"]},
+		]};
+		const review = globalThis.CharacterSheetProgressionReview.compare({before: state, after, beforeManifest});
+		expect(review.losses.map(row => row.kind).sort()).toEqual(["companion", "dependent", "prepared", "spell"]);
+		expect(review.changes.map(row => row.summary)).toEqual(expect.arrayContaining(["Lose Light [PHB]", "Gain Light [XPHB]"]));
+		const confirm = jest.spyOn(InputUiUtil, "pGetUserBoolean").mockResolvedValueOnce(false);
+		try {
+			expect(await globalThis.CharacterSheetProgressionReview.pConfirm({review, issues: [{message: "Unresolved language"}]})).toBe(false);
+			expect(confirm).toHaveBeenCalledTimes(1);
+			const html = confirm.mock.calls[0][0].htmlDescription;
+			expect(html).toContain("Lose &lt;Rex&gt;");
+			expect(html).toContain("Remove Training: Survival");
+			expect(html).toContain("Unresolved language");
+		} finally {
+			confirm.mockRestore();
+		}
 	});
 
 	it("reverses Protector grants while preserving an independent martial/armor source", () => {
@@ -699,7 +876,7 @@ describe("CharacterSheetRespec workspace", () => {
 			getFilteredSpellData: () => [],
 			getSkillsList: () => [],
 			filterByAllowedSources: values => values,
-			saveCharacter: jest.fn().mockResolvedValue(undefined),
+			saveCharacter: jest.fn().mockResolvedValue(true),
 			renderCharacter: jest.fn(),
 		};
 		respec = new CharacterSheetRespec({page, state});
@@ -845,7 +1022,7 @@ describe("CharacterSheetRespec workspace", () => {
 			getFilteredSpellData: () => [],
 			getSkillsList: () => [],
 			filterByAllowedSources: values => values,
-			saveCharacter: async () => {},
+			saveCharacter: async () => true,
 			renderCharacter: () => {},
 		};
 		respec = new CharacterSheetRespec({page, state});
@@ -1019,7 +1196,7 @@ describe("CharacterSheetRespec workspace", () => {
 			getFilteredSpellData: () => [],
 			getSkillsList: () => [],
 			filterByAllowedSources: values => values,
-			saveCharacter: async () => {},
+			saveCharacter: async () => true,
 			renderCharacter: () => {},
 		};
 		respec = new CharacterSheetRespec({page, state});

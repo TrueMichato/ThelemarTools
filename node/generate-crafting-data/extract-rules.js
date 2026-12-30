@@ -1,4 +1,5 @@
 import {entriesToText} from "./crafting-utils.js";
+import {getCompleteCrafterMaterialEntries} from "./extract-complete-crafter.js";
 
 /**
  * Collects the crafting rules scattered across the six source books into a single `craftingRule`
@@ -72,6 +73,23 @@ const RULE_ALLOWLIST_BY_SOURCE = {
 	},
 };
 
+// Exact MM table cells only. The harvest resolver can also choose a different
+// printing or a single variant (e.g. Bone Naga), neither appropriate for links.
+const PARTS_BY_CREATURE_LINKS = new Map([
+	["{@creature Naga, Guardian|MM|Guardian Naga}", "{@creature Guardian Naga|MM}"],
+	["{@creature Naga, Spirit|MM|Spirit Naga}", "{@creature Spirit Naga|MM}"],
+	["{@creature Remorhaz, Young|MM|Young Remorhaz}", "{@creature Young Remorhaz|MM}"],
+	["{@creature Half-Ogre}", "{@creature Half-Ogre (Ogrillon)|MM|Half-Ogre}"],
+]);
+
+function _getRuleEntries (rule) {
+	if (rule.source === "COMCRAF" && rule.name === "Crafting Material Descriptions") return getCompleteCrafterMaterialEntries(rule);
+	if (rule.source !== "COMCRAF" || rule.name !== "Parts by Creature") return rule.entries || [];
+	return MiscUtil.getWalker().walk(MiscUtil.copyFast(rule.entries), {
+		string: str => PARTS_BY_CREATURE_LINKS.get(str) ?? str,
+	});
+}
+
 /**
  * @param {Record<string, object>} books Keyed source books.
  * @returns {object[]} `craftingRule` entities.
@@ -92,7 +110,7 @@ export function extractCraftingRules (books) {
 				ruleCategory: allowlist?.[rule.name] || RULE_NAME_TO_CATEGORY[rule.name.toLowerCase()] || "crafting",
 				ruleType: rule.ruleType,
 				...(rule.otherSources ? {otherSources: rule.otherSources} : {}),
-				entries: rule.entries || [],
+				entries: _getRuleEntries(rule),
 			});
 		}
 

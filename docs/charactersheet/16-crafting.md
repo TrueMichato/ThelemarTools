@@ -180,12 +180,19 @@ finished sword has** (MTL). See [21-item-materials.md](./21-item-materials.md).
 
 ### Lazy loading
 
-`data/crafting.json` is ~2.5 MB — an order of magnitude larger than anything else the sheet loads,
-and most characters never harvest. It is **not** in the initial `Promise.all`; `pGetCraftingCatalog()`
-fetches it on first use and caches the promise, so concurrent callers share one request and a
-failed load is not retried in a loop. A failure is non-fatal: the flows show an empty state.
-Homebrew `craftingMaterial` entities are merged into that lazy catalog by case-insensitive
-`name|source` identity, including any nested `variantComponent` authored in Makebrew.
+Equipment effects need `itemMaterial` and `draconicResonance` even on characters who never
+craft. Startup loads only those two arrays from `data/generated/gendata-item-materials.json`
+(about 85 kB). Do **not** use `DataUtil.itemMaterial.loadJSON()` here: other tools use that
+loader for the full `data/crafting.json` (about 2.9 MB). If the projection is unavailable,
+the sheet warns that equipment effects may be missing, still merges installed brew and never
+downloads the full file as a startup fallback.
+
+The first Harvest or Craft request calls `pGetCraftingCatalog()`. Concurrent callers share
+one request and one indexed catalog. Before installing it, the sheet compares both shared
+arrays against the generated startup data, **not** the brew-merged lists. A mismatched or
+unavailable catalog returns `null` and the workbench reports the failure. Reload to retry.
+Homebrew `craftingMaterial` inputs still override by normalized material name, including
+any nested `variantComponent` authored in Makebrew.
 
 ## Settings
 
@@ -570,11 +577,8 @@ mirroring the Scribe Spell modal, so a player is never trapped by advice they di
 
 ## Adding to the data
 
-Never hand-edit `data/crafting.json` — it is generated. Edit the source (a homebrew book, or
-`data/items-variant-components-ar8.json`), then run `npm run gen:crafting`.
-
-`test/jest/CraftingDataFreshness.test.js` regenerates and diffs against the committed file, so
-forgetting that step fails loudly instead of leaving the sheet disagreeing with `crafting.html`.
+Never hand-edit either generated file. Edit the source (a homebrew book or
+`data/items-variant-components-ar8.json`), then [regenerate both outputs](../crafting/03-generator.md).
 
 ## Tests
 
@@ -582,6 +586,7 @@ forgetting that step fails loudly instead of leaving the sheet disagreeing with 
 |---|---|
 | `CharacterSheetVariantComponentInvariant.test.js` | Casting never reads categorisation; the shared-stack rule |
 | `CharacterSheetCraftingCatalog.test.js` | Indexing, name normalisation, the twin merge — including against the real generated data |
+| `CharacterSheetCraftingCatalogLoader.test.js` | Startup vs first use, brew deduplication, concurrent loads, missing or mismatched data |
 | `CharacterSheetCrafting.test.js` | Readiness, consumption, alternatives, quantity rolls, advisories, the cooking ladder and its tier fallback, the back-reference carry, the safe-effect allowlist and its `damage:` normalisation, the formula advisory, summed demand across component groups, repeat display, fractional portions, partial spend under "Craft anyway", multi-stack and materials-first consumption, the near-empty clamp, the foraged-material complement, the stake predicate, band-open policy, the undo ledger |
 | `CharacterSheetModal.test.js` | The shared modal wrapper every flow's dialogs go through |
-| `CraftingDataFreshness.test.js` | `data/crafting.json` matches its sources |
+| `CraftingDataFreshness.test.js` | Both generated files match their sources and the projection contains exactly the two shared arrays |

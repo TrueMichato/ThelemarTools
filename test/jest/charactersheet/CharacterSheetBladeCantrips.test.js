@@ -253,7 +253,9 @@ describe("_buildCastOptionItems", () => {
 		});
 		const items = spells._buildCastOptionItems({id: "s1", name: "Fireball", source: "XPHB", level: 3}, {level: 3});
 		const labels = items.map(i => i.label);
-		expect(labels[0]).toMatch(/Cast \(level 3\)/);
+		// No level-3 slots remain; quick cast will pay from level 4.
+		expect(labels[0]).toMatch(/Cast \(level 4\)/);
+		expect(items[0].sublabel).toContain("2 remaining");
 		expect(labels.some(l => /Upcast to level 4/.test(l))).toBe(true);
 		expect(labels.some(l => /Upcast to level 5/.test(l))).toBe(true);
 		expect(labels.some(l => /Upcast to level 6/.test(l))).toBe(false);

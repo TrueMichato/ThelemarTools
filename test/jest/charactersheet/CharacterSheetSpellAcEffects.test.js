@@ -260,6 +260,25 @@ describe("Spell AC Effects", () => {
 	// AC Breakdown (UI display path)
 	// =================================================================
 	describe("getAcBreakdown with spell effects", () => {
+		test("a recorded medium armor cap is not replaced by a fixed +2", () => {
+			state.setAbilityBase("dex", 18);
+			state.setArmor({name: "Half Plate", type: "medium", ac: 15, dexterityMax: 3});
+			expect(state.getAc()).toBe(18);
+			expect(state.getAcBreakdown()).toMatchObject({total: 18, components: [{value: 15}, {name: "DEX modifier (max 3)", value: 3}]});
+		});
+
+		test("named AC sources retain their actual values without borrowing an expiry from another state", () => {
+			state.startCombat();
+			state.addActiveState("custom", {name: "Ward", sourceFeatureId: "ward", customEffects: [{type: "bonus", target: "ac", abilityMod: "int"}]});
+			state.addActiveState("custom", {name: "Ward", sourceFeatureId: "other", duration: "2 rounds", customEffects: [{type: "bonus", target: "ac", value: -1}]});
+			const read = () => state.getAcBreakdown().components.find(c => c.type === "state").sources;
+			expect(read()).toMatchObject([{name: "Ward", value: 3, roundsRemaining: null}, {name: "Ward", value: -1, roundsRemaining: 2}]);
+			state.advanceRound();
+			expect(read()[1].roundsRemaining).toBe(1);
+			state.advanceRound();
+			expect(read()).toMatchObject([{name: "Ward", value: 3, roundsRemaining: null}]);
+		});
+
 		test("Mage Armor should show in AC breakdown", () => {
 			state.activateState("custom", {
 				name: "Mage Armor",

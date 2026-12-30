@@ -1203,6 +1203,7 @@ describe("EFA Tinker's Magic and Magic Item Tinker transactions", () => {
 			},
 		});
 		const {inventory} = makeInventory(state);
+		const resolveCatalog = jest.spyOn(state, "_getEfaTinkersMagicCatalogOptions");
 
 		const replicateHtml = inventory._renderItemRow(state.getItems().find(item => item.id === replica.itemId)).outerHTML;
 		expect(replicateHtml).toContain("charsheet__item-efa-charge");
@@ -1213,6 +1214,9 @@ describe("EFA Tinker's Magic and Magic Item Tinker transactions", () => {
 		expect(unrelatedHtml).not.toContain("charsheet__item-efa-charge");
 		expect(unrelatedHtml).not.toContain("charsheet__item-efa-drain");
 		expect(unrelatedHtml).not.toContain("charsheet__item-efa-transmute");
+		expect(resolveCatalog).not.toHaveBeenCalled();
+		expect(state.getEfaArtificerTinkerOptions().tinkersMagic.items).toContainEqual(expect.objectContaining({itemUid: "Basket|XPHB", ok: true}));
+		expect(resolveCatalog).toHaveBeenCalledTimes(1);
 	});
 
 	test("Pact-only Charge stays enabled and clickable from Inventory and Combat Actions", () => {

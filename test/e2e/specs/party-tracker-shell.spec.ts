@@ -15,7 +15,7 @@ const watchErrors = (page: Page) => {
 };
 
 test.describe("Party Tracker page shell", () => {
-	test("tips on first visit, lens keys, Settings overlay and a theme that survives a reload", async ({page}) => {
+	test("inline first-visit hint, on-demand Tips, lens keys, Settings and a theme that survives reload", async ({page}) => {
 		const errs = watchErrors(page);
 		await page.setViewportSize({width: 1440, height: 900});
 		await page.goto("/partytracker.html");
@@ -25,11 +25,18 @@ test.describe("Party Tracker page shell", () => {
 		await expect(page.locator("#pt-meta")).toHaveText("No characters");
 		await expect(page.locator("#pt-empty")).toBeVisible();
 
-		// First visit shows the tips; Esc closes them and remembers it.
 		const help = page.locator("#pt-help");
+		await expect(help).toBeHidden();
+		await expect(page.locator("#pt-hint")).toContainText("Tips");
+		await expect(page.locator("#pt-add-btn")).toBeEnabled();
+		await page.locator("#pt-help-btn").click();
 		await expect(help).toBeVisible();
 		await page.keyboard.press("Escape");
 		await expect(help).toBeHidden();
+		await expect(page.locator("#pt-hint")).toBeHidden();
+		await page.keyboard.press("?");
+		await expect(help).toBeVisible();
+		await page.keyboard.press("Escape");
 
 		// Number keys switch the lens.
 		await page.keyboard.press("4");
@@ -58,6 +65,7 @@ test.describe("Party Tracker page shell", () => {
 		await expect(root).toHaveAttribute("data-pt-theme", "forge");
 		await expect(root).toHaveAttribute("data-pt-lens", "travel");
 		await expect(help).toBeHidden();
+		await expect(page.locator("#pt-hint")).toBeHidden();
 
 		// Back to the default clears the attribute and the stored choice.
 		await page.locator("#pt-settings-btn").click();
