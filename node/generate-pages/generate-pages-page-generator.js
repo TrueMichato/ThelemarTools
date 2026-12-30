@@ -1,6 +1,7 @@
 import Handlebars from "handlebars";
 import fs from "fs";
 import {HtmlGeneratorListButtons} from "./generate-pages-html-generator.js";
+import {STANDALONE_ASSET_QUERY} from "../standalone-assets.js";
 
 /** @abstract */
 export class PageGeneratorBase {
@@ -110,11 +111,21 @@ export class PageGeneratorGeneric extends PageGeneratorBase {
 	_scriptsRenderAdditional;
 	_scripts;
 	_scriptsModules;
+	_assetModules = [];
+
+	_getAssetModules () {
+		return ["omnisearch/omnisearch-backing.js", ...this._assetModules];
+	}
 
 	_getData () {
+		// An entry query doesn't propagate to imports. Map a single URL for all consumers.
+		const root = this._page.includes("/") ? "/js/" : "./js/";
+		const imports = Object.fromEntries(this._getAssetModules().map(file => [`${root}${file}`, `${root}${file}${STANDALONE_ASSET_QUERY}`]));
 		return {
 			...super._getData(),
 
+			siteQuery: STANDALONE_ASSET_QUERY,
+			importMap: JSON.stringify({imports}, null, "\t"),
 			scriptsLibAdditional: this._scriptsLibAdditional,
 			scriptsLibAdditionalRemote: this._scriptsLibAdditionalRemote,
 			scriptsUtilsAdditional: this._scriptsUtilsAdditional,

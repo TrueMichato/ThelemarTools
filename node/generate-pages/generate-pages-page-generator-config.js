@@ -41,28 +41,21 @@ const ENCOUNTER_SHARED_MODULES = [
 	"encounterworkspace/encounterworkspace-state.js",
 ];
 
-function getStandaloneImportMap (modules) {
-	const imports = Object.fromEntries(modules.map(file => [`./js/${file}`, `./js/${file}${STANDALONE_ASSET_QUERY}`]));
-	return JSON.stringify({imports}, null, "\t");
-}
-
 class _PageGeneratorStandalone extends PageGeneratorGeneric {
-	_assetModules = [];
-
-	_getData () {
-		// An entry query does not propagate to imports. Map the same URLs for static and
-		// dynamic imports so each page has only one store, including on subpath hosts.
-		const assetQuery = STANDALONE_ASSET_QUERY;
-		const entry = this._page.replace(/\.html$/, ".js");
-		const modules = [
-			entry, ...this._assetModules, ...PARTY_RESTORE_MODULES,
+	_getAssetModules () {
+		return [
+			this._page.replace(/\.html$/, ".js"), ...super._getAssetModules(), ...PARTY_RESTORE_MODULES,
 			"utils-brew/utils-brew-base.js", "utils-brew/utils-brew-public-cache.js", "utils-brew/utils-brew-ui-local.js", "utils-font.js",
 		];
+	}
+
+	_getData () {
+		const assetQuery = STANDALONE_ASSET_QUERY;
+		const entry = this._page.replace(/\.html$/, ".js");
 		return {
 			...super._getData(),
 			scriptsModules: this._scriptsModules.map(file => file === entry ? `${file}${assetQuery}` : file),
 			assetQuery,
-			importMap: getStandaloneImportMap(modules),
 		};
 	}
 }
@@ -95,6 +88,7 @@ class _PageGeneratorDmscreen extends _PageGeneratorStandalone {
 	];
 	_assetModules = [
 		...ENCOUNTER_SHARED_MODULES,
+		"itembuilder/itembuilder-core.js",
 		"dmscreen/dmscreen-panel.js",
 		"dmscreen/dmscreen-migrator.js",
 		"dmscreen/panels/initiativetracker/dmscreen-initiativetracker.js",
@@ -183,15 +177,15 @@ class _PageGeneratorItemPack extends PageGeneratorGeneric {
 	_pageTitle = "Item Pack Workspace";
 	_pageDescription = "Edit local item packs and review 5etools exports without installing homebrew.";
 
+	_getAssetModules () {
+		return [
+			"itempack.js", ...getPageModules("itempack"),
+			"itembuilder/itembuilder-identity.js", "itembuilder/itembuilder-composition-rules.js", "itembuilder/itembuilder-upgrade-rules.js",
+		];
+	}
+
 	_getData () {
-		return {
-			...super._getData(),
-			assetQuery: STANDALONE_ASSET_QUERY,
-			importMap: getStandaloneImportMap([
-				"itempack.js", ...getPageModules("itempack"),
-				"itembuilder/itembuilder-identity.js", "itembuilder/itembuilder-composition-rules.js", "itembuilder/itembuilder-upgrade-rules.js",
-			]),
-		};
+		return {...super._getData(), assetQuery: STANDALONE_ASSET_QUERY};
 	}
 }
 
@@ -403,6 +397,7 @@ class _PageGeneratorMakebrew extends PageGeneratorGeneric {
 	_scriptsModules = [
 		"makebrew.js",
 	];
+	_assetModules = ["itembuilder/itembuilder-core.js"];
 }
 
 class _PageGeneratorMakecards extends PageGeneratorGeneric {

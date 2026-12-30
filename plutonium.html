@@ -50,6 +50,13 @@
 	<!-- OpenSearch -->
 	<link rel="search" href="open-search.xml" title="Search ThelemarTools" type="application/opensearchdescription+xml">
 
+	<script type="importmap">
+{
+	"imports": {
+		"./js/omnisearch/omnisearch-backing.js": "./js/omnisearch/omnisearch-backing.js?tracker-11"
+	}
+}
+	</script>
 	<script type="text/javascript" src="sw-injector.js"></script>
 
 	<script blocking="render" type="module" src="js/styleswitch.js"></script>
@@ -157,11 +164,11 @@
 <!--5ETOOLS_AD_ADHESION-->
 
 <script type="text/javascript" defer src="js/parser.js"></script>
-<script type="text/javascript" defer src="js/utils.js"></script>
+<script type="text/javascript" defer src="js/utils.js?tracker-11"></script>
 <script type="text/javascript" defer src="js/utils-ui.js"></script>
 <script type="text/javascript" defer src="lib/localforage.js"></script>
-<script type="module" defer src="js/omnidexer.js"></script>
-<script type="module" src="js/omnisearch.js"></script>
+<script type="module" defer src="js/omnidexer.js?tracker-11"></script>
+<script type="module" src="js/omnisearch.js?tracker-11"></script>
 <script type="module" src="js/filter.js"></script>
 <script type="module" src="js/utils-dataloader.js"></script>
 <script type="module" src="js/utils-font.js"></script>

@@ -124,7 +124,7 @@ function captureUpgradeResponses (page) {
 
 async function checkFreshResources (page, files, responses) {
 	const resources = await page.evaluate(() => performance.getEntriesByType("resource").map(r => [r.name, r.transferSize]));
-	const revision = await page.evaluate(() => new URL(document.querySelector("script[src*='js/navigation.js'], script[src*='js/itempack.js']").src).search);
+	const revision = await page.evaluate(() => new URL(document.querySelector("script[src*='js/navigation.js?'], script[src*='js/itempack.js'], script[src*='js/utils.js?']").src).search);
 	assert.ok(revision, "Expected versioned standalone scripts");
 	for (const file of files) {
 		const matches = resources.filter(([url]) => url.split("?")[0] === file);
@@ -138,6 +138,28 @@ async function checkFreshResources (page, files, responses) {
 	}
 }
 
+test("warm upgrade: reference pages load one current search index and item projection", async t => {
+	const page = await browser.newPage({serviceWorkers: "block"});
+	t.after(() => page.close());
+	const files = ["utils.js", "omnidexer.js", "omnisearch.js", "omnisearch/omnisearch-backing.js", "itembuilder/itembuilder-core.js"].map(name => `${base}js/${name}`);
+	release = "old";
+	const primed = captureUpgradeResponses(page);
+	await page.goto(`${base}items.html`);
+	for (const file of files) {
+		const response = [...primed.values()].find(it => it.url().split("?")[0] === file);
+		assert.ok(response?.ok(), `Missing initial ${file}`);
+		assert.match(response.headers()["cache-control"], /max-age=600/);
+	}
+	await page.goto("about:blank");
+	release = "new";
+	const responses = captureUpgradeResponses(page);
+	await page.goto(`${base}items.html?upgrade`);
+	await checkFreshResources(page, files, responses);
+	await expect(page.locator(".ve-itm__wrp-list--mundane a").first()).toBeVisible();
+	await page.locator("#lst__search").pressSequentially("longsword");
+	await expect(page.locator(".ve-itm__wrp-list--mundane a[href*='longsword']").first()).toBeVisible();
+});
+
 test("warm upgrade: the Sheet opens with matching state, Play and export modules", async t => {
 	const page = await browser.newPage({viewport: {width: 390, height: 844}, serviceWorkers: "block"});
 	t.after(() => page.close());
@@ -148,7 +170,7 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 		"charactersheet-spells", "charactersheet-inventory", "charactersheet-upgrades", "charactersheet-rest",
 		"charactersheet-features", "charactersheet-customabilities", "charactersheet-spell-materials", "charactersheet-rollhistory",
 		"charactersheet-materials", "charactersheet-levelup", "charactersheet-quickbuild", "charactersheet-progression",
-		"charactersheet-builder", "charactersheet-spawn-drivers", "charactersheet-spawn-prompts",
+		"charactersheet-builder", "charactersheet-spawn-drivers", "charactersheet-spawn-prompts", "charactersheet-filter-picker-helpers",
 	]
 		.map(name => `${base}js/charactersheet/${name}.js`);
 	release = "old";
@@ -270,7 +292,7 @@ if (process.argv.includes("--worker")) {
 		await page.reload();
 		assert.ok(await page.evaluate(() => !!navigator.serviceWorker.controller));
 		await page.context().setOffline(true);
-		const pages = ["index", "charactersheet", "partytracker", "journeytracker", "encounterworkspace", "dmscreen", "itempack", "crafting"];
+		const pages = ["index", "charactersheet", "partytracker", "journeytracker", "encounterworkspace", "dmscreen", "itempack", "crafting", "items", "spells"];
 		const assets = new Set([`${base}js/navigation.js`]);
 		let revision;
 		for (const name of pages) {

@@ -4,11 +4,31 @@ See [Reference-list rendering](../../docs/list-virtualization.md) for the virtua
 row lifecycle, compatibility option, rollout boundary, and measured results.
 
 - **`measure.mjs`** measures load/interaction response and checks logical content.
+- **`measure-site.mjs`** follows real menu clicks and global search across documents.
 - **`measure-sheet.mjs`** measures actual Sheet input and verifies independent durable readback (below). It does not use list readiness.
 - **`profile.mjs`** ranks sampled CPU self time during a real page load.
 
 Requires the existing `playwright` and `http-server` development dependencies and Playwright
 Chromium. Run benchmarks sequentially, without other browser tests or CPU-heavy jobs.
+
+## Site navigation and global search: `site-trusted-v1`
+
+```bash
+node scripts/perf/measure-site.mjs --catalog "$PUBLIC_MANIFEST" --pages index,items,actions --runs 3 --out "$OUT/site.json"
+```
+
+Use installed headless Chrome (1440×1000, 1× CPU) or `--channel chromium --touch`
+for emulation. The public manifest needs its sibling `r5-indexed/` response directory;
+omit `--catalog` for a lean run with no auto books (excludes Crafting). This isolated
+loopback run mirrors fetch/XHR, blocks external DNS and service workers, and stubs
+remote fonts/images and missing `/img`. Never use personal data. `index` types a
+primer and ten queries, opens the XPHB Fireball result and searches again in Spells.
+Other destinations use Home menu clicks or `--direct`. Times cover clicks across time
+origins or final input through a two-frame opportunity, not INP or persistence.
+Use `--interactions` for Items/Spells list controls, `--history enabled|disabled`
+for restoration, and `--profile` separately. Compare ordered outcomes and configuration
+with `--compare FILE` using the same driver. Run `--controls` without the catalog for
+delayed/wrong results and with it for a missing book.
 
 ## Repeated Sheet actions: `sheet-actions-v1`
 
