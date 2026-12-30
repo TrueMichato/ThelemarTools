@@ -12958,13 +12958,10 @@ class CharacterSheetPage {
 			row.querySelector(".charsheet__end-state-btn").addEventListener("click", async () => {
 				if (state.stateTypeId === "sunShield" && !this._tryConsumeActiveStateToggleAction(state.stateTypeId, stateType)) return;
 				if (isSpellEffect) {
-					// For spell effects that grant conditions, also remove those conditions
-					if (state.grantsConditions?.length > 0) {
-						for (const conditionName of state.grantsConditions) {
-							this._state.removeCondition(conditionName);
-						}
+					if (!state.active || this._state.getActiveState(state.id) !== state) {
+						JqueryUtil.doToast({type: "warning", content: "This spell effect has changed. Check the active effects before ending it."});
+						return;
 					}
-					// Remove the spell effect state
 					this._state.removeActiveState(state.id);
 				} else {
 					// Check if this is a custom ability state
@@ -17015,6 +17012,8 @@ class CharacterSheetPage {
 		// This also updates Combat states, defenses, attacks and quick buttons.
 		// Combat.render() would discard the armed rider for an unfinished attack.
 		this._renderActiveStates();
+		this._renderConditions();
+		this._combat?.renderCombatConditions?.();
 		if (entries.some(it => it.summonedWeapon)) {
 			this._inventory?.render?.();
 			this._playMode?._renderActionsHub?.();

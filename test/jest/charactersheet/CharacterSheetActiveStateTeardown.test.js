@@ -108,6 +108,33 @@ describe("#9 — Zodiac Form (Aurochs) effects fully drop on deactivate", () => 
 });
 
 describe("#9 SCOPE GUARD — non-druid built-in active states tear down correctly", () => {
+	it.each([true, false])("expires independent Invisible grants once each (short grant first: %s)", shortFirst => {
+		const state = new CharacterSheetState();
+		state.startCombat();
+		state.addCondition("Deafened");
+		const ac = state.getAc();
+		if (shortFirst) state.activateState("shadowSneak");
+		state.activateState("veilOfLies", {duration: "2 rounds"});
+		if (!shortFirst) state.activateState("shadowSneak");
+		state.addActiveState("custom", {sourceFeatureId: "guard", duration: "2 rounds", customEffects: [{type: "bonus", target: "ac", value: 2}]});
+		expect(state.advanceRound()).toEqual(["Shadow Sneak"]);
+		expect(state.getAdvantageState("attack").sources).toEqual(["Invisible"]);
+		expect(state.getAc()).toBe(ac + 2);
+		state.advanceRound();
+		expect(state.getAdvantageState("attack").advantage).toBe(false);
+		expect(state.getAc()).toBe(ac);
+		expect(state.getConditionNames()).toEqual(["Deafened"]);
+	});
+
+	it("ends Shadow Sneak's last transient grant on leaving combat", () => {
+		const state = new CharacterSheetState();
+		state.startCombat();
+		state.activateState("shadowSneak");
+		expect(state.getAdvantageState("attack").advantage).toBe(true);
+		state.endCombat();
+		expect(state.getAdvantageState("attack").advantage).toBe(false);
+	});
+
 	it("Rage: STR advantage applies while raging and fully drops after deactivate", () => {
 		// A plain state instance (no Barbarian class required — the active-state
 		// machinery is class-agnostic); proves the built-in ACTIVE_STATE_TYPES

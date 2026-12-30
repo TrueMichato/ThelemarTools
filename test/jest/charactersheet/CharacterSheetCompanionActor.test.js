@@ -284,6 +284,24 @@ describe("isolated companion casting runtime", () => {
 		expect(runtime.getState().getConcentration().spellName).toBe("Shield of Faith");
 	});
 
+	it.each([true, false])("does not drop a second caster's Greater Invisibility on the same target (duplicate ends first: %s)", async duplicateFirst => {
+		const {owner, runtime} = fixture("PHB", {extraSpells: ["Greater Invisibility"]});
+		const data = spell("Greater Invisibility");
+		await runtime.castSpell(idOf(runtime, data.name), {...castOptions, targetActorId: "original"});
+		expect(owner.getAdvantageState("attack").sources).toEqual(["Invisible"]);
+		const service = Object.assign(Object.create(globalThis.CharacterSheetSpells.prototype), {_state: owner});
+		owner.setConcentration(data);
+		await service._applySpellEffectsToSelf(data, data, State.parseSpellEffects(data), data.level, {deferSave: true});
+		const endDuplicate = () => runtime.run(actor => actor.breakConcentration());
+		if (duplicateFirst) await endDuplicate();
+		else owner.breakConcentration();
+		expect(owner.getAdvantageState("attack").sources).toEqual(["Invisible"]);
+		expect(owner.getActiveStates().filter(s => s.isSpellEffect).map(s => s.effectOwnerId)).toEqual([duplicateFirst ? null : runtime.getActorId()]);
+		if (duplicateFirst) owner.breakConcentration();
+		else await endDuplicate();
+		expect(owner.getAdvantageState("attack").advantage).toBe(false);
+	});
+
 	it("guards actual late self-apply operations and rejects callbacks after disposal", async () => {
 		const {owner, runtime} = fixture();
 		const service = runtime.getSpells();

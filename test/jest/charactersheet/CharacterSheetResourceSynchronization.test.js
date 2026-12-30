@@ -180,7 +180,7 @@ afterEach(() => jest.restoreAllMocks());
 beforeEach(() => {
 	roots = Object.fromEntries([
 		"charsheet-resources", "charsheet-resources-list", "charsheet-resources-count",
-		"charsheet-active-states", "charsheet-combat-resources", "charsheet-combat-states",
+		"charsheet-active-states", "charsheet-conditions", "charsheet-combat-resources", "charsheet-combat-states",
 		"charsheet-combat-actions", "charsheet-combat-actions-section",
 		"charsheet-combat-fighter", "charsheet-combat-fighter-section",
 		"charsheet-stamina-current", "charsheet-stamina-max", "charsheet-stamina-display-tab",
@@ -227,6 +227,24 @@ beforeEach(() => {
 });
 
 describe("Committed concentration and delayed Apply to Self", () => {
+	test("Combat ends the selected Invisible grant, not an earlier unrelated AC bonus", async () => {
+		const state = page._state;
+		const ac = state.getAc();
+		state.addActiveState("custom", {sourceFeatureId: "ward", customEffects: [{type: "bonus", target: "ac", value: 2}]});
+		state.setConcentration("Greater Invisibility", 4);
+		const id = state.addActiveState("custom", {
+			name: "Greater Invisibility", sourceFeatureId: "spell_1", isSpellEffect: true, concentration: true, grantsConditions: ["Invisible"],
+		});
+		page._renderCharacter = jest.fn();
+		page._combat.renderCombatStates();
+		expect(state.getAdvantageState("attack").advantage).toBe(true);
+		await click(roots["charsheet-combat-states"].querySelector(`[data-state-id="${id}"] .charsheet__state-remove`));
+		expect(state.getAc()).toBe(ac + 2);
+		expect(state.getAdvantageState("attack").advantage).toBe(false);
+		expect(savedState().getAc()).toBe(ac + 2);
+		expect(savedState().hasCondition("Invisible")).toBe(false);
+	});
+
 	const catalog = JSON.parse(fs.readFileSync("data/spells/spells-xphb.json", "utf8")).spell.filter(s => ["Shield of Faith", "Detect Magic"].includes(s.name));
 
 	async function cleric () {

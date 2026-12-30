@@ -42,3 +42,11 @@ test("desktop double-click applies and persists exactly one condition", async ({
 	await sheet.open();
 	await sheet.doubleClickAndReload();
 });
+
+test("End Spell preserves manual Invisible and its attack advantage through reload", async ({page}) => {
+	await new LoreConditionsPage(page).spellOverlap({manual: true});
+});
+
+test("Apply to Self and ending concentration update the spell's only Invisible condition", async ({page}) => {
+	await new LoreConditionsPage(page).spellOverlap({manual: false});
+});

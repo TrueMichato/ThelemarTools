@@ -427,13 +427,16 @@ describe("Damage check ownership and roll commitment", () => {
 		expect(state.getHp()).toMatchObject({current: 53, temp: 0});
 	});
 
-	it("a failed roll drops the linked condition once but preserves unrelated effects and HP-only undo", async () => {
+	it("a failed roll drops a legacy linked condition once but preserves unrelated effects and HP-only undo", async () => {
 		const {page, state} = makePage();
 		const owner = {id: "temporary", kind: "feature", name: "Temporary ward"};
-		state.setHp(40, 40, 10, {tempHpOwner: owner});
 		state.addCondition("Invisible");
 		state.addCondition({name: "Invisible", source: "PHB"});
-		state.addActiveState("custom", {name: "Haste", sourceFeatureId: "spell-haste", isSpellEffect: true, concentration: true, grantsConditions: ["Invisible"]});
+		// Old spell rows named their grants but recorded no ownership receipts.
+		const json = state.toJson();
+		json.activeStates.push({id: "legacy", stateTypeId: "custom", active: true, name: "Haste", sourceFeatureId: "spell-haste", isSpellEffect: true, concentration: true, grantsConditions: ["Invisible"]});
+		state.loadFromJson(json);
+		state.setHp(40, 40, 10, {tempHpOwner: owner});
 		state.setD20RollSequence([2]);
 		const remove = jest.spyOn(state, "removeCondition");
 		const flow = page._pApplyDamage(27);
@@ -451,6 +454,41 @@ describe("Damage check ownership and roll commitment", () => {
 		expect(state.isConcentrating()).toBe(false);
 		expect(state.hasConditionExact("Invisible", "XPHB")).toBe(false);
 		expect(page._renderCharacter).not.toHaveBeenCalled();
+	});
+
+	it("a failed roll and HP Undo both preserve manual Invisible under a new grant", async () => {
+		const {page, state} = makePage();
+		state.addCondition("Invisible");
+		state.setConcentration("Greater Invisibility", 4);
+		state.addActiveState("custom", {
+			name: "Greater Invisibility", sourceFeatureId: "spell_1", isSpellEffect: true, concentration: true, grantsConditions: ["Invisible"],
+		});
+		state.setD20RollSequence([2]);
+		const flow = page._pApplyDamage(7);
+		await settle();
+		await click(button("Roll Check"));
+		await click(button("Close"));
+		await flow;
+		expect(state.isConcentrating()).toBe(false);
+		expect(state.getAdvantageState("attack").sources).toEqual(["Invisible"]);
+		expect(page._onUndoLastHpChange()).toBe(true);
+		expect(state.getCurrentHp()).toBe(40);
+		expect(state.isConcentrating()).toBe(false);
+		expect(state.getAdvantageState("attack").sources).toEqual(["Invisible"]);
+	});
+
+	it("a detached End Spell cannot remove or save a recast's condition", async () => {
+		const {page, state} = makePage();
+		const grant = () => state.addActiveState("custom", {
+			name: "Greater Invisibility", sourceFeatureId: "spell_1", isSpellEffect: true, concentration: true, grantsConditions: ["Invisible"],
+		});
+		state.setConcentration("Greater Invisibility", 4);
+		const row = page._renderActiveStateRow(state.getActiveState(grant()), null, true);
+		state.setConcentration("Greater Invisibility", 4);
+		grant();
+		await click(row.querySelector(".charsheet__end-state-btn"));
+		expect(state.getAdvantageState("attack").sources).toEqual(["Invisible"]);
+		expect(page._saveCurrentCharacter).not.toHaveBeenCalled();
 	});
 
 	it("a failed Lingering Spell lasts one round, then expires without ending the recast", async () => {

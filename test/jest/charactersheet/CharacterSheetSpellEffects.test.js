@@ -11,8 +11,12 @@
  * 6. Integration with character state
  */
 
+import fs from "node:fs";
+import {jest} from "@jest/globals";
 import "./setup.js";
+import "../../../js/charactersheet/charactersheet-class-utils.js";
 import "../../../js/charactersheet/charactersheet-state.js";
+import {CharacterSheetSpells} from "../../../js/charactersheet/charactersheet-spells.js";
 
 const CharacterSheetState = globalThis.CharacterSheetState;
 
@@ -982,6 +986,95 @@ describe("CharacterSheetSpellEffects", () => {
 	// Condition-Granting Buff Spells (like Invisibility)
 	// ==========================================================================
 	describe("Condition-Granting Buff Spells", () => {
+		const greater = JSON.parse(fs.readFileSync("data/spells/spells-phb.json", "utf8")).spell.find(s => s.name === "Greater Invisibility");
+
+		async function castOnSelf (spell = greater, appliedMetamagic = null) {
+			const effects = CharacterSheetState.parseSpellEffects(spell);
+			expect(CharacterSheetSpells.resolveSelfTargetingMode(CharacterSheetState.getValidTargets(spell), effects)).toBe("offer");
+			state.setConcentration({...spell, appliedMetamagic});
+			const spells = Object.assign(Object.create(CharacterSheetSpells.prototype), {_state: state});
+			return spells._applySpellEffectsToSelf(spell, spell, effects, spell.level, {deferSave: true});
+		}
+
+		function expectInvisible (source) {
+			expect(state.getConditionStates().filter(s => s.conditionName.toLowerCase() === "invisible").map(s => s.conditionSource))
+				.toEqual(source ? [source] : []);
+			expect(state.getAdvantageState("attack")).toMatchObject({advantage: !!source, sources: source ? ["Invisible"] : []});
+		}
+
+		it.each(["onShortRest", "onLongRest"])("keeps manual Invisible through a real spell grant, reload and %s", async rest => {
+			state.addCondition({name: "Invisible", source: "XPHB"});
+			await castOnSelf(SAMPLE_SPELLS.invisibility);
+			expectInvisible("XPHB");
+			state.loadFromJson(state.toJson());
+			state[rest]();
+			expect(state.isConcentrating()).toBe(false);
+			expectInvisible("XPHB");
+			state.removeCondition("Invisible");
+			expectInvisible(null);
+		});
+
+		it.each([true, false])("preserves an explicit PHB identity beside a TGTT grant (spell first: %s)", async spellFirst => {
+			state.addClass({name: "Illrigger", source: "TGTT", level: 5});
+			const manual = {name: "Invisible", source: "PHB"};
+			if (!spellFirst) state.addCondition(manual);
+			await castOnSelf();
+			if (spellFirst) state.addCondition(manual);
+			expect(state.hasConditionExact("Invisible", "TGTT")).toBe(true);
+			expect(state.getActiveStates().find(s => s.isSpellEffect).spellSource).toBe("PHB");
+			state.breakConcentration();
+			expectInvisible("PHB");
+		});
+
+		it.each([[true, true], [true, false], [false, true], [false, false]])("shares TGTT Invisible (spell first: %s, spell ends first: %s)", async (spellFirst, spellEndsFirst) => {
+			state.addClass({name: "Illrigger", source: "TGTT", level: 5});
+			if (!spellFirst) state.activateState("veilOfLies");
+			await castOnSelf();
+			if (spellFirst) state.activateState("veilOfLies");
+			expectInvisible("TGTT");
+			state.loadFromJson(state.toJson());
+			if (spellEndsFirst) state.breakConcentration();
+			else state.deactivateState("veilOfLies");
+			expectInvisible("TGTT");
+			if (spellEndsFirst) state.deactivateState("veilOfLies");
+			else state.breakConcentration();
+			expectInvisible(null);
+		});
+
+		it("does not report or register an immune spell grant, or erase a subsequent choice", async () => {
+			const protection = state.addActiveState("custom", {
+				sourceFeatureId: "protection", customEffects: [{type: "conditionImmunity", target: "invisible"}],
+			});
+			expect(await castOnSelf()).toEqual([]);
+			expectInvisible(null);
+			expect(state.getActiveStates().some(s => s.isSpellEffect)).toBe(false);
+			state.removeActiveState(protection);
+			state.addCondition("Invisible");
+			state.breakConcentration();
+			expectInvisible("XPHB");
+		});
+
+		it.each([true, false])("separates a Lingering Spell and its same-tick recast (linger expires first: %s)", async expireFirst => {
+			state.startCombat();
+			const clock = jest.spyOn(Date, "now").mockReturnValue(123456789);
+			try {
+				await castOnSelf(greater, {key: "lingering"});
+				state.breakConcentration();
+				await castOnSelf();
+			} finally {
+				clock.mockRestore();
+			}
+			const recast = state.getConcentration();
+			if (expireFirst) {
+				expect(state.advanceRound()).toContain(greater.name);
+				expect(state.getConcentration()).toBe(recast);
+			} else state.breakConcentration();
+			expectInvisible("XPHB");
+			if (expireFirst) state.breakConcentration();
+			else expect(state.advanceRound()).toContain(greater.name);
+			expectInvisible(null);
+		});
+
 		it("should identify Invisibility as a condition-granting spell", () => {
 			const effects = CharacterSheetState.parseSpellEffects(SAMPLE_SPELLS.invisibility);
 
