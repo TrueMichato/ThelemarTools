@@ -29,6 +29,8 @@ export class ItemPackPage {
 	get bookStatus () { return this.page.locator("#book-status"); }
 	get bookFile () { return this.field("Book JSON"); }
 	get spellFiles () { return this.field("Spell reference files (optional)"); }
+	get subclassFiles () { return this.field("Subclass reference files (optional)"); }
+	get subclassSelection () { return this.page.locator("#subclass-selection"); }
 	get searchFindings () { return this.field("Search findings"); }
 
 	async showInspection () {

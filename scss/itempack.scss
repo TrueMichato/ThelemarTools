@@ -175,6 +175,26 @@ fieldset {
 	summary {
 		min-height: 2.75rem;
 	}
+
+	.reference-files {
+		grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));
+
+		> div {
+			min-width: 0;
+			display: flex;
+			flex-direction: column;
+			align-items: flex-start;
+		}
+
+		label {
+			width: 100%;
+		}
+
+		p[aria-live] {
+			margin-top: auto;
+			font-variant-numeric: tabular-nums;
+		}
+	}
 }
 
 #book-status,
@@ -204,6 +224,15 @@ fieldset {
 		display: flex;
 		flex-direction: column;
 		justify-content: space-between;
+	}
+
+	.field-difference {
+		padding: 0.5rem 0.75rem;
+		background: var(--inset);
+
+		span {
+			display: block;
+		}
 	}
 }
 

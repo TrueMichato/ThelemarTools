@@ -25,6 +25,7 @@ const example = (): Book => JSON.parse(readFileSync("packages/thelemar-content/e
 const beacon = (): Book & {itemUpgrade: (Ref & {upgradeType: string[]; prerequisite?: unknown; bonusWeaponAttack?: number})[]} => JSON.parse(readFileSync("packages/thelemar-content/examples/beacon-blade.json", "utf8"));
 const scenes = process.env.THELEMAR_SCENES_SCHEMA;
 const spellPaths = ["phb", "xphb", "ai", "xge", "tce", "llk"].map(id => `data/spells/spells-${id}.json`);
+const classPaths = Object.values<string>(JSON.parse(readFileSync("data/class/index.json", "utf8"))).map(name => `data/class/${name}`);
 
 function checkRequests (requests: string[], url: string) {
 	const {origin} = new URL(url);
@@ -56,6 +57,115 @@ test("an unavailable converter leaves the local file untouched and offers no dow
 
 test.describe("read-only book inspection", () => {
 	test.use({hasTouch: true});
+
+	test("subclass evidence is searchable and paged independently of spell references on a phone", async ({page}) => {
+		const editor = new ItemPackPage(page);
+		const requests: string[] = [];
+		page.on("request", request => requests.push(`${request.method()} ${request.url()}`));
+		await page.setViewportSize({width: 320, height: 750});
+		await editor.goto();
+		await editor.enlargeText();
+		const storage = await editor.seedStorage();
+		await editor.monitorStorageAccess();
+		await editor.showInspection();
+		await editor.bookFile.setInputFiles("homebrew/TravelersGuidetoThelemar.json");
+		await editor.subclassFiles.setInputFiles(classPaths);
+		const bytes = classPaths.reduce((sum, path) => sum + readFileSync(path).length, 0);
+		await expect(editor.subclassSelection).toHaveText(`15 files · ${bytes.toLocaleString("en-US")} bytes`);
+		await editor.checkWidth();
+		await editor.inspect();
+		await expect(editor.bookReport).toContainText("137 direct subclass parents matched. 30 to review.");
+		await expect(editor.bookReport).toContainText("Subclass sources not supplied (29)");
+		await expect(editor.bookReport).toContainText("Copies not verified (42)");
+		await expect(editor.bookReport).toContainText("1,602 records: 1 blocked, 1,601 unknown");
+		await expect(await editor.bookGroup("Subclass reference files (15)")).toContainText("class-sidekick.json · 0 subclasses");
+		await editor.choice("Collection").selectOption({label: "subclass"});
+		await editor.choice("Finding category").selectOption({label: "Matched subclass parents"});
+		await expect(editor.bookReport).toContainText("1–15 of 137");
+		await expect(await editor.bookFinding("/subclass/0/_copy")).toContainText("File 10: class-ranger.json /subclass/16");
+		await editor.button("Next").tap();
+		await expect(editor.bookReport).toContainText("16–30 of 137");
+		await editor.choice("Finding category").selectOption({label: "Subclass fields differ"});
+		await editor.choice("Disposition").selectOption("blocked");
+		for (const query of ["Draconic Bloodline", "Draconic Sorcery", "class-sorcerer.json", "/subclass/20"]) {
+			await editor.searchFindings.fill(query);
+			await expect(editor.bookReport).toContainText("1 of 248 findings · 1 unique record");
+		}
+		const issue = await editor.bookFinding("/subclass/41/_copy");
+		await expect(issue).toContainText("File 13: class-sorcerer.json /subclass/20");
+		await expect(issue).toContainText("Requested: Draconic Bloodline");
+		await expect(issue).toContainText("Found: Draconic Sorcery");
+		await expect(issue).toContainText("not matched");
+		await editor.checkWidth();
+		await editor.spellFiles.setInputFiles(spellPaths);
+		await expect(editor.bookReport).toBeEmpty();
+		await editor.inspect();
+		await expect(editor.bookReport).toContainText("24 direct spell parents matched");
+		await expect(editor.bookReport).toContainText("137 direct subclass parents matched");
+		await expect(editor.bookReport).toContainText("Copies not verified (18)");
+		await expect(editor.bookReport).toContainText("Dependencies not loaded (38)");
+		await editor.button("Remove subclass references").press("Enter");
+		await expect(editor.bookReport).toBeEmpty();
+		await expect(editor.subclassSelection).toBeEmpty();
+		await expect(editor.subclassFiles).toBeFocused();
+		await editor.inspect();
+		await expect(editor.bookReport).toContainText("24 direct spell parents matched");
+		await expect(editor.bookReport).toContainText("Copies not verified (185)");
+		await expect(editor.bookReport).not.toContainText("direct subclass parents matched");
+		await editor.checkStorageUntouched();
+		expect(await editor.storage()).toEqual(storage);
+		checkRequests(requests, page.url());
+	});
+
+	test("subclass changes and cancellation discard pending reads, not the new selection", async ({page}) => {
+		const editor = new ItemPackPage(page);
+		await editor.goto();
+		await editor.showInspection();
+		const parent = {name: "Beacon", shortName: "Light", source: "Lamp", className: "Fighter", classSource: "XPHB"};
+		await editor.chooseBook({subclass: [{source: "Home", _copy: parent}]});
+		const input = (name: string, value: unknown) => ({name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(value))});
+		const first = input("one.json", {subclass: [parent]});
+		const second = input("<img>.json", {subclass: [{...parent, classSource: "<img onerror=alert(1)>"}]});
+		await editor.subclassFiles.setInputFiles([first, input("two.json", {subclass: [parent]})]);
+		await editor.inspect();
+		await expect(editor.bookReport).toContainText("0 direct subclass parents matched. 1 to review.");
+		await editor.bookGroup("Ambiguous subclass parents (1)");
+		const duplicates = await editor.bookFinding("/subclass/0/_copy");
+		await expect(duplicates).toContainText("File 1: one.json /subclass/0");
+		await expect(duplicates).toContainText("File 2: two.json /subclass/0");
+		await editor.holdBookRead("one.json");
+		await editor.subclassFiles.dispatchEvent("cancel");
+		await editor.releaseBookRead();
+		await expect(editor.bookStatus).toContainText("cancelled");
+		await expect(editor.bookReport).toBeEmpty();
+		await editor.holdBookRead("one.json");
+		await editor.subclassFiles.setInputFiles(second);
+		await editor.inspect();
+		await editor.releaseBookRead();
+		await editor.searchFindings.fill("classSource");
+		const difference = await editor.bookFinding("/subclass/0/_copy");
+		await expect(difference).toContainText("File 1: <img>.json /subclass/0");
+		await expect(difference).toContainText("Requested: XPHB");
+		await expect(difference).toContainText("Found: <img onerror=alert(1)>");
+		await expect(editor.bookReport.getByRole("img")).toHaveCount(0);
+		await expect(editor.bookReport).not.toContainText("one.json");
+		for (const [bad, message] of [
+			[{...first, buffer: Buffer.from("{")}, "Invalid JSON"],
+			[input("backup.json", {sync: {}, subclass: []}), "site backup"],
+			[input("wrong.json", {spell: []}), "/subclass"],
+			[input("large.json", {subclass: [], extra: "x".repeat(5 * 1024 * 1024)}), "exceeds 5 MiB"],
+		] as const) {
+			await editor.subclassFiles.setInputFiles([second, bad]);
+			await expect(editor.bookReport).toBeEmpty();
+			await editor.inspect();
+			await expect(editor.bookError).toContainText(message);
+			await expect(editor.bookReport).toBeEmpty();
+		}
+		await editor.button("Clear inspection").tap();
+		await expect(editor.subclassSelection).toBeEmpty();
+		await expect(editor.subclassFiles).toHaveValue("");
+		await expect(editor.bookFile).toBeFocused();
+	});
 
 	test("searching the 24 direct spell parents preserves totals, provenance and the unverified verdict", async ({page}) => {
 		const editor = new ItemPackPage(page);
@@ -163,6 +273,16 @@ test.describe("read-only book inspection", () => {
 		await expect(copy).toContainText('"name":"Black Pearl","source":"DMG"');
 		await expect(copy).toContainText("External copy base not loaded");
 		await editor.checkWidth();
+		await editor.subclassFiles.setInputFiles(classPaths);
+		await editor.spellFiles.setInputFiles(spellPaths);
+		await editor.inspect();
+		await expect(editor.bookReport).toContainText("Whole-book schema: invalid");
+		await expect(editor.bookReport).toContainText("1,602 records: 517 blocked, 1,085 unknown");
+		await expect(editor.bookReport).toContainText("Brew schema diagnostics (112)");
+		await expect(editor.bookReport).toContainText("137 direct subclass parents matched");
+		await expect(editor.bookReport).toContainText("24 direct spell parents matched");
+		await expect(editor.bookReport).toContainText("Copies not verified (18)");
+		await expect(editor.bookReport).toContainText("Findings (359)");
 		await expect(editor.button("Download master")).toHaveCount(0);
 		await expect(editor.button("Download portable")).toHaveCount(0);
 		expect(downloads).toEqual([]);
@@ -283,6 +403,7 @@ test.describe("read-only book inspection", () => {
 		await editor.chooseBook({_meta, item: [item[0]]});
 		await editor.bookSchemas(scenes);
 		await editor.spellFiles.setInputFiles(spellPaths);
+		await editor.subclassFiles.setInputFiles(classPaths);
 		await editor.inspect();
 		await expect(editor.bookReport).toContainText("Whole-book schema: valid");
 		await expect(editor.approvals.first()).toBeChecked();

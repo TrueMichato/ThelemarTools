@@ -1,6 +1,6 @@
 import {BREW_TARGET} from "./target.js";
 import {getItemComposition, ITEM_COMPOSITION_SCHEMA_PATH as COMPOSITION_TARGET} from "./composition.js";
-import {assertBook} from "./inspection-input.js";
+import {assertBook, normalized, parentKey, SUBCLASS_FIELDS} from "./inspection-input.js";
 
 const CONTEXT = ["name", "source", "className", "classSource", "shortName", "subclassShortName", "subclassSource", "level", "raceName", "raceSource", "pantheon", "abbreviation", "id"];
 const RETAIN = "Keep the authored data. Review a native mapping or an explicit substitute before export.";
@@ -11,7 +11,11 @@ const CAVEATS = [
 	"Ajv alternatives can disagree. Field diagnostics describe failed branches, not independent defects or instructions to add _copy.",
 ];
 const LOCAL_SCOPE = "Only same-book item composition and item/baseitem copy identities are matched. No external books, inline tags, inheritance expansion or gameplay legality were checked.";
-const SPELL_SCOPE = "Only same-book item links and direct spell _copy identities in selected files were checked. No nested copies, _mod, dependency loading, inline tags or gameplay checks. A unique parent does not validate inheritance or change the schema verdict.";
+function scope (indexes) {
+	const kinds = ["spell", "subclass"].filter(kind => indexes[kind]);
+	if (!kinds.length) return LOCAL_SCOPE;
+	return `Only same-book item links and direct ${kinds.join(" and ")} _copy identities in selected files were checked. No nested copies, _mod, dependency loading, inline tags or gameplay checks. A unique parent does not validate inheritance or change the schema verdict.`;
+}
 
 export function child (path, key) {
 	return `${path}/${String(key).replaceAll("~", "~0").replaceAll("/", "~1")}`;
@@ -99,54 +103,47 @@ function rows (value) {
 	return Array.isArray(value) ? value : [];
 }
 
-function normalized (value) {
-	return typeof value === "string" ? value.trim().toLowerCase() : "";
+function nearSubclasses (index, ref) {
+	const name = normalized(ref.name);
+	const shortName = normalized(ref.shortName);
+	const candidates = index.bySource.get(normalized(ref.source)) ?? [];
+	const examples = [];
+	let candidateCount = 0;
+	for (const candidate of candidates) {
+		if (candidate.name !== name && candidate.shortName !== shortName) continue;
+		candidateCount++;
+		if (examples.length === 2) continue;
+		const differingFields = SUBCLASS_FIELDS.filter(field => normalized(candidate.identity[field]) !== normalized(ref[field]));
+		examples.push({...candidate.location, identity: {...candidate.identity}, differingFields});
+	}
+	return {candidateCount, examples};
 }
 
-function spellKey (spell) {
-	const name = normalized(spell?.name);
-	const source = normalized(spell?.source);
-	return name && source ? JSON.stringify([name, source]) : null;
-}
-
-function indexSpells (references) {
-	const byIdentity = new Map();
-	const files = references.map(({file, book}, i) => {
-		const sources = new Set(rows(book._meta?.sources).map(it => normalized(it?.json)).filter(Boolean));
-		book.spell.forEach((spell, index) => {
-			const key = spellKey(spell);
-			const path = `/spell/${index}`;
-			if (!key) throw new TypeError(`Spell reference ${file} at ${path}: both name and source are required.`);
-			sources.add(normalized(spell.source));
-			if (!byIdentity.has(key)) byIdentity.set(key, []);
-			byIdentity.get(key).push({file, fileNumber: i + 1, path});
-		});
-		return {file, records: book.spell.length, sources: [...sources]};
-	});
-	return {byIdentity, files, sources: new Set(files.flatMap(it => it.sources))};
-}
-
-function checkSpellParent (index, path, record) {
-	const key = spellKey(record._copy);
-	const own = spellKey(record);
-	const base = {path, target: "book:spell", reference: identity(record._copy), disposition: "blocked"};
-	if (!key || !own) {
-		return {...base, code: "incomplete-spell-parent", reason: `Incomplete ${key ? "record" : "parent"} identity.`, remedy: "Give both the spell and its _copy a name and source."};
+function checkParent (index, kind, path, record) {
+	const key = parentKey(record._copy, kind);
+	const own = parentKey(record, kind);
+	const isSubclass = kind === "subclass";
+	const fields = isSubclass ? SUBCLASS_FIELDS.join(", ") : "name and source";
+	const base = {path, target: `book:${kind}`, reference: identity(record._copy), disposition: "blocked"};
+	// Subclass copies can inherit both names; never fill target fields from the child.
+	if (!key || (!isSubclass && !own)) {
+		const remedy = isSubclass ? `Check the parent’s ${fields}.` : "Give both the spell and its _copy a name and source.";
+		return {...base, code: `incomplete-${kind}-parent`, reason: `Incomplete ${key ? "record" : "parent"} identity.`, remedy};
 	}
 	if (key === own) {
-		return {...base, code: "self-spell-parent", reason: "This spell refers to itself.", remedy: "Check the parent’s name and source, including its edition."};
+		return {...base, code: `self-${kind}-parent`, reason: `This ${kind} refers to itself.`, remedy: `Check the parent’s ${fields}, including its edition.`};
 	}
 	const matches = index.byIdentity.get(key) ?? [];
 	if (matches.length === 1) {
 		const [{file, fileNumber, path: matchedPath}] = matches;
 		return {
 			...base,
-			code: "matched-spell-parent",
+			code: `matched-${kind}-parent`,
 			disposition: "unknown",
 			matchedFile: file,
 			matchedFileNumber: fileNumber,
 			matchedPath,
-			reason: "One direct spell parent matches by name and source.",
+			reason: `One direct ${kind} parent matches by ${fields}.`,
 			remedy: "Check inheritance and modifications separately. A match verifies identity only.",
 		};
 	}
@@ -154,18 +151,30 @@ function checkSpellParent (index, path, record) {
 		// Do not multiply a large duplicate set by every child pointing at it.
 		return {
 			...base,
-			code: "ambiguous-spell-parent",
+			code: `ambiguous-${kind}-parent`,
 			candidateCount: matches.length,
 			examples: structuredClone(matches.slice(0, 2)),
-			reason: `Ambiguous spell parent: ${matches.length} definitions match by name and source.`,
+			reason: `Ambiguous ${kind} parent: ${matches.length} definitions match by ${fields}.`,
 			remedy: "Check for duplicate files or definitions. Supply one matching parent.",
 		};
 	}
 	const source = normalized(record._copy.source);
 	if (!index.sources.has(source)) {
-		return {...base, code: "unverified-spell-source", disposition: "unknown", reason: "The parent’s source was not supplied.", remedy: "Select a local spell file for that exact source. Do not substitute another edition."};
+		return {...base, code: `unverified-${kind}-source`, disposition: "unknown", reason: "The parent’s source was not supplied.", remedy: `Select a local ${kind} file for that exact source. Do not substitute another edition.`};
 	}
-	return {...base, code: "missing-spell-parent", reason: "Source supplied, but no spell matches both name and source.", remedy: "Check the reference and whether the selected files cover the entire source."};
+	if (isSubclass) {
+		const near = nearSubclasses(index, record._copy);
+		if (near.candidateCount) {
+			return {
+				...base,
+				code: "near-subclass-parent",
+				...near,
+				reason: "No exact match. The same source has a matching name or short name, but other fields differ.",
+				remedy: "Compare the requested and found fields in the listed files. A close candidate does not verify the parent.",
+			};
+		}
+	}
+	return {...base, code: `missing-${kind}-parent`, reason: `Source supplied, but no ${kind} matches ${isSubclass ? "all five fields" : "both name and source"}.`, remedy: "Check the reference and whether the selected files cover the entire source."};
 }
 
 function checkReference (book, path, kind, ref, isCopy) {
@@ -197,7 +206,7 @@ function checkReference (book, path, kind, ref, isCopy) {
 	};
 }
 
-function inspectLinks (book, composition, findings, spellIndex) {
+function inspectLinks (book, composition, findings, indexes = {}) {
 	for (const [kind, sources] of Object.entries(book._meta?.dependencies ?? {})) {
 		rows(sources).forEach((source, index) => findings.push({
 			path: child(child("/_meta/dependencies", kind), index),
@@ -214,8 +223,8 @@ function inspectLinks (book, composition, findings, spellIndex) {
 			if (!record || typeof record !== "object") return;
 			const path = child(child("", kind), index);
 			if (Object.hasOwn(record, "_copy")) {
-				findings.push(kind === "spell" && spellIndex
-					? checkSpellParent(spellIndex, `${path}/_copy`, record)
+				findings.push(Object.hasOwn(indexes, kind) && indexes[kind]
+					? checkParent(indexes[kind], kind, `${path}/_copy`, record)
 					: checkReference(book, `${path}/_copy`, kind, record._copy, true));
 			}
 			if (!["item", "baseitem"].includes(kind) || composition.problem) return;
@@ -262,15 +271,15 @@ export function inspectNative (book, composition) {
 }
 
 /** Report on a complete book without changing or projecting it. */
-export function compatibilityReporter (profile, composition, spellReferences = []) {
-	const spellIndex = spellReferences.length ? indexSpells(spellReferences) : null;
+export function compatibilityReporter (profile, composition, indexes = {}) {
 	return book => {
 		assertBook(book);
 		const {entities, summary} = inventory(book, profile.properties);
 		const {status, errors} = profile.check?.(book) ?? {status: "unverified", errors: []};
 		const findings = [];
-		const caveats = [...CAVEATS, spellIndex ? SPELL_SCOPE : LOCAL_SCOPE];
-		if (spellIndex) summary.spellReferenceFiles = structuredClone(spellIndex.files);
+		const caveats = [...CAVEATS, scope(indexes)];
+		if (indexes.spell) summary.spellReferenceFiles = structuredClone(indexes.spell.files);
+		if (indexes.subclass) summary.subclassReferenceFiles = structuredClone(indexes.subclass.files);
 		if (profile.problem) {
 			const reason = profile.check
 				? `${profile.problem} Diagnostics only: missing scene wall/light definitions fail closed and may cause extra branch errors.`
@@ -283,7 +292,7 @@ export function compatibilityReporter (profile, composition, spellReferences = [
 			findings.push({path: "", target: COMPOSITION_TARGET, code: "unverified-composition", disposition: "unknown", reason: composition.problem, remedy: "Restore the repository schema and dependencies."});
 		}
 		addSchemaFindings(findings, errors, BREW_TARGET.id);
-		inspectLinks(book, composition, findings, spellIndex);
+		inspectLinks(book, composition, findings, indexes);
 		summarizeFindings({entities, summary, findings, status, book});
 		return {reportVersion: "0.1.0", target: {...BREW_TARGET}, schemaStatus: status, caveats, summary, findings, entities};
 	};

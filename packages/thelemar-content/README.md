@@ -73,6 +73,35 @@ Only direct `/spell/<index>/_copy` links are checked. Both name and source must 
 
 The reference files are not merged into the book or validated as brew. The reporter does not follow a parent’s own `_copy`, execute `_mod`, verify declared dependencies or change `schemaStatus`. Item masters, exports and approvals never use these files.
 
+### Direct subclass parents
+
+Pass `--subclass-reference` once per local file, `subclassReferencePaths` in Node or `subclassReferenceFiles` in the browser. These are independent of the spell selection and schema profile. For example, to check only the ranger and sorcerer definitions:
+
+```sh
+node packages/thelemar-content/cli.js homebrew/TravelersGuidetoThelemar.json \
+  --subclass-reference data/class/class-ranger.json \
+  --subclass-reference data/class/class-sorcerer.json
+```
+
+Select raw class or book JSON files with a `subclass` array. Every definition needs five nonblank strings: `name`, `shortName`, `source`, `className` and `classSource`. A class file with named, source-qualified `class` rows and a `classFeature` array can omit `subclass` (as in `class-sidekick.json`); it counts against the limits but supplies **zero** definitions or subclass sources. A malformed `subclass` property is never treated as absent.
+
+The selection shares **24 files, 8 MiB, 200 root collections, 5,000 records and 160,000 fields**. Each file is still limited to 5 MiB, 100 collections, 5,000 records, 125,000 fields and nesting depth 50. All content counts, including metadata, unrelated collections and array elements. Invalid or excessive selections fail the inspection with no partial report. The inspector indexes identities and locations, not the books' rules.
+
+Only `/subclass/<index>/_copy` is checked. The five fields come from the **target** even when the child has a different class or omits names. Comparison trims and lowercases each string. `summary.subclassReferenceFiles` lists basenames, definition counts and normalized sources from subclass rows and `_meta.sources` in selection order. Without this selection, subclass copies remain `unverified-copy`.
+
+| Finding | Interpretation |
+|---|---|
+| `matched-subclass-parent` | Exactly one definition matches all five fields. `matchedFileNumber` (1-based), `matchedFile` and `matchedPath` locate it. Disposition stays `unknown`: identity does not prove inheritance or gameplay. |
+| `unverified-subclass-source` | The selected files did not supply the requested **subclass** source. `unknown`, not evidence of a missing definition. |
+| `missing-subclass-parent` | Source supplied, but neither name nor short name was found there. |
+| `near-subclass-parent` | No exact match. At least one definition in the same source shares the name or short name. Compare `reference` with `examples[].identity` and `differingFields`. A different edition is never substituted. |
+| `ambiguous-subclass-parent` | Multiple exact definitions, including repeated selections. No first-match preference. |
+| `incomplete-subclass-parent` / `self-subclass-parent` | Incomplete target or a direct reference to the record's own five-field identity. |
+
+The last four rows block the link, not the schema verdict. Ambiguous and near findings give `candidateCount` and at most two example locations (`fileNumber`, `file`, `path`), not a winner. No parent expansion, `_mod`, runtime hash lookup, source repair, export or installed content is involved.
+
+At `88731222b`, selecting all 15 files listed in `data/class/index.json` for TGTT yields 137 unique matches, one name difference and 29 links to eight sources not supplied. An additional local sample of eight public books gives 161 matches and six differences: one `name` (XPHB), four `classSource` (Tal'Dorei) and one `classSource` (Ar5). These are observations about these inputs, not runtime failures. With the six spell files as well, 24 spell parents match separately; 18 other copies and 38 dependency declarations remain unverified. The pinned book remains invalid with 112 schema findings. The six additional blocked links change the blocked record count from 516 to 522, not the schema results.
+
 ## Reversible item pilot
 
 `@thelemar/content` exports `createItemConverter` for a small **item slice**, not a TGTT book or a save. The target is stock **5etools 2.35.0** with the [pinned brew profile](#target-and-offline-operation) above. The [synthetic example](examples/road-token.json) includes an ordinary item, Road Token with an Iron focus, and a copy that appends one entry.
@@ -194,4 +223,4 @@ THELEMAR_SCENES_SCHEMA=/path/to/shared.json npm run test:unit -- --runInBand pac
 THELEMAR_SCENES_SCHEMA=/path/to/shared.json node packages/thelemar-content/test/browser-smoke.mjs
 ```
 
-The esbuild input check allows the package, repository composition schema and reviewed validator libraries (not external content schemas or books). Notices are embedded in the generated module. Local availability does **not** establish redistribution rights for schema inputs. The last command needs installed Playwright Chromium and WebKit. It routes only a disposable local fixture and the emitted module, compares the complete TGTT report to CLI output with and without the six local spell files, and checks item converter parity including canonical SHA-256, a changed scene pin, an edit during hashing and a format-3 rename/reorder with a redirected endpoint control. It does not test the workspace UI or the stock site.
+The esbuild input check allows the package, repository composition schema and reviewed validator libraries (not external content schemas or books). Notices are embedded in the generated module. Local availability does **not** establish redistribution rights for schema inputs. The last command needs installed Playwright Chromium and WebKit. It routes only a disposable local fixture and the emitted module, compares complete TGTT reports to CLI output with and without the scenes pin, tests separate and combined spell and subclass selections and checks input failures. To repeat the extended sample, append `--subclass-reference /path/to/book.json` for each of the eight local public books (Ar1, Ar2, Ar5, Ar8, Arcadia9, Ar20, IllriggerRevised and TalDoreiCampaignSettingReborn); otherwise the smoke test reports that sample as skipped. It also checks item converter parity including canonical SHA-256, a changed scene pin, an edit during hashing and a format-3 rename/reorder with a redirected endpoint control. It does not test the workspace UI or the stock site.

@@ -155,13 +155,20 @@ test("external copy dependencies remain unverified, and a local copy only matche
 	expect(report(book).findings).toContainEqual(expect.objectContaining({path: "/item/1/_copy", code: "matched-reference", matchedPath: "/item/0"}));
 });
 
-async function checkSpellParity (path, paths) {
-	const files = [path, ...paths].map(name => new File([readFileSync(name)], basename(name)));
-	const [file, ...spellReferenceFiles] = files;
+async function checkReferenceParity (path, spells, subclasses = []) {
+	const paths = [path, ...spells, ...subclasses];
+	const files = paths.map(name => new File([readFileSync(name)], basename(name)));
+	const [file] = files;
 	const book = await readJsonFile(file);
-	const browser = await createBrowserCompatibilityReporter({brewFiles, scenesFile: scenesPath && new File([readFileSync(scenesPath)], "shared.json"), spellReferenceFiles});
+	const browser = await createBrowserCompatibilityReporter({
+		brewFiles,
+		scenesFile: scenesPath && new File([readFileSync(scenesPath)], "shared.json"),
+		spellReferenceFiles: files.slice(1, 1 + spells.length),
+		subclassReferenceFiles: files.slice(1 + spells.length),
+	});
 	const result = browser(book);
-	const args = [fileURLToPath(new URL("../cli.js", import.meta.url)), path, ...paths.flatMap(name => ["--spell-reference", name])];
+	const args = [fileURLToPath(new URL("../cli.js", import.meta.url)), path,
+		...spells.flatMap(name => ["--spell-reference", name]), ...subclasses.flatMap(name => ["--subclass-reference", name])];
 	if (scenesPath) args.push("--scenes", scenesPath);
 	const cli = spawnSync(process.execPath, args, {encoding: "utf8", maxBuffer: 8 * 1024 * 1024});
 	expect(cli.stderr).toBe("");
@@ -170,14 +177,14 @@ async function checkSpellParity (path, paths) {
 	const original = report(book);
 	expect(result.schemaStatus).toBe(original.schemaStatus);
 	expect(book).toEqual(await readJsonFile(file));
-	for (const [i, name] of [path, ...paths].entries()) expect(readFileSync(name).equals(Buffer.from(await files[i].arrayBuffer()))).toBe(true);
+	for (const [i, name] of paths.entries()) expect(readFileSync(name).equals(Buffer.from(await files[i].arrayBuffer()))).toBe(true);
 	return {original, result};
 }
 
 test("the CLI and browser find only the 24 TGTT direct spell parents in the six selected sources", async () => {
 	const path = "homebrew/TravelersGuidetoThelemar.json";
 	const paths = ["phb", "xphb", "ai", "xge", "tce", "llk"].map(id => `data/spells/spells-${id}.json`);
-	const {original, result} = await checkSpellParity(path, paths);
+	const {original, result} = await checkReferenceParity(path, paths);
 	expect(original.summary.findingsByCode["unverified-copy"]).toBe(209);
 	expect(original.summary.spellReferenceFiles).toBeUndefined();
 	expect(result.summary.findingsByCode).toEqual({...original.summary.findingsByCode, "unverified-copy": 185, "matched-spell-parent": 24});
@@ -213,7 +220,7 @@ test("supplied, absent, duplicate, self and incomplete identities stay distinct;
 	writeFileSync(first, JSON.stringify({spell: [parent, {name: "Spark", source: "XPHB", _copy: {name: "Unknown", source: "Other"}}]}));
 	writeFileSync(second, JSON.stringify({_meta: {sources: [{json: "Empty"}]}, item: [parent], spell: [{name: "SPARK ", source: " phb "}]}));
 	try {
-		const {result} = await checkSpellParity(path, [first, second]);
+		const {result} = await checkReferenceParity(path, [first, second]);
 		const copies = result.findings.filter(it => it.target === "book:spell" && it.path.endsWith("/_copy"));
 		expect(copies).toMatchObject([
 			{code: "matched-spell-parent", matchedFile: "one.json", matchedPath: "/spell/1", disposition: "unknown"},
@@ -232,6 +239,151 @@ test("supplied, absent, duplicate, self and incomplete identities stay distinct;
 		rmdirSync(dir);
 	}
 }, 30000);
+
+const subclass = {name: "Beacon Order", shortName: "Beacon", source: "Lamp", className: "Fighter", classSource: "PHB"};
+const subclassFile = book => new File([JSON.stringify(book)], "classes.json");
+const checkSubclasses = (...subclassReferenceFiles) => createBrowserCompatibilityReporter({subclassReferenceFiles});
+
+test("the bundled class files identify direct TGTT parents without inferring another edition or source", async () => {
+	const classes = Object.values(JSON.parse(readFileSync("data/class/index.json"))).map(file => `data/class/${file}`);
+	const {original, result} = await checkReferenceParity("homebrew/TravelersGuidetoThelemar.json", [], classes);
+	expect(original.summary.subclassReferenceFiles).toBeUndefined();
+	expect(result.summary.subclassReferenceFiles).toHaveLength(15);
+	expect(result.summary.subclassReferenceFiles).toContainEqual({file: "class-sidekick.json", records: 0, sources: []});
+	expect(result.summary.findingsByCode).toEqual({
+		...original.summary.findingsByCode,
+		"unverified-copy": 42,
+		"matched-subclass-parent": 137,
+		"near-subclass-parent": 1,
+		"unverified-subclass-source": 29,
+	});
+	expect(result.findings.filter(it => it.target !== "book:subclass")).toEqual(original.findings.filter(it => it.target !== "book:subclass"));
+	const books = classes.map(file => JSON.parse(readFileSync(file)));
+	const identity = row => ["name", "shortName", "source", "className", "classSource"].map(key => row[key].trim().toLowerCase());
+	for (const match of result.findings.filter(it => it.code === "matched-subclass-parent")) {
+		const i = match.matchedFileNumber - 1;
+		expect(match.matchedFile).toBe(basename(classes[i]));
+		expect(match.matchedPath).toMatch(/^\/subclass\/\d+$/);
+		expect(identity(books[i].subclass[match.matchedPath.split("/")[2]])).toEqual(identity(match.reference));
+		expect(match.disposition).toBe("unknown");
+	}
+	expect(result.findings.find(it => it.code === "near-subclass-parent")).toMatchObject({
+		path: "/subclass/41/_copy",
+		reference: {name: "Draconic Bloodline", source: "XPHB"},
+		disposition: "blocked",
+		candidateCount: 1,
+		examples: [{file: "class-sorcerer.json", fileNumber: 13, path: "/subclass/20", identity: {name: "Draconic Sorcery", source: "XPHB"}, differingFields: ["name"]}],
+	});
+}, 60000);
+
+test("subclass comparisons use the target, not inherited child names, aliases, other sources or a first winner", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "local-subclasses-"));
+	const files = ["book", "one", "two"].map(name => join(dir, `${name}.json`));
+	const copy = fields => ({source: "Home", className: "Wizard", classSource: "XPHB", _copy: {...subclass, ...fields}});
+	const book = {
+		_meta: {dependencies: {subclass: ["Other"]}},
+		subclass: [
+			copy({name: " beacon ORDER ", shortName: " beacon ", className: " FIGHTER ", classSource: " phb ", source: " LAMP "}),
+			copy({source: "Other"}), copy({source: "Empty"}), copy({source: "Twin"}),
+			copy({classSource: "XPHB"}), copy({shortName: "Light", className: "Wizard"}),
+			copy({shortName: " "}), {...subclass, _copy: {...subclass, source: " lamp "}}, copy({name: "Lost", shortName: "Lost"}),
+			{...subclass, nested: copy({})},
+		],
+		subclassFeature: [copy({})],
+	};
+	book.subclass[0]._copy._mod = {name: {mode: "replaceTxt", replace: "[", with: "changed"}};
+	const twin = {...subclass, source: "Twin"};
+	writeFileSync(files[0], JSON.stringify(book));
+	writeFileSync(files[1], JSON.stringify({subclass: [{...subclass, _copy: {name: "Not followed"}}, twin]}));
+	writeFileSync(files[2], JSON.stringify({_meta: {sources: [{json: "Empty"}]}, subclass: [twin, twin]}));
+	try {
+		const {result} = await checkReferenceParity(files[0], [], files.slice(1));
+		const copies = result.findings.filter(it => it.target === "book:subclass" && it.path.endsWith("/_copy"));
+		expect(copies).toMatchObject([
+			{code: "matched-subclass-parent", matchedFile: "one.json", matchedFileNumber: 1, matchedPath: "/subclass/0", disposition: "unknown"},
+			{code: "unverified-subclass-source", disposition: "unknown"},
+			{code: "missing-subclass-parent", disposition: "blocked"},
+			{code: "ambiguous-subclass-parent", disposition: "blocked", candidateCount: 3, examples: [{file: "one.json", path: "/subclass/1"}, {file: "two.json", path: "/subclass/0"}]},
+			{code: "near-subclass-parent", examples: [{identity: subclass, differingFields: ["classSource"]}]},
+			{code: "near-subclass-parent", examples: [{identity: subclass, differingFields: ["shortName", "className"]}]},
+			{code: "incomplete-subclass-parent", disposition: "blocked"},
+			{code: "self-subclass-parent", disposition: "blocked"},
+			{code: "missing-subclass-parent", disposition: "blocked"},
+		]);
+		expect(copies.slice(1).every(it => !it.matchedPath)).toBe(true);
+		expect(result.findings).toContainEqual(expect.objectContaining({code: "unverified-copy", path: "/subclassFeature/0/_copy"}));
+		expect(result.findings).toContainEqual(expect.objectContaining({code: "unverified-dependency", path: "/_meta/dependencies/subclass/0"}));
+	} finally {
+		for (const file of files) unlinkSync(file);
+		rmdirSync(dir);
+	}
+}, 30000);
+
+test("near evidence stays bounded, source-qualified and detached across reports", async () => {
+	const rows = Array.from({length: 20}, (_, i) => ({...subclass, name: `Beacon ${i}`}));
+	const inspect = await checkSubclasses(subclassFile({subclass: [{...subclass, source: "Other"}, ...rows]}));
+	const book = {subclass: [{source: "Home", _copy: subclass}]};
+	const near = () => inspect(book).findings.find(it => it.code === "near-subclass-parent");
+	const result = near();
+	expect(result).toMatchObject({candidateCount: 20, examples: [{identity: rows[0], path: "/subclass/1"}, {identity: rows[1], path: "/subclass/2"}]});
+	result.examples[0].identity.name = "Changed";
+	expect(near().examples[0].identity).toEqual(rows[0]);
+});
+
+test("subclass limits count whole files and preflight separate byte and file budgets before reading", async () => {
+	const empty = subclassFile({subclass: []});
+	const mib = 1024 * 1024;
+	const sized = n => new File([empty, " ".repeat(n - empty.size)], "padded.json");
+	const full = [sized(5 * mib), sized(3 * mib - 22 * empty.size), ...Array(22).fill(empty)];
+	const inspect = await createBrowserCompatibilityReporter({subclassReferenceFiles: full, spellReferenceFiles: [subclassFile({spell: []})]});
+	expect(inspect(ordinary()).summary.subclassReferenceFiles).toHaveLength(24);
+	const unreadable = new File(["{"], "not-read.json");
+	await expect(checkSubclasses(unreadable, ...full)).rejects.toThrow(/24 subclass reference/);
+	await expect(checkSubclasses(unreadable, sized(5 * mib), sized(3 * mib))).rejects.toThrow(/8 MiB/);
+	await expect(checkSubclasses(sized(5 * mib + 1))).rejects.toThrow(/5 MiB/);
+	const collections = n => subclassFile({subclass: [], ...Object.fromEntries(Array.from({length: n - 1}, (_, i) => [`list${i}`, []]))});
+	await checkSubclasses(collections(100), collections(100));
+	await expect(checkSubclasses(collections(100), collections(100), empty)).rejects.toThrow(/200 collections/);
+	await expect(checkSubclasses(collections(101))).rejects.toThrow(/100 collections/);
+	const records = n => subclassFile({subclass: [], item: Array(n).fill({})});
+	await checkSubclasses(records(2500), records(2500));
+	await expect(checkSubclasses(records(2500), records(2501))).rejects.toThrow(/5,000 records/);
+	const fields = n => subclassFile({subclass: [], note: {values: Array(n - 3).fill(0)}});
+	await checkSubclasses(fields(125000), fields(35000));
+	await expect(checkSubclasses(fields(125000), fields(35001))).rejects.toThrow(/160,000 fields/);
+	await expect(checkSubclasses(fields(125001))).rejects.toThrow(/125,000 fields/);
+	const nested = n => subclassFile({subclass: [], deep: Array.from({length: n}).reduce(value => [value], 0)});
+	await checkSubclasses(nested(50));
+	await expect(checkSubclasses(nested(51))).rejects.toThrow(/50 nested levels/);
+});
+
+test("invalid subclass inputs fail the whole selection in Node and the browser", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "invalid-subclasses-"));
+	const path = join(dir, "bad.json");
+	const good = "data/class/class-ranger.json";
+	try {
+		writeFileSync(path, "{}");
+		await expect(createCompatibilityReporter({subclassReferencePaths: [dir]})).rejects.toThrow(/local subclass reference file/);
+		for (const [value, error] of [
+			["{", /Invalid JSON/], ["{\"subclass\":[],\"bad\":1e999}", /number/],
+			[{spell: []}, /\/subclass/], [{class: [], subclass: {}}, /\/subclass/],
+			[{async: {}, subclass: []}, /site backup/], [{format: "thelemar.item-pack", subclass: []}, /not a master/],
+			[{subclass: [null]}, /\/subclass\/0/], [{subclass: [{...subclass, classSource: 2014}]}, /classSource/],
+		]) {
+			const text = typeof value === "string" ? value : JSON.stringify(value);
+			writeFileSync(path, text);
+			await expect(checkSubclasses(new File([readFileSync(good)], basename(good)), new File([text], "bad.json"))).rejects.toThrow(error);
+			const cli = spawnSync(process.execPath, ["packages/thelemar-content/cli.js", good, "--subclass-reference", good, "--subclass-reference", path], {encoding: "utf8"});
+			expect(cli.status).toBe(1);
+			expect(cli.stdout).toBe("");
+			expect(cli.stderr).toMatch(error);
+			expect(cli.stderr).toMatch(/Subclass reference bad.json/);
+		}
+	} finally {
+		unlinkSync(path);
+		rmdirSync(dir);
+	}
+});
 
 test("refuse backups, invalid reference sets and aggregate limits instead of checking a partial selection", async () => {
 	const file = value => new File([JSON.stringify(value)], "spells.json");
