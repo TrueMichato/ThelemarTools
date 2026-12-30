@@ -53,6 +53,12 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
+test.each(["Pearl of Power", "Winged Boots"])("%s does not acquire source-specific automation from its name alone", name => {
+	const state = new CharacterSheetState();
+	state.addItem({...MiscUtil.copyFast(catalog.find(item => item.name === name && item.source === "DMG")), source: "Custom"}, 1, true, true);
+	expect(state.getItemPowers().some(power => power.slotRecovery || power.timeBank || power.durationMinutes)).toBe(false);
+});
+
 describe("Pearl of Power: real-source recovery", () => {
 	test.each(["DMG", "XDMG"])("%s restores an expended ordinary slot, not just its use counter", source => {
 		const {state, itemId, power, use} = setup("Pearl of Power", source);

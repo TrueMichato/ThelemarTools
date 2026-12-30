@@ -3161,6 +3161,20 @@ Active mechanics are normalized into `itemPowers[]`:
 
 Current generic coverage includes attached spells with charge costs, action/bonus/reaction/on-hit named powers, shared item charge pools/recharge display, alternative unarmored AC, and conditional save advantage. Staff of Power, Gae Bolg, and Robe of the Archmagi are the regression fixtures in `CharacterSheetItemPowers.test.js`.
 
+The Pearl of Power uses the source-qualified `slotRecovery` power transaction,
+including on-person confirmation and ordinary/Pact selection. DMG can convert
+an expended higher slot into a temporary ordinary level-3 slot; XDMG cannot.
+`recoveredAsLower` counts converted deficits to prevent a second claim. Normal
+casting and pip consumers spend temporary slots without clamping them away.
+
+Winged Boots use `timeBank` (DMG) or `durationMinutes` plus charges (XDMG), not
+passive flight. Timed speed is excluded from Inventory's cached speed bonuses
+and merged live in State. `advanceGameTimeMinutes()` settles expiry and bank
+recovery; `onDawn()` separately restores dawn uses/recharges. Inventory exposes
+explicit elapsed-time and dawn declarations. Keep altitude/descent manual,
+never substitute wall-clock time, and do not count rest time twice. See
+`CharacterSheetItemRecoveryFlight.test.js` and the component/spellcasting docs.
+
 ### Item materials (TGTT)
 
 An item may carry `material: {name, source}` — a **non-destructive reference** to one of the
