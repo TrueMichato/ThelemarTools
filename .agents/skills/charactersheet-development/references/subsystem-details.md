@@ -3098,7 +3098,9 @@ attunement and replacement. `_isItemEffectsActive(row, effect)` is per-effect:
 ordinary effects require equipped plus any required attunement; explicit
 `activation: "carried"` effects require possession plus any required attunement,
 not wielding.
-Honor both raw `reqAttune` and normalized `requiresAttunement`. Never let a carried
+Use raw `reqAttune` only when normalized `requiresAttunement` is absent: an
+explicit normalized `false` preserves materialized waivers such as the Ioun
+Blade's bond-borne waiver. Never let a carried
 effect activate unrelated equipped-only effects on the same item.
 
 The curated registry matches exact source-qualified item/variant identity.

@@ -71,6 +71,8 @@ Old saved items rebuild their derived passive effects on load, preserving
 authored effects and avoiding duplicate modifiers. This also repairs missing
 initiative effects on saved Sentinel Shields and Helms of Awareness; it is
 not a claim that every property of those items is automated.
+Normalized attunement waivers remain authoritative over raw source requirements,
+so a bonded Ioun Blade keeps its typed effects without occupying an attunement slot.
 
 ### CharacterSheetCombat
 

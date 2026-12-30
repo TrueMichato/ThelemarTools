@@ -70899,7 +70899,7 @@ class CharacterSheetState {
 		const efaWeaponId = item?._efaArmorerWeaponId || item?.item?._efaArmorerWeaponId;
 		if (efaWeaponId && !this._isEfaArmorerModelWeaponActive(item)) return false;
 		// requiresAttunement can be on item wrapper or nested item data
-		const requiresAttunement = item.requiresAttunement || item.item?.requiresAttunement || item.item?.reqAttune;
+		const requiresAttunement = item.requiresAttunement ?? item.item?.requiresAttunement ?? item.item?.reqAttune;
 		if (requiresAttunement && !item.attuned) return false;
 		return true;
 	}
@@ -71047,7 +71047,7 @@ class CharacterSheetState {
 	_isItemEffectsActive (invItem, effect = null) {
 		if (effect?.activation === "carried") {
 			if (!invItem?.item || Number(invItem.quantity ?? 1) <= 0) return false;
-			const requiresAttunement = invItem.requiresAttunement || invItem.item.requiresAttunement || invItem.item.reqAttune;
+			const requiresAttunement = invItem.requiresAttunement ?? invItem.item.requiresAttunement ?? invItem.item.reqAttune;
 			return !requiresAttunement || !!invItem.attuned;
 		}
 		return this._isItemProficienciesActive(invItem);
