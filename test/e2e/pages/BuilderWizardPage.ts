@@ -2,6 +2,11 @@ import {Locator, Page, expect} from "@playwright/test";
 import {waitForListItems, uiGate} from "../utils/waitHelpers";
 import {fillSpellPickers} from "./spellPickerFill";
 
+export interface SpeciesChoices {
+	abilities: string[];
+	language: string;
+}
+
 /**
  * Page Object Model for the Character Builder wizard
  * Provides methods to navigate through each step
@@ -242,11 +247,24 @@ export class BuilderWizardPage {
 	 *
 	 * Idempotent — safe for races with no choices.
 	 */
-	async selectAllRacialChoices (): Promise<void> {
+	async selectAllRacialChoices (choices?: SpeciesChoices): Promise<void> {
+		if (choices) {
+			const abilities = this.racePreview.locator("select[data-race-asi-key]:visible");
+			await expect(abilities).toHaveCount(choices.abilities.length);
+			for (const [i, ability] of choices.abilities.entries()) {
+				await abilities.nth(i).selectOption(ability);
+				await expect(abilities.nth(i)).toHaveValue(ability);
+			}
+			const languages = this.racePreview.locator(".charsheet__builder-racial-lang-selection");
+			const choice = languages.locator(`input[type=checkbox][value=${JSON.stringify(choices.language)}]`);
+			await choice.check();
+			await expect(choice).toBeChecked();
+			await expect(languages.locator("input:checked")).toHaveCount(1);
+		}
 		const sections = [
 			".charsheet__builder-racial-skill-selection",
 			".charsheet__builder-racial-tool-selection",
-			".charsheet__builder-racial-lang-selection",
+			...choices ? [] : [".charsheet__builder-racial-lang-selection"],
 		];
 		for (const sectionSel of sections) {
 			const sectionLocs = this.page.locator(sectionSel);

@@ -1,6 +1,6 @@
 import {Page} from "@playwright/test";
 import {CharacterSheetPage} from "../pages/CharacterSheetPage";
-import {BuilderWizardPage} from "../pages/BuilderWizardPage";
+import {BuilderWizardPage, type SpeciesChoices} from "../pages/BuilderWizardPage";
 import {FeatureCompanionSetupOptions, LevelUpPage} from "../pages/LevelUpPage";
 
 /**
@@ -18,6 +18,8 @@ export interface CharacterPreset {
 	 * behind a subrace pick.
 	 */
 	subrace?: string;
+	/** Exact ability picks in the visible distribution and a single racial language. */
+	speciesChoices?: SpeciesChoices;
 	className: string;
 	/** Visible source abbreviation used to select the class in the wizard. */
 	classSource: string;
@@ -1440,7 +1442,7 @@ export async function createCharacterViaWizard (
 	}
 	// Race may require sub-choices (skill/tool/language picks) — satisfy
 	// validation before clicking Next.  No-op for races without choices.
-	await builder.selectAllRacialChoices();
+	await builder.selectAllRacialChoices(preset.speciesChoices);
 	await builder.clickNext();
 
 	// Step 2: Background

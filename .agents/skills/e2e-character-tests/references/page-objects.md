@@ -21,8 +21,10 @@ for edge cases.
 - `selectRaceExact(name, sourceAbbv)` — disambiguates by source (e.g.
   `"Hochling", "TGTT-2024"`).
 - `selectSubrace(name)` / `hasSubraceSelection(): boolean`.
-- `selectAllRacialChoices()` — auto-fills ability / language / skill
-  pickers granted by race.
+- `selectAllRacialChoices(choices?)` — auto-fills skill, tool and language checkboxes.
+  For a preset with `speciesChoices: {abilities: ["cha", "dex"], language: "Lexalian"}`,
+  selects the visible ability dropdowns in order and the exact language instead of
+  guessing the first checkbox. Without that opt-in it does not assign ability picks.
 - `selectClass(name)` / `selectClassExact(name, sourceAbbv)`.
 - `selectSubclass(name)` — for classes with L1 subclass picks (Cleric,
   Sorcerer, Warlock).
