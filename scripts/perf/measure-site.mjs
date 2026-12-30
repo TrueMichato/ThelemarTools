@@ -216,13 +216,14 @@ async function visit (page, cdp, name, method) {
 	}
 	const sample = {operation: `${method}:${name}`, ...timing, document, content};
 	if (options.history && method === "menu" && name !== "charactersheet") {
-		await page.goBack();
-		await page.waitForURL(`${server.origin}/${name}.html${timing.hash}`);
-		await page.goBack();
-		await page.waitForURL(`${server.origin}/index.html`);
+		// Restored documents fire pageshow again, not load.
+		await page.goBack({waitUntil: "commit"});
+		await page.waitForURL(`${server.origin}/${name}.html${timing.hash}`, {waitUntil: "commit"});
+		await page.goBack({waitUntil: "commit"});
+		await page.waitForURL(`${server.origin}/index.html`, {waitUntil: "commit"});
 		await page.locator(".omni__input").waitFor();
 		sample.back = await page.evaluate(() => globalThis.__site.shows.at(-1));
-		await page.goForward();
+		await page.goForward({waitUntil: "commit"});
 		await page.waitForFunction(() => globalThis.__perfHarness?.listReadyMs != null);
 		sample.forward = await page.evaluate(() => globalThis.__site.shows.at(-1));
 		assert.deepEqual(await logicalState(page), content.logical);
