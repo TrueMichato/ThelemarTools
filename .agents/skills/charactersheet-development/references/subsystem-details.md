@@ -3115,6 +3115,26 @@ passive adjustment. `CharacterSheetWarningEagle.test.js` drives actual catalog
 expansion, raw/normalized/legacy rows and native initiative/skill/condition
 consumers.
 
+`combat:*` item effects share the live State projection
+`getItemCombatEffectStatuses()` / `getItemCombatEffects()`; Inventory delegates
+its combat bucket to it, and `getItemDefenses()` reads it rather than stale
+cached combat effects. Typed suppression metadata (`suppressOnDamageUntilTurnStart`,
+`suppressWhenImmobile`, `suppressWhileIncapacitated`, `suppressionConditions`)
+keeps Cloak of Displacement's source-specific rules beside its registry entry.
+Persisted `item.combatEffectStates[effectType]` separates damage suppression from
+manual external-effect suppression. Actual `takeDamage()` arms the former before
+temporary HP absorbs damage; native `applyTurnStartEffects()` resets it. The
+explicit Combat turn-start button resets only this item state, never healing or
+other feature benefits. Item eligibility is still the shared equip/attune gate.
+
+Sentinel's unconditional `skill:perception` advantage feeds normal skill rolls
+and passive scores. Spellguard's `combat:disadvantage:spellAttacksAgainst` goes
+only to incoming-defense readouts, never the wielder's d20 aggregates. Incoming
+attacks belong to another actor, so Combat states the handoff instead of claiming
+to alter its dice. `CharacterSheetItemIncomingDefenses.test.js` covers real
+DMG/XDMG entries, damage/temp HP/immunity, live condition differences, reloads,
+native turn reset and independent external-effect suppression.
+
 Active mechanics are normalized into `itemPowers[]`:
 
 ```javascript

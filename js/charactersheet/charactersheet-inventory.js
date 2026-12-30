@@ -7810,7 +7810,7 @@ class CharacterSheetInventory {
 			immune: [],
 			vulnerable: [],
 			conditionImmune: [],
-			combatEffects: [],
+			combatEffects: this._state.getItemCombatEffects(items),
 			spellImmunities: [],
 			regeneration: [],
 		};
@@ -7859,36 +7859,6 @@ class CharacterSheetInventory {
 			addProse("immune", item.immune?.length);
 			addProse("vulnerable", item.vulnerable?.length);
 			addProse("conditionImmune", item.conditionImmune?.length);
-
-			// Catalog effects that surface as combat display notes (not numeric modifiers)
-			if (Array.isArray(item.effects)) {
-				for (const eff of item.effects) {
-					const t = String(eff?.type || "");
-					if (!t.startsWith("combat:")) continue;
-					const parts = t.split(":"); // combat | advantage|disadvantage|note | target...
-					const kind = parts[1];
-					if (!kind) continue;
-					if (kind === "note") {
-						const noteText = eff.note || eff.name || parts.slice(2).join(":") || source;
-						defenses.combatEffects.push({
-							type: "note",
-							target: noteText,
-							source,
-							name: eff.name || source,
-						});
-						continue;
-					}
-					if (parts.length < 3) continue;
-					const target = parts.slice(2).join(":");
-					if (!target) continue;
-					defenses.combatEffects.push({
-						type: kind,
-						target,
-						source,
-						name: eff.name || source,
-					});
-				}
-			}
 
 			// Player-chosen spell-by-name immunities (Threefold Spellward, etc.)
 			if (item.spellImmunitySlots?.count && Array.isArray(item.chosenSpellImmunities)) {

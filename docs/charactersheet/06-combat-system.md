@@ -74,6 +74,36 @@ not a claim that every property of those items is automated.
 Normalized attunement waivers remain authoritative over raw source requirements,
 so a bonded Ioun Blade keeps its typed effects without occupying an attunement slot.
 
+### Sentinel, Spellguard and Displacement defenses
+
+Holding an equipped **Sentinel Shield** grants Perception advantage as well as
+initiative advantage (DMG and XDMG). Unlike Eyes of the Eagle, this Perception
+benefit is unconditional, so it also raises passive Perception by 5.
+
+An equipped, attuned **Spellguard Shield** puts **Spell Attacks Against You**
+under the Combat tab's incoming-disadvantage effects. Its separate
+magic-save advantage remains a conditional choice on saving throws. It never
+imposes disadvantage on the wielder's own attacks.
+
+An equipped, attuned **Cloak of Displacement** puts **Attacks Against You**
+in that same readout. Actual damage recorded through the sheet suppresses it,
+including damage absorbed by temporary HP; zero or immune damage does not.
+The next native turn boundary (Start Combat or Next Round) clears that damage
+suppression. If turns are tracked elsewhere, **My turn starts: restore
+displacement** declares just this boundary without advancing rounds or granting
+other turn-start benefits. Unequipping or reloading does not erase the damage
+timer.
+
+DMG's cloak is also suppressed by incapacitation, Restrained, or inability to
+move; XDMG's cloak instead uses its Speed-is-0 rule, not incapacitation alone.
+Known movement and conditions are checked live. Use the labeled external-effect
+checkbox for a restriction the sheet cannot know. Clearing that checkbox does
+not override a recorded condition or the damage timer.
+
+These are player-facing incoming-defense controls: tell the attacker which
+effects apply, resolving any opposing advantage normally. The sheet does not
+silently change another creature's dice.
+
 ### CharacterSheetCombat
 
 Main combat controller that manages all combat interactions.

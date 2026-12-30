@@ -15663,6 +15663,7 @@ class CharacterSheetState {
 		}
 		if (damage <= 0) return false;
 
+		this._suppressItemCombatEffectsOnDamage();
 		const startingHp = this._data.hp.current;
 		const maxHp = this.getMaxHp();
 		const rawDamage = damage;
@@ -19306,7 +19307,7 @@ class CharacterSheetState {
 	}
 
 	getItemDefenses () {
-		return this._data.itemDefenses || {
+		const defenses = this._data.itemDefenses || {
 			resist: [],
 			immune: [],
 			vulnerable: [],
@@ -19315,6 +19316,81 @@ class CharacterSheetState {
 			spellImmunities: [],
 			regeneration: [],
 		};
+		return {...defenses, combatEffects: this.getItemCombatEffects()};
+	}
+
+	/**
+	 * Live item combat effects, including passive suppression that cannot be cached at equip time.
+	 * @param {Array<object>} [items] Flattened inventory rows.
+	 * @returns {Array<object>}
+	 */
+	getItemCombatEffectStatuses (items = this.getItems()) {
+		return items.flatMap(item => {
+			const row = {item, equipped: item.equipped, attuned: item.attuned, quantity: item.quantity};
+			return (item.effects || []).filter(effect => typeof effect?.type === "string" && effect.type.startsWith("combat:")
+				&& this._isItemEffectsActive(row, effect)).flatMap(effect => {
+				const [, type, ...targetParts] = effect.type.split(":");
+				if (!type || (type !== "note" && !targetParts.join(":"))) return [];
+				const runtime = item.combatEffectStates?.[effect.type] || {};
+				const reasons = [];
+				if (runtime.manuallySuppressed) reasons.push(effect.suppressionLabel || "Suppressed by an external effect");
+				if (effect.suppressOnDamageUntilTurnStart && runtime.damageSuppressed) reasons.push("Damage taken; returns at the start of your next turn");
+				if (effect.suppressWhileIncapacitated && (this.isIncapacitated() || this._isGenuinelyUnconscious())) reasons.push("Incapacitated");
+				for (const condition of effect.suppressionConditions || []) {
+					if (this.hasCondition(condition)) reasons.push(condition);
+				}
+				if (effect.suppressWhenImmobile && ["walk", "fly", "swim", "climb", "burrow"].every(speed => this.getSpeedByType(speed) <= 0)) reasons.push("Speed is 0");
+				const source = item.name || "Magic Item";
+				return [{
+					type,
+					target: type === "note" ? effect.note || effect.name || targetParts.join(":") || source : targetParts.join(":"),
+					source,
+					name: effect.name || source,
+					itemId: item.id,
+					effectType: effect.type,
+					active: !reasons.length,
+					reasons,
+					damageSuppressed: !!runtime.damageSuppressed,
+					manuallySuppressed: !!runtime.manuallySuppressed,
+					suppressionLabel: effect.suppressionLabel,
+				}];
+			});
+		});
+	}
+
+	getItemCombatEffects (items = this.getItems()) {
+		return this.getItemCombatEffectStatuses(items).filter(effect => effect.active)
+			.map(({type, target, source, name}) => ({type, target, source, name}));
+	}
+
+	setItemCombatEffectSuppressed (itemId, effectType, suppressed) {
+		const row = this._findInventoryRow(itemId);
+		if (!row?.item?.effects?.some(effect => effect.type === effectType && effect.suppressionLabel)) return false;
+		row.item.combatEffectStates ||= {};
+		const runtime = row.item.combatEffectStates[effectType] ||= {};
+		runtime.manuallySuppressed = !!suppressed;
+		return true;
+	}
+
+	_suppressItemCombatEffectsOnDamage () {
+		for (const row of this._data.inventory) {
+			for (const effect of row.item?.effects || []) {
+				if (!effect.suppressOnDamageUntilTurnStart || !this._isItemEffectsActive(row, effect)) continue;
+				row.item.combatEffectStates ||= {};
+				const runtime = row.item.combatEffectStates[effect.type] ||= {};
+				runtime.damageSuppressed = true;
+			}
+		}
+	}
+
+	resetItemCombatEffectsAtTurnStart () {
+		for (const row of this._data.inventory) {
+			for (const effect of row.item?.effects || []) {
+				if (effect.suppressOnDamageUntilTurnStart && row.item.combatEffectStates?.[effect.type]) {
+					row.item.combatEffectStates[effect.type].damageSuppressed = false;
+				}
+			}
+		}
 	}
 
 	/**
@@ -44403,9 +44479,54 @@ class CharacterSheetState {
 			name,
 			unlessIncapacitated,
 		}),
+		combatDisadvantage: ({target, name, suppressOnDamageUntilTurnStart, suppressWhenImmobile, suppressWhileIncapacitated, suppressionConditions, suppressionLabel}) => ({
+			type: `combat:disadvantage:${target}`,
+			name,
+			...(suppressOnDamageUntilTurnStart ? {suppressOnDamageUntilTurnStart} : {}),
+			...(suppressWhenImmobile ? {suppressWhenImmobile} : {}),
+			...(suppressWhileIncapacitated ? {suppressWhileIncapacitated} : {}),
+			...(suppressionConditions ? {suppressionConditions} : {}),
+			...(suppressionLabel ? {suppressionLabel} : {}),
+		}),
 	});
 
 	static ITEM_MECHANIC_REGISTRY = Object.freeze([
+		{
+			names: ["Sentinel Shield"],
+			sources: ["DMG", "XDMG"],
+			effects: [{template: "skillAdvantage", skill: "perception", name: "Sentinel"}],
+		},
+		{
+			names: ["Spellguard Shield"],
+			sources: ["DMG", "XDMG"],
+			effects: [{template: "combatDisadvantage", target: "spellAttacksAgainst", name: "Spellguard"}],
+		},
+		{
+			names: ["Cloak of Displacement"],
+			sources: ["DMG"],
+			effects: [{
+				template: "combatDisadvantage",
+				target: "attacksAgainst",
+				name: "Displacement",
+				suppressOnDamageUntilTurnStart: true,
+				suppressWhenImmobile: true,
+				suppressWhileIncapacitated: true,
+				suppressionConditions: ["Restrained"],
+				suppressionLabel: "Unable to move (external effect)",
+			}],
+		},
+		{
+			names: ["Cloak of Displacement"],
+			sources: ["XDMG"],
+			effects: [{
+				template: "combatDisadvantage",
+				target: "attacksAgainst",
+				name: "Displacement",
+				suppressOnDamageUntilTurnStart: true,
+				suppressWhenImmobile: true,
+				suppressionLabel: "Speed is 0 (external effect)",
+			}],
+		},
 		{
 			names: ["Goggles of Night"],
 			sources: ["DMG", "XDMG"],
@@ -59168,6 +59289,7 @@ class CharacterSheetState {
 	 * @returns {Array<{type: string, amount?: number, source: string}>} the effects applied, for UI feedback
 	 */
 	applyTurnStartEffects () {
+		this.resetItemCombatEffectsAtTurnStart();
 		const effects = this.getTurnStartEffects();
 		const applied = [];
 		// An armed-but-unspent bonus lapses once its "before the end of your next
