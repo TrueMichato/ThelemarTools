@@ -433,10 +433,7 @@ export class BrewUtil2Base {
 			if (!Array.isArray(sources) || !sources.length || !sources.every(it => typeof it?.json === "string" && it.json.trim())) {
 				throw new Error("Missing or invalid book source IDs.");
 			}
-			// PublicFiles.pBook parses fresh JSON per consumer. DataUtil, in contrast,
-			// can share one mutable tree between this index and other callers.
-			const brew = this._getBrewDoc({json, url, filename, isLocal: true, isOwnedBody: !!books});
-			return {url, filename, brew, isRecovered: isRetry};
+			return {url, filename, brew: this._getBrewDoc({json, url, filename, isLocal: true}), isRecovered: isRetry};
 		} catch (e) {
 			// eslint-disable-next-line no-console
 			console.error(`Failed to load local homebrew from URL "${url}":`, e);
@@ -1166,8 +1163,8 @@ export class BrewUtil2Base {
 		return brewDocsAdded;
 	}
 
-	_getBrewDoc ({json, url = null, filename = null, isLocal = false, isEditable = false, isOwnedBody = false}) {
-		const doc = BrewDoc.fromValues({
+	_getBrewDoc ({json, url = null, filename = null, isLocal = false, isEditable = false}) {
+		return BrewDoc.fromValues({
 			head: {
 				json,
 				url,
@@ -1176,8 +1173,7 @@ export class BrewUtil2Base {
 				isEditable,
 			},
 			body: json,
-		});
-		return isOwnedBody ? {head: doc.head.toObject(), body: doc.body} : doc.toObject();
+		}).toObject();
 	}
 
 	_getBrewDocReduced (brewDoc) { return {docIdLocal: brewDoc.head.docIdLocal, _meta: brewDoc.body._meta}; }

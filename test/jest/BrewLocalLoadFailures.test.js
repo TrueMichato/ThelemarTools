@@ -53,34 +53,6 @@ describe("local homebrew index loading", () => {
 		document.body.replaceChildren();
 	});
 
-	it("avoids lazy-install fingerprints for index loads without sharing DataUtil's cached entities", async () => {
-		const brew = makeBrew();
-		const cached = book("VALID");
-		DataUtil.loadRawJSON.mockResolvedValue(cached);
-		const fingerprint = jest.spyOn(CryptUtil, "hashFast");
-		const {brew: local} = await brew._pLoadLocalBrewEntry("homebrew/valid.json");
-		expect(fingerprint).not.toHaveBeenCalled();
-		local.body.feat[0].name = "Only this document";
-		expect(cached.feat[0].name).toBe("VALID feat");
-
-		const installed = await brew._pGetBrewDocFromUrl({url: "homebrew/valid.json"});
-		const duplicate = await brew._pGetBrewDocFromUrl({url: "homebrew/valid.json"});
-		expect(installed.head.checksum).toBeTruthy();
-		expect(duplicate.head.checksum).toBe(installed.head.checksum);
-		expect(brew._getBrewDoc({json: book("OTHER")}).head.checksum).not.toBe(installed.head.checksum);
-	});
-
-	it("uses the freshly parsed public body once but keeps merge diagnostics off the raw book", async () => {
-		await BrewDocContentMigrator.pInit();
-		const brew = makeBrew();
-		const parsed = book("PUBLIC");
-		const {brew: local} = await brew._pLoadLocalBrewEntry("public.json", {books: {pBook: async () => parsed}});
-		expect(local.body).toBe(parsed);
-		const processed = await brew._pMergeBooks([local]);
-		expect(processed.feat[0].__diagnostic.filename).toBe("public.json");
-		expect(local.body).toEqual(book("PUBLIC"));
-	});
-
 	it("keeps stored and valid books, with one nonblocking, text-only report across both indexes", async () => {
 		const brew = makeBrew();
 		const url = "https://example.org/%3Cimg%20src=x%3E.json?key=private";

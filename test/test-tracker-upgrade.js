@@ -226,7 +226,7 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 		`${base}data/generated/gendata-item-materials.json`,
 		`${base}js/charactersheet/charactersheet-d20.js`, `${base}js/shared/check-explanation.js`,
 		`${base}js/charactersheet/charactersheet-progression-review.js`,
-		`${base}js/utils-brew/utils-brew-base.js`, `${base}js/utils-brew/utils-brew-models.js`, `${base}js/utils-brew/utils-brew-public-cache.js`,
+		`${base}js/utils-brew/utils-brew-base.js`, `${base}js/utils-brew/utils-brew-public-cache.js`,
 		`${base}js/utils-brew/utils-brew-ui-local.js`, `${base}js/utils-font.js`,
 		`${base}js/render.js`, `${base}js/utils-dataloader.js`, `${base}js/utils-dataloader/utils-dataloader-dataloader.js`,
 		`${base}js/itembuilder/itembuilder-composition-rules.js`, `${base}js/itembuilder/itembuilder-upgrade-rules.js`,
