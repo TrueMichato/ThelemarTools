@@ -42111,13 +42111,25 @@ class CharacterSheetState {
 	}
 
 	getEfaArtificerTinkerOptions () {
+		const status = this.getEfaArtificerTinkerStatus();
+		return {
+			...status,
+			tinkersMagic: {
+				...status.tinkersMagic,
+				itemUids: [...CharacterSheetState.EFA_TINKERS_MAGIC_ITEM_UIDS],
+				items: this._getEfaTinkersMagicCatalogOptions(),
+			},
+		};
+	}
+
+	// Row and action controls do not need the catalog of items a player could create.
+	getEfaArtificerTinkerStatus () {
 		const classLevel = this._getEfaArtificerClassLevel();
 		const tinkersMagicMax = Math.max(1, this.getAbilityMod("int"));
 		const tinkersMagicSpent = Math.min(
 			tinkersMagicMax,
 			Math.max(0, Number(this._data.efaArtificerTinker?.tinkersMagicUsesSpent) || 0),
 		);
-		const tinkersMagicItems = this._getEfaTinkersMagicCatalogOptions();
 		const eligibleTools = this.getEligibleSpellCastFocusInventoryRows(this._getEfaTinkersMagicFocusRequirement());
 		const replicateItems = this.getGeneratedFeatureItemRows(CharacterSheetState.EFA_REPLICATE_MAGIC_ITEM_OWNER)
 			.map(row => ({
@@ -42156,8 +42168,6 @@ class CharacterSheetState {
 			classLevel,
 			tinkersMagic: {
 				available: classLevel >= 1 && !!eligibleTools.length && tinkersMagicSpent < tinkersMagicMax,
-				itemUids: [...CharacterSheetState.EFA_TINKERS_MAGIC_ITEM_UIDS],
-				items: tinkersMagicItems,
 				eligibleToolItemIds: eligibleTools.map(row => row.id),
 				uses: {remaining: tinkersMagicMax - tinkersMagicSpent, max: tinkersMagicMax},
 				unavailableReason: classLevel < 1
@@ -42512,7 +42522,7 @@ class CharacterSheetState {
 						generatedItemId: result.generatedItemId,
 						itemUid: preview.item.itemUid,
 					},
-					uses: this.getEfaArtificerTinkerOptions().tinkersMagic.uses,
+					uses: this.getEfaArtificerTinkerStatus().tinkersMagic.uses,
 				};
 			}
 

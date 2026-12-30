@@ -828,11 +828,10 @@ class CharacterSheetInventory {
 		return resultPromise;
 	}
 
-	_renderEfaArtificerTinkerToolbar () {
+	_renderEfaArtificerTinkerToolbar (options) {
 		const button = document.getElementById("charsheet-btn-efa-tinkers-magic");
 		if (!button) return;
-		const options = this._state.getEfaArtificerTinkerOptions();
-		const isVisible = options.classLevel >= 1;
+		const isVisible = options?.classLevel >= 1;
 		button.style.display = isVisible ? "" : "none";
 		if (!isVisible) return;
 		const actionAvailable = !this._state.isInCombat() || this._state.isActionTypeAvailable("action");
@@ -1049,10 +1048,12 @@ class CharacterSheetInventory {
 		// Filter items by allowed sources
 		const items = this._page.filterByAllowedSources(this._allItems);
 
+		const events = new AbortController();
 		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
 			title,
 			isMinHeight0: true,
 			isWidth100: true,
+			cbClose: () => events.abort(),
 		});
 
 		// Forward declarations for functions used in tab click handlers
@@ -1264,12 +1265,6 @@ class CharacterSheetInventory {
 		rarityBtn.addEventListener("click", (/** @type {*} */ e) => openDropdown(rarityDropdownMenu, rarityBtn, e));
 		sourceBtn.addEventListener("click", (/** @type {*} */ e) => openDropdown(sourceDropdownMenu, sourceBtn, e));
 
-		const _closeDropdowns = () => popoverCtl.closeAll();
-		document.addEventListener("click", _closeDropdowns);
-		const _onViewportChange = () => popoverCtl.closeAll();
-		window.addEventListener("resize", _onViewportChange);
-		// Close on scroll inside the modal scroller so fixed coords stay honest
-		modalInner.closest?.(".ve-ui-modal__scroller")?.addEventListener("scroll", _onViewportChange, {passive: true});
 		allMenus.forEach(m => m.addEventListener("click", (/** @type {*} */ e) => e.stopPropagation()));
 
 		// ---- Shared dropdown update helper ----
@@ -1897,13 +1892,8 @@ class CharacterSheetInventory {
 			_updateFilterToggle();
 		};
 
-		search.addEventListener("input", MiscUtil.debounce(renderList, 150));
-
-		// Initial render
 		renderList();
-
-		// Focus search on open
-		setTimeout(() => search.focus(), 100);
+		FilterPickerHelpers.bindPickerEvents({search, modalInner, popovers: popoverCtl, renderList, signal: events.signal});
 
 		// Note: custom-item creation is intentionally NOT shown here. The toolbar has a
 		// dedicated "Create Custom Item" button + full modal (_showAddCustomItem) that
@@ -5514,10 +5504,16 @@ class CharacterSheetInventory {
 				JqueryUtil.doToast({type: "success", content: `Placed ${placed} ammunition ${placed === 1 ? "stack" : "stacks"} in ${item.name}.`});
 			}
 		}
-		this._renderItemList();
-		this._renderEquippedItems();
-		this._updateArmorClass();
+		this._finishEquipmentChange(itemId, ".charsheet__item-equip");
+	}
+
+	_finishEquipmentChange (itemId, selector) {
+		const active = globalThis.document?.activeElement;
+		const focus = active?.matches(selector) && active.closest("[data-item-id]")?.dataset.itemId === itemId;
+		// Page synchronizes derived bonuses before painting the sheet, including Inventory.
+		this._page.renderCharacter();
 		this._page.saveCharacter();
+		if (focus) document.querySelector(`#charsheet-inventory-list [data-item-id="${CSS.escape(itemId)}"] ${selector}`)?.focus({preventScroll: true});
 	}
 
 	async _toggleAttuned (itemId) {
@@ -5560,21 +5556,21 @@ class CharacterSheetInventory {
 		// rest to undo; a broken bond costs days of consecutive orbit to reform, so it must
 		// never be one unguarded click on a button the reader may have aimed at "Equip".
 		if (item.attuned && this._state.getIounBondPolicy?.(item.item || item)?.usesBond) {
-			const isConfirmed = await InputUiUtil.pGetUserBoolean({
-				title: "End Ioun bond?",
-				htmlDescription: `Ending your bond with <b>${(item.name || "this stone").qq()}</b> stops it conferring anything, and reforming the bond takes days of consecutive orbit.`,
-				textYes: "End bond",
-				textNo: "Keep bond",
+			return this._pWithItemChoice(itemId, async isCurrent => {
+				const isConfirmed = await InputUiUtil.pGetUserBoolean({
+					title: "End Ioun bond?",
+					htmlDescription: `Ending your bond with <b>${(item.name || "this stone").qq()}</b> stops it conferring anything, and reforming the bond takes days of consecutive orbit.`,
+					textYes: "End bond",
+					textNo: "Keep bond",
+				});
+				if (!isConfirmed || !isCurrent()) return;
+				this._state.setItemAttuned(itemId, false);
+				this._finishEquipmentChange(itemId, ".charsheet__item-attune");
 			});
-			if (!isConfirmed) return;
 		}
 
 		this._state.setItemAttuned(itemId, !item.attuned);
-		this._renderItemList();
-		this._renderAttunedItems();
-		// Update AC and item bonuses - attunement state affects which bonuses are applied
-		this._updateArmorClass();
-		this._page.saveCharacter();
+		this._finishEquipmentChange(itemId, ".charsheet__item-attune");
 	}
 
 	// Inventory IDs can survive a reload or exist on a different character. Hold
@@ -8593,7 +8589,7 @@ class CharacterSheetInventory {
 		return sorted;
 	}
 
-	_renderItemList () {
+	_renderItemList (efaTinkerOptions = this._state.getEfaArtificerTinkerStatus?.()) {
 		const container = document.getElementById("charsheet-inventory-list");
 		if (!container) return;
 
@@ -8661,6 +8657,7 @@ class CharacterSheetInventory {
 		// Render toolbar
 		this._renderInventoryToolbar(container);
 
+		const powers = this._state.getItemPowers?.() || [];
 		// Render each category
 		categoryOrder.forEach(category => {
 			if (!categories[category] || !categories[category].length) return;
@@ -8685,7 +8682,7 @@ class CharacterSheetInventory {
 
 			const itemsContainer = categorySection.querySelector(".charsheet__category-items");
 			items.forEach(item => {
-				const itemEl = this._renderItemRow(item);
+				const itemEl = this._renderItemRow(item, powers, efaTinkerOptions);
 				itemsContainer.append(itemEl);
 			});
 
@@ -8775,7 +8772,7 @@ class CharacterSheetInventory {
 		container.after(pagination);
 	}
 
-	_renderItemRow (item) {
+	_renderItemRow (item, powers = this._state.getItemPowers?.() || [], efaTinkerOptions = this._state.getEfaArtificerTinkerStatus?.()) {
 		const efaExperimentalElixir = this._state.classifyEfaExperimentalElixir?.(item);
 		const isEfaExperimentalElixir = ["valid", "stale"].includes(efaExperimentalElixir?.status);
 		const efaExperimentalElixirMetadata = efaExperimentalElixir?.metadata;
@@ -8803,7 +8800,7 @@ class CharacterSheetInventory {
 				: "Form an Ioun bond in the Ioun Stone manager — bonding takes days, and never costs an attunement slot")
 			: (item.attuned ? "End attunement" : "Attune");
 		const hasCharges = item.charges && item.charges > 0;
-		const allItemPowers = this._state.getItemPowers?.().filter(power => power.itemId === item.id) || [];
+		const allItemPowers = powers.filter(power => power.itemId === item.id);
 		const inlinePrimaryPower = allItemPowers.find(power => power.isInlinePrimary) || null;
 		const itemPowers = allItemPowers.filter(power => !power.isInlinePrimary);
 		const hasPowers = itemPowers.length > 0;
@@ -8889,7 +8886,6 @@ class CharacterSheetInventory {
 		const spellStorage = item._spellStorage || null;
 		const spellStorageExpired = spellStorage?.repair?.status === "expired";
 		const spellStorageRepair = spellStorage?.repair?.status && !["active", "expired"].includes(spellStorage.repair.status);
-		const efaTinkerOptions = this._state.getEfaArtificerTinkerOptions?.() || null;
 		const efaReplicateItem = efaTinkerOptions?.magicItemTinker?.replicateItems
 			.find(candidate => candidate.itemId === item.id) || null;
 		const efaBonusActionAvailable = !this._state.isInCombat?.() || this._state.isActionTypeAvailable?.("bonus");
@@ -9377,8 +9373,9 @@ class CharacterSheetInventory {
 	}
 
 	render () {
-		this._renderItemList();
-		this._renderEfaArtificerTinkerToolbar();
+		const tinker = this._state.getEfaArtificerTinkerStatus?.();
+		this._renderItemList(tinker);
+		this._renderEfaArtificerTinkerToolbar(tinker);
 		this._renderCurrency();
 		this._initCurrencyInputs();
 		this._updateEncumbrance();

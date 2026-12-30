@@ -1357,12 +1357,18 @@ Base `Artificer|EFA` item operations reuse ordinary inventory rows and the gener
 provenance system. They do not maintain a parallel feature ledger. The state API is:
 
 ```javascript
+getEfaArtificerTinkerStatus();
 getEfaArtificerTinkerOptions();
 previewEfaArtificerTinkerTransaction(request);
 commitEfaArtificerTinkerTransaction(request);
 reconcileEfaArtificerTinker({reason});
 applyEfaArtificerTinkerLongRestTransition();
 ```
+
+Use `getEfaArtificerTinkerStatus()` for the toolbar, Combat and inventory
+controls. Only `getEfaArtificerTinkerOptions()` resolves the creation catalog
+(`tinkersMagic.itemUids` and `items`); the picker and transaction preview
+still use that full, freshly resolved result.
 
 Tinker's Magic creates distinct generated rows owned by
 `Tinker's Magic|Artificer|EFA|1` with independent `featureSource: "EFA"`.

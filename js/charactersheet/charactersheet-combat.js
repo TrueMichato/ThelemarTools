@@ -9303,8 +9303,7 @@ class CharacterSheetCombat {
 	 * Render combat actions - race/class/feat abilities that use action economy
 	 * (e.g., Aggressive, Charge, Ram, Breath Weapon, Relentless Endurance, etc.)
 	 */
-	_renderEfaArtificerTinkerActions (container) {
-		const options = this._state.getEfaArtificerTinkerOptions?.();
+	_renderEfaArtificerTinkerActions (container, options = this._state.getEfaArtificerTinkerStatus?.()) {
 		if (!options || options.classLevel < 1) return 0;
 
 		const actionAvailable = !this._state.isInCombat() || this._state.isActionTypeAvailable("action");
@@ -9573,7 +9572,8 @@ class CharacterSheetCombat {
 		// Get limited-use custom abilities
 		const customAbilities = this._state.getCustomAbilities?.() || [];
 		const limitedAbilities = customAbilities.filter(a => a.mode === "limited");
-		const hasEfaArtificerTinker = (this._state.getEfaArtificerTinkerOptions?.().classLevel || 0) >= 1;
+		const tinker = this._state.getEfaArtificerTinkerStatus?.();
+		const hasEfaArtificerTinker = tinker?.classLevel >= 1;
 
 		// Hide section if no combat actions or custom abilities
 		if (!combatActions.length && !limitedAbilities.length && !hasEfaArtificerTinker) {
@@ -9583,7 +9583,7 @@ class CharacterSheetCombat {
 
 		section.style.display = "";
 		container.innerHTML = "";
-		this._renderEfaArtificerTinkerActions(container);
+		this._renderEfaArtificerTinkerActions(container, tinker);
 
 		// Render class/race/feat actions first
 		for (const feature of combatActions) {

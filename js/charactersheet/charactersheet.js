@@ -18375,6 +18375,11 @@ class CharacterSheetPage {
 
 		const Dice3d = (/** @type {*} */ (globalThis)).CharacterSheetDice3d;
 
+		const warmRollAudio = () => {
+			const settings = this._state.getSettings();
+			if (settings.animatedDice && settings.diceSound !== false) Dice3d?.warmAudio?.();
+		};
+
 		// Update checkbox state from settings
 		const updateCheckbox = () => {
 			const settings = /** @type {*} */ (this._state?.getSettings()) || {};
@@ -18472,7 +18477,7 @@ class CharacterSheetPage {
 				// Warm the audio engine off the roll critical path so the first
 				// real roll-with-sound doesn't jank constructing the AudioContext
 				// and synthesising the noise buffer synchronously.
-				try { Dice3d?.warmAudio?.(); } catch (ignored) { /* best-effort */ }
+				warmRollAudio();
 			} else {
 				dropdown.classList.remove("active");
 				btn.classList.remove("active");
@@ -18484,6 +18489,7 @@ class CharacterSheetPage {
 		animatedCheckbox.addEventListener("change", (e) => {
 			e.stopPropagation();
 			this._state.setSetting("animatedDice", (/** @type {*} */ (e.target)).checked);
+			warmRollAudio();
 			this._saveCurrentCharacter();
 		});
 
@@ -18492,6 +18498,7 @@ class CharacterSheetPage {
 			soundCheckbox.addEventListener("change", (e) => {
 				e.stopPropagation();
 				this._state.setSetting("diceSound", (/** @type {*} */ (e.target)).checked);
+				warmRollAudio();
 				this._saveCurrentCharacter();
 			});
 		}
@@ -18611,7 +18618,7 @@ class CharacterSheetPage {
 		// One-time first-gesture audio warm-up: covers the case where the player
 		// rolls (e.g. via a hotkey/button) before ever opening the dice dropdown.
 		const warmOnce = () => {
-			try { Dice3d?.warmAudio?.(); } catch (ignored) { /* best-effort */ }
+			warmRollAudio();
 			window.removeEventListener("pointerdown", warmOnce);
 			window.removeEventListener("keydown", warmOnce);
 		};

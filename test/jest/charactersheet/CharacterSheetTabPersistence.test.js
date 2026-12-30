@@ -126,6 +126,40 @@ beforeEach(() => {
 	installTabDom();
 });
 
+test.each([
+	[{}, 0],
+	[{animatedDice: true, diceSound: false}, 0],
+	[{animatedDice: true}, 1],
+])("the first tab gesture only starts audio for audible dice: %j", (settings, expected) => {
+	const page = makePage();
+	const controls = new Map(["btn-dice", "dice-dropdown", "dice-animated", "dice-sound"].map(id => [`charsheet-${id}`, new EventTarget()]));
+	const oldWindow = globalThis.window;
+	const oldDice = globalThis.CharacterSheetDice3d;
+	const warmAudio = jest.fn();
+	try {
+		globalThis.window = new EventTarget();
+		globalThis.CharacterSheetDice3d = {warmAudio};
+		document.getElementById = id => controls.get(id);
+		page._state = {getSettings: () => settings, setSetting: (key, value) => { settings[key] = value; }};
+		page._saveCurrentCharacter = jest.fn();
+		page._renderDicePresets = jest.fn();
+		page._initDicePicker();
+		window.dispatchEvent(new Event("pointerdown"));
+		window.dispatchEvent(new Event("keydown"));
+		expect(warmAudio).toHaveBeenCalledTimes(expected);
+		if (!expected) {
+			const control = controls.get(settings.animatedDice ? "charsheet-dice-sound" : "charsheet-dice-animated");
+			control.checked = true;
+			control.dispatchEvent(new Event("change"));
+			expect(warmAudio).toHaveBeenCalledTimes(1);
+		}
+	} finally {
+		globalThis.window = oldWindow;
+		globalThis.CharacterSheetDice3d = oldDice;
+		installTabDom();
+	}
+});
+
 describe("Character Sheet active-tab persistence", () => {
 	test("restores the clicked tab after recreating the page controller", () => {
 		const firstPage = makePage();

@@ -70,10 +70,7 @@ function mkQuiverState ({equipQuiver = false} = {}) {
 function mkInventory (state) {
 	const inv = Object.create(CharacterSheetInventory.prototype);
 	inv._state = state;
-	inv._page = {saveCharacter: () => {}};
-	inv._renderItemList = () => {};
-	inv._renderEquippedItems = () => {};
-	inv._updateArmorClass = () => {};
+	inv._page = {renderCharacter: () => {}, saveCharacter: () => {}};
 	inv._updateEncumbrance = () => {};
 	return inv;
 }

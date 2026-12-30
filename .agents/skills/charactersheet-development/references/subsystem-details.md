@@ -531,6 +531,12 @@ undo snapshot. A committed long rest therefore removes all exact-owner
 Tinker's rows, refills its use pool, removes the Drain slot, and resets
 Drain/Transmute use state through either entry point.
 
+Use `getEfaArtificerTinkerStatus()` for render-only availability (tools,
+remaining uses, charge slots and replicas). Share it and `getItemPowers()`
+only within a synchronous Inventory render, never across actions or loads.
+The full `getEfaArtificerTinkerOptions()` resolves the published catalog for
+item creation and preview; do not run it once per row.
+
 **Operate-mode interaction brief.** Players need quick, exact table-time
 operations rather than a second inventory manager. Inventory exposes one
 level-gated Tinker's Magic toolbar action and compact Charge/Drain/Transmute

@@ -407,6 +407,19 @@ weapon also lists a thrown range, while preserving legacy manual rows and
 excluding actual ranged/spell/unarmed/natural attacks. Doubleshot retains its
 separate existing `_isMeleeWeaponAttack()` interpretation.
 
+### Sheet interaction costs
+
+`_initDicePicker` warms Web Audio on the first gesture only if animated
+dice and their sound are enabled, matching `pAnimateDiceSpec`. Enabling
+them later warms audio on the settings change. Avoid allocating an audio
+context on an unrelated tab or keyboard gesture for silent rolls.
+
+Add Item and Add Spell bind search and popover listeners through
+`FilterPickerHelpers.bindPickerEvents` with a modal-local `AbortSignal`.
+Abort on close; queued frames must not redraw a detached or reopened picker.
+Measure the resulting view **and** independent persistence where applicable
+with `scripts/perf/measure-sheet-actions.mjs` (see `scripts/perf/README.md`).
+
 ### Page-owned character lifecycle
 
 Page alone remembers the last successful saved activation. Plain startup

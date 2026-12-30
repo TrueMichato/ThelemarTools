@@ -322,6 +322,13 @@ toJson(), loadFromJson()
 - Encumbrance calculation
 - Item charges
 
+Equipping and attuning use one full `renderCharacter()` before saving. Page
+synchronizes item effects before painting dependent stats; do not first rebuild
+the list or summaries from the pre-sync state. One synchronous list pass shares
+the current powers and Tinker status across rows. Recompute them on the next
+pass, including filter-only refreshes. A pending Ioun bond confirmation belongs
+to the original character generation and inventory row.
+
 ### CharacterSheetFeatures (`charactersheet-features.js`)
 
 **Role**: Feature display and tracking

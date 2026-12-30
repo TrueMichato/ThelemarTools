@@ -1040,8 +1040,7 @@ class CharacterSheetSpells {
 		const knownSpellIds = new Set(this._state.getSpells().map(s => `${s.name}|${s.source}`));
 		const virtualItemCache = new Map();
 		let virtualRenderer = null;
-		let searchTimer = null;
-		let focusTimer = null;
+		const events = new AbortController();
 		let isClosed = false;
 
 		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
@@ -1050,8 +1049,7 @@ class CharacterSheetSpells {
 			isWidth100: true,
 			cbClose: () => {
 				isClosed = true;
-				if (searchTimer != null) clearTimeout(searchTimer);
-				if (focusTimer != null) clearTimeout(focusTimer);
+				events.abort();
 				virtualRenderer?.destroy?.();
 				virtualItemCache.clear();
 			},
@@ -1876,12 +1874,9 @@ class CharacterSheetSpells {
 			spellPopoverCtl.register(m);
 			m.addEventListener("click", (/** @type {*} */ e) => e.stopPropagation());
 		});
-		document.addEventListener("click", () => spellPopoverCtl.closeAll());
-		window.addEventListener("resize", () => spellPopoverCtl.closeAll());
-		modalInner.closest?.(".ve-ui-modal__scroller")?.addEventListener("scroll", () => spellPopoverCtl.closeAll(), {passive: true});
 		document.addEventListener("keydown", (/** @type {*} */ e) => {
 			if (e.key === "Escape") spellPopoverCtl.closeAll();
-		});
+		}, {signal: events.signal});
 
 		// Update source text based on selection
 		const updateSourceText = () => {
@@ -2275,23 +2270,8 @@ class CharacterSheetSpells {
 			virtualRenderer.update(descriptors.map(getVirtualItem));
 		};
 
-		search.addEventListener("input", () => {
-			if (searchTimer != null) clearTimeout(searchTimer);
-			searchTimer = setTimeout(() => {
-				searchTimer = null;
-				renderList();
-			}, 150);
-		});
-		// Level, school, and source filters are handled by checkbox change events above
-
-		// Initial render
 		renderList();
-
-		// Focus search on open
-		focusTimer = setTimeout(() => {
-			focusTimer = null;
-			search.focus();
-		}, 100);
+		FilterPickerHelpers.bindPickerEvents({search, modalInner, popovers: spellPopoverCtl, renderList, signal: events.signal});
 
 		// Close button
 		{ const _cl = ee`<div class="charsheet__modal-footer">

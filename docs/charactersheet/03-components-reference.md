@@ -1365,6 +1365,12 @@ Rendered inline in the **Skills** tab via `_renderLoreSkillsSection()` in `chara
 
 **Helper**: `js/charactersheet/charactersheet-filter-picker-helpers.js` (`CharacterSheetFilterPickerHelpers`).
 
+Add Item and Add Spell call `bindPickerEvents` after building their initial
+results. It focuses search immediately and paints the latest typed value at
+most once per animation frame. Each modal aborts its own listeners and pending
+frame on close. Filter buttons still act immediately. Add Item still groups
+the first 150 sorted matches; Add Spell still virtualizes the full result.
+
 Shared UX for Add Spell / Item / Feat, conditions source filter, builder spell pickers, and custom-abilities search:
 
 | Control | Meaning |

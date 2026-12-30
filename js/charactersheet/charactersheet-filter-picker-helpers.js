@@ -422,6 +422,26 @@ export function createExclusivePopoverController (menus = [], opts = {}) {
 	return {closeAll, toggle, register, menus: list};
 }
 
+/** Coalesce typing into one render per frame. Closing a picker releases its document hooks too. */
+export function bindPickerEvents ({search, modalInner, popovers, renderList, signal}) {
+	document.addEventListener("click", popovers.closeAll, {signal});
+	window.addEventListener("resize", popovers.closeAll, {signal});
+	modalInner.closest?.(".ve-ui-modal__scroller")?.addEventListener("scroll", popovers.closeAll, {passive: true, signal});
+
+	let frame = null;
+	search.addEventListener("input", () => {
+		if (frame != null) return;
+		frame = window.requestAnimationFrame(() => {
+			frame = null;
+			renderList();
+		});
+	}, {signal});
+	signal.addEventListener("abort", () => {
+		if (frame != null) window.cancelAnimationFrame(frame);
+	}, {once: true});
+	search.focus();
+}
+
 /**
  * Whether a multiselect "types" set should show a family of facets.
  * Empty set = all types (show). `__NONE__` = show none.
@@ -458,6 +478,7 @@ const exportsObj = {
 	clearAnchoredPopoverStyles,
 	placeAnchoredPopover,
 	createExclusivePopoverController,
+	bindPickerEvents,
 	shouldShowTypeFamily,
 };
 
