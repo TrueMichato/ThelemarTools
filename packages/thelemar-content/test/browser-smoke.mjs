@@ -3,6 +3,7 @@ import {spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
+import {parseArgs} from "node:util";
 import {chromium, webkit} from "playwright";
 import {createItemConverter} from "../index.js";
 
@@ -14,16 +15,59 @@ const beacon = JSON.parse(readFileSync(path("../examples/beacon-blade.json")));
 const bookPath = path("../../../homebrew/TravelersGuidetoThelemar.json");
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const spells = ["phb", "xphb", "ai", "xge", "tce", "llk"].map(id => path(`../../../data/spells/spells-${id}.json`));
-const inspections = [[], spells].map(files => {
-	const args = [path("../cli.js"), bookPath, "--scenes", scenesPath, ...files.flatMap(file => ["--spell-reference", file])];
+const classIndex = path("../../../data/class/index.json");
+const classes = Object.values(JSON.parse(readFileSync(classIndex))).map(file => path(`../../../data/class/${file}`));
+const {values} = parseArgs({options: {"subclass-reference": {type: "string", multiple: true}}});
+const extra = values["subclass-reference"] ?? [];
+if (extra.length && extra.length !== 8) throw new Error("Supply all eight public sample files explicitly or omit the external sample.");
+const inputs = new Map([bookPath, ...spells, ...classes, ...extra].map(file => [file, digest(readFileSync(file))]));
+const cases = [
+	{spellFiles: [], subclassFiles: [], pinned: true},
+	{spellFiles: spells, subclassFiles: [], pinned: true},
+	{spellFiles: [], subclassFiles: classes, pinned: false},
+	{spellFiles: spells, subclassFiles: classes, pinned: true},
+];
+if (extra.length) {
+	for (const pinned of [false, true]) cases.push({spellFiles: spells, subclassFiles: [...classes, ...extra], pinned});
+}
+const inspections = cases.map(({spellFiles, subclassFiles, pinned}) => {
+	const args = [path("../cli.js"), bookPath,
+		...spellFiles.flatMap(file => ["--spell-reference", file]), ...subclassFiles.flatMap(file => ["--subclass-reference", file])];
+	if (pinned) args.push("--scenes", scenesPath);
 	const cli = spawnSync(process.execPath, args, {maxBuffer: 8 * 1024 * 1024});
-	assert.equal(cli.status, 1, cli.stderr.toString());
+	assert.equal(cli.status, pinned ? 1 : 2, cli.stderr.toString());
 	const report = JSON.parse(cli.stdout);
-	assert.equal(report.schemaStatus, "invalid");
-	assert.equal(report.summary.findingsByCode["matched-spell-parent"], files.length ? 24 : undefined);
-	return {files, expected: digest(cli.stdout)};
+	const codes = report.summary.findingsByCode;
+	const extended = subclassFiles.length === 23;
+	const near = extended ? 6 : subclassFiles.length ? 1 : 0;
+	assert.equal(report.schemaStatus, pinned ? "invalid" : "unverified");
+	assert.equal(codes["matched-spell-parent"], spellFiles.length ? 24 : undefined);
+	assert.equal(codes["matched-subclass-parent"], extended ? 161 : subclassFiles.length ? 137 : undefined);
+	assert.equal(codes["unverified-subclass-source"], subclassFiles.length === 15 ? 29 : undefined);
+	assert.equal(codes["unverified-copy"], 209 - (spellFiles.length ? 24 : 0) - (subclassFiles.length ? 167 : 0));
+	assert.equal(codes["unverified-dependency"], 38);
+	assert.equal(codes["brew-schema"], 112);
+	assert.equal(Object.values(report.entities).filter(it => it.identity && it.disposition === "blocked").length, (pinned ? 516 : 473) + near);
+	const differences = report.findings.filter(it => it.code === "near-subclass-parent");
+	assert.equal(differences.length, near);
+	for (const [i, finding] of differences.entries()) {
+		assert.equal(finding.candidateCount, 1);
+		assert.deepEqual(finding.examples[0].differingFields, [i ? "classSource" : "name"]);
+		assert.equal(finding.examples[0].identity.source, finding.reference.source);
+	}
+	return {spellFiles, subclassFiles, pinned, expected: digest(cli.stdout)};
 });
-const original = digest(readFileSync(bookPath));
+const failures = [
+	{files: [classes[0], classIndex], message: "Expected a subclass array at /subclass."},
+	{files: Array(25).fill(classes[0]), message: "Choose up to 24 subclass reference files"},
+	{files: Array(7).fill(bookPath), message: "8 MiB"},
+];
+for (const {files, message} of failures) {
+	const cli = spawnSync(process.execPath, [path("../cli.js"), bookPath, ...files.flatMap(file => ["--subclass-reference", file])]);
+	assert.equal(cli.status, 1);
+	assert.equal(cli.stdout.length, 0);
+	assert.ok(cli.stderr.toString().includes(message), cli.stderr.toString());
+}
 const node = await createItemConverter({scenesPath});
 const master = node.importItems(example);
 const blade = node.convertToV3(beacon);
@@ -41,7 +85,7 @@ for (const type of [chromium, webkit]) {
 		await page.route("**/*", route => {
 			const request = route.request();
 			if (request.method() === "GET" && request.url() === "http://localhost/") {
-				return route.fulfill({contentType: "text/html", body: `<input id="brew" type="file" webkitdirectory multiple><input id="scenes" type="file"><input id="book" type="file"><input id="spells" type="file" multiple>`});
+				return route.fulfill({contentType: "text/html", body: `<input id="brew" type="file" webkitdirectory multiple><input id="scenes" type="file"><input id="book" type="file"><input id="spells" type="file" multiple><input id="subclasses" type="file" multiple>`});
 			}
 			if (request.method() === "GET" && request.url() === "http://localhost/js/itempack/itempack-engine.js") {
 				return route.fulfill({contentType: "text/javascript", path: path("../../../js/itempack/itempack-engine.js")});
@@ -53,24 +97,35 @@ for (const type of [chromium, webkit]) {
 		await page.locator("#brew").setInputFiles(path("../../../node_modules/5etools-utils/schema/brew"));
 		await page.locator("#scenes").setInputFiles(scenesPath);
 		await page.locator("#book").setInputFiles(bookPath);
-		for (const {files, expected} of inspections) {
-			await page.locator("#spells").setInputFiles(files);
-			const inspection = await page.evaluate(async () => {
+		for (const {spellFiles, subclassFiles, expected, pinned} of inspections) {
+			await page.locator("#spells").setInputFiles(spellFiles);
+			await page.locator("#subclasses").setInputFiles(subclassFiles);
+			const inspection = await page.evaluate(async pinned => {
 				const {createBrowserCompatibilityReporter, readJsonFile} = await import("/js/itempack/itempack-engine.js");
 				const brewFiles = document.querySelector("#brew").files;
-				const [scenesFile] = document.querySelector("#scenes").files;
+				const scenesFile = pinned ? document.querySelector("#scenes").files[0] : undefined;
 				const [file] = document.querySelector("#book").files;
 				const spellReferenceFiles = document.querySelector("#spells").files;
-				const inspect = await createBrowserCompatibilityReporter({brewFiles, scenesFile, spellReferenceFiles});
+				const subclassReferenceFiles = document.querySelector("#subclasses").files;
+				const inspect = await createBrowserCompatibilityReporter({brewFiles, scenesFile, spellReferenceFiles, subclassReferenceFiles});
 				const book = await readJsonFile(file);
 				const before = JSON.stringify(book);
 				const report = inspect(book);
-				return {unchanged: before === JSON.stringify(book), output: `${JSON.stringify(report, null, 2)}\n`};
-			});
+				const bytes = new TextEncoder().encode(`${JSON.stringify(report, null, 2)}\n`);
+				const hash = await crypto.subtle.digest("SHA-256", bytes);
+				return {unchanged: before === JSON.stringify(book), hash: Array.from(new Uint8Array(hash))};
+			}, pinned);
 			assert.equal(inspection.unchanged, true);
-			assert.equal(digest(readFileSync(bookPath)), original);
-			assert.equal(digest(inspection.output), expected, `Browser report differs from CLI with ${files.length} spell files.`);
+			assert.equal(Buffer.from(inspection.hash).toString("hex"), expected, `Browser report differs from CLI with ${spellFiles.length} spell files, ${subclassFiles.length} subclass files, pinned=${pinned}.`);
 		}
+		for (const {files, message} of failures) {
+			await page.locator("#subclasses").setInputFiles(files);
+			await assert.rejects(page.evaluate(async () => {
+				const {createBrowserCompatibilityReporter} = await import("/js/itempack/itempack-engine.js");
+				await createBrowserCompatibilityReporter({subclassReferenceFiles: document.querySelector("#subclasses").files});
+			}), error => error.message.includes(message));
+		}
+		for (const [file, before] of inputs) assert.equal(digest(readFileSync(file)), before);
 		const result = await page.evaluate(async ({example, master, approvedOmissions, beacon, blade}) => {
 			const {createBrowserItemConverter, readJsonFile, jsonBlob} = await import("/js/itempack/itempack-engine.js");
 			const brewFiles = document.querySelector("#brew").files;
@@ -136,7 +191,7 @@ for (const type of [chromium, webkit]) {
 		assert.equal(result.mismatch.report.schemaStatus, "unverified");
 		assert.ok(result.mismatch.report.findings.some(it => it.reason.includes("Unexpected plutonium-scenes SHA-256")));
 		assert.deepEqual(unexpected, []);
-		process.stdout.write(`${type.name()} engine only: complete TGTT report matches CLI with and without the 24 spell parent matches, input unchanged; Node parity, approved pair, reorder/restore, v2 no-slot, v3 rename/reorder, redirected assignment and wrong schema pin passed. No external requests. Not a UI or stock display test.\n`);
+		process.stdout.write(`${type.name()} engine only: complete TGTT reports match CLI, with and without scenes. 24 spell matches; 15 class files: 137 exact, 1 near, 29 links to sources not supplied. ${extra.length ? "23 files: 161 exact, 6 near." : "External sample not supplied; 23-file check skipped."} Invalid shape, count and byte limits rejected. Inputs unchanged; Node parity, approved pair, reorder/restore, v2 no-slot, v3 rename/reorder, redirected assignment and wrong schema pin passed. No external requests. Not a UI or stock display test.\n`);
 	} finally {
 		await browser.close();
 	}

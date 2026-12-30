@@ -3,7 +3,7 @@ import compositionSchema from "../../schema/site/item-composition.json" with {ty
 import {brewValidator} from "./brew-validator.js";
 import {canonical} from "./item-format.js";
 import {itemConverter} from "./items.js";
-import {jsonNumber, loadSpellReferences} from "./inspection-input.js";
+import {jsonNumber, loadParentIndexes} from "./inspection-input.js";
 import {compatibilityReporter} from "./reporter.js";
 
 export {checkInspectionBook, MAX_BOOK_BYTES, readJsonFile} from "./inspection-input.js";
@@ -40,12 +40,13 @@ async function loadProfile (brewFiles, scenesFile) {
 	}
 }
 
-export async function createBrowserCompatibilityReporter ({brewFiles, scenesFile, spellReferenceFiles = [], signal} = {}) {
-	const references = await loadSpellReferences(Array.from(spellReferenceFiles), signal);
+export async function createBrowserCompatibilityReporter ({brewFiles, scenesFile, spellReferenceFiles = [], subclassReferenceFiles = [], signal} = {}) {
+	const indexes = await loadParentIndexes(Array.from(spellReferenceFiles), Array.from(subclassReferenceFiles), signal);
+	signal?.throwIfAborted();
 	const profile = await loadProfile(brewFiles, scenesFile);
 	signal?.throwIfAborted();
 	// Only an absent brew validator needs a browser-specific remedy instead of npm ci.
-	return compatibilityReporter(profile.check ? profile : {...profile, remedy: REMEDY}, composition, references);
+	return compatibilityReporter(profile.check ? profile : {...profile, remedy: REMEDY}, composition, indexes);
 }
 
 export async function createBrowserItemConverter ({brewFiles, scenesFile} = {}) {

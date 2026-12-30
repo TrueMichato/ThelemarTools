@@ -4,7 +4,7 @@ import {basename} from "node:path";
 import {fileURLToPath} from "node:url";
 import {hash, loadBrewProfile} from "./brew-profile.js";
 import {ITEM_COMPOSITION_SCHEMA_PATH} from "./composition.js";
-import {loadSpellReferences} from "./inspection-input.js";
+import {loadParentIndexes} from "./inspection-input.js";
 import {compatibilityReporter} from "./reporter.js";
 
 export {BREW_TARGET} from "./target.js";
@@ -20,15 +20,18 @@ async function loadComposition () {
 	}
 }
 
-export async function createCompatibilityReporter ({scenesPath, spellReferencePaths = []} = {}) {
-	const files = spellReferencePaths.map(path => {
+function referenceFiles (paths, kind) {
+	return paths.map(path => {
 		const name = basename(path instanceof URL ? fileURLToPath(path) : path);
 		const stat = statSync(path);
-		if (!stat.isFile()) throw new TypeError(`Expected a local spell reference file: ${name}.`);
+		if (!stat.isFile()) throw new TypeError(`Expected a local ${kind} reference file: ${name}.`);
 		return {name, size: stat.size, arrayBuffer: () => readFileSync(path)};
 	});
-	const references = await loadSpellReferences(files);
-	return compatibilityReporter(await loadBrewProfile(scenesPath), await loadComposition(), references);
+}
+
+export async function createCompatibilityReporter ({scenesPath, spellReferencePaths = [], subclassReferencePaths = []} = {}) {
+	const indexes = await loadParentIndexes(referenceFiles(spellReferencePaths, "spell"), referenceFiles(subclassReferencePaths, "subclass"));
+	return compatibilityReporter(await loadBrewProfile(scenesPath), await loadComposition(), indexes);
 }
 
 export async function createItemConverter ({scenesPath} = {}) {

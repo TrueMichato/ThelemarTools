@@ -11,6 +11,13 @@ const GROUPS = {
 	"missing-spell-parent": "Missing spell parents",
 	"unverified-spell-source": "Spell sources not supplied",
 	"matched-spell-parent": "Matched spell parents",
+	"incomplete-subclass-parent": "Incomplete subclass identities",
+	"self-subclass-parent": "Self-referencing subclasses",
+	"ambiguous-subclass-parent": "Ambiguous subclass parents",
+	"near-subclass-parent": "Subclass fields differ",
+	"missing-subclass-parent": "Missing subclass parents",
+	"unverified-subclass-source": "Subclass sources not supplied",
+	"matched-subclass-parent": "Matched subclass parents",
 	"brew-schema": "Brew schema diagnostics",
 	"unverified-dependency": "Dependencies not loaded",
 	"unverified-copy": "Copies not verified",
@@ -56,7 +63,8 @@ function findingRow (finding, entities) {
 	const {path, entity, disposition, reason, remedy, target, reference, matchedPath, sourceId} = finding;
 	const identity = entities[entity]?.identity;
 	const label = element("span", element("strong", disposition), " ", element("code", path || "Whole book"));
-	if (typeof identity?.name === "string") label.append(` · ${identity.name}`);
+	const name = identity?.name ?? reference?.name;
+	if (typeof name === "string") label.append(` · ${name}`);
 	const row = disclosure(label);
 	row.dataset.result = disposition;
 	if (identity) row.append(element("p", "Record: ", element("code", entity), " ", JSON.stringify(identity)));
@@ -67,8 +75,21 @@ function findingRow (finding, entities) {
 		row.append(element("p", "Matches: ", file, element("code", matchedPath)));
 	}
 	if (finding.examples) {
-		row.append(element("p", `First two of ${count(finding.candidateCount)} matches:`));
-		for (const {file, fileNumber, path} of finding.examples) row.append(element("p", `File ${fileNumber}: ${file} `, element("code", path)));
+		const near = finding.code === "near-subclass-parent";
+		const total = finding.candidateCount;
+		const shown = total > finding.examples.length ? "First two of " : "";
+		row.append(element("p", `${shown}${count(total)} ${near ? `close candidate${total === 1 ? "" : "s"} (not matched)` : "matches"}:`));
+		for (const {file, fileNumber, path, identity: found, differingFields} of finding.examples) {
+			row.append(element("p", `File ${fileNumber}: ${file} `, element("code", path)));
+			if (!near) continue;
+			for (const field of differingFields) {
+				const difference = element("p", element("b", field),
+					element("span", "Requested: ", element("code", reference[field])),
+					element("span", "Found: ", element("code", found[field])));
+				difference.className = "field-difference";
+				row.append(difference);
+			}
+		}
 	}
 	row.append(element("p", "Target: ", element("code", target)), element("p", reason), element("p", element("b", "Next step: "), remedy));
 	return row;
@@ -82,7 +103,7 @@ function identityText (value) {
 function showFindings (container, {findings, entities, summary}) {
 	const search = element("input");
 	search.type = "search";
-	const hint = element("p", "Search by name, source, path or diagnostic text.");
+	const hint = element("p", "Search by record, requested or found name, source, file, path or diagnostic text.");
 	hint.id = "finding-hint";
 	search.setAttribute("aria-describedby", hint.id);
 	const collection = element("select", new Option("All collections", ""), new Option("Whole book (no record)", "book"));
@@ -113,7 +134,8 @@ function showFindings (container, {findings, entities, summary}) {
 		if (record && !identities.has(record)) identities.set(record, `${identityText(owner.identity)}\n${identityText(owner.copyOf)}`);
 		const text = [
 			row.path || "Whole book", row.target, row.code, GROUPS[row.code], row.reason, row.remedy,
-			row.matchedPath, row.matchedFile, JSON.stringify(row.sourceId), JSON.stringify(row.examples), identityText(row.reference),
+			row.matchedPath, row.matchedFile, JSON.stringify(row.sourceId), identityText(row.reference),
+			...(row.examples ?? []).flatMap(example => [example.file, example.path, identityText(example.identity), ...example.differingFields ?? []]),
 		].join("\n").toLowerCase();
 		return {row, record, root: row.path.split("/", 2).join("/"), text};
 	});
@@ -192,6 +214,13 @@ function showReport (container, file, book, {schemaStatus, target, entities, sum
 		container.append(disclosure(`Spell reference files (${files.length})`, ...files),
 			element("p", `${count(summary.findingsByCode["matched-spell-parent"] ?? 0)} direct spell parents matched. This checks identity only, not inheritance, modifications or declared dependencies.`));
 	}
+	if (summary.subclassReferenceFiles) {
+		const files = summary.subclassReferenceFiles.map(({file, records, sources}, index) => element("p", `File ${index + 1}: ${file} · ${count(records)} ${records === 1 ? "subclass" : "subclasses"} · ${sources.join(", ") || "No sources"}`));
+		const matched = summary.findingsByCode["matched-subclass-parent"] ?? 0;
+		const review = findings.filter(it => it.target === "book:subclass" && it.path.endsWith("/_copy") && it.code !== "matched-subclass-parent").length;
+		container.append(disclosure(`Subclass reference files (${files.length})`, ...files),
+			element("p", `${count(matched)} direct subclass parents matched. ${count(review)} to review. Only one exact match on all five fields counts. This does not verify inheritance or change the schema verdict.`));
+	}
 	container.append(element("h3", `Findings (${count(findings.length)})`),
 		element("p", findings.length ? "One record can have several findings. Expand a path for the reason and next step." : "No findings. This does not verify display, links in text or rules."));
 	if (findings.length) showFindings(container, {findings, entities, summary});
@@ -210,7 +239,11 @@ export function initBookInspection (loadEngine) {
 	const run = byId("run-inspection");
 	const bookFile = byId("book-file");
 	const spells = byId("book-spells");
-	const clearSpells = byId("clear-spells");
+	const subclasses = byId("book-subclasses");
+	const selections = [
+		{input: spells, clear: byId("clear-spells"), total: byId("spell-selection"), label: "Spell"},
+		{input: subclasses, clear: byId("clear-subclasses"), total: byId("subclass-selection"), label: "Subclass"},
+	];
 	const brew = byId("book-brew");
 	const scenes = byId("book-scenes");
 	const report = byId("book-report");
@@ -220,7 +253,12 @@ export function initBookInspection (loadEngine) {
 
 	function invalidate (message) {
 		pending?.abort();
-		clearSpells.hidden = !spells.files.length;
+		for (const {input, clear, total} of selections) {
+			const files = Array.from(input.files);
+			clear.hidden = !files.length;
+			const bytes = files.reduce((sum, file) => sum + file.size, 0);
+			total.textContent = files.length ? `${count(files.length)} ${files.length === 1 ? "file" : "files"} · ${count(bytes)} bytes` : "";
+		}
 		report.replaceChildren();
 		error.textContent = "";
 		status.textContent = message;
@@ -231,17 +269,19 @@ export function initBookInspection (loadEngine) {
 		toggle.setAttribute("aria-expanded", String(!panel.hidden));
 		if (!panel.hidden) bookFile.focus();
 	};
-	for (const input of [bookFile, spells, brew, scenes]) {
+	for (const input of [bookFile, spells, subclasses, brew, scenes]) {
 		input.onchange = () => invalidate(bookFile.files.length ? "Run inspection to check the selected files." : "Choose a book to inspect.");
 		input.addEventListener("cancel", () => invalidate("Selection cancelled. Check the files before running inspection."));
 	}
-	clearSpells.onclick = () => {
-		spells.value = "";
-		invalidate("Spell references removed. Run inspection to refresh the report.");
-		spells.focus();
-	};
+	for (const {input, clear, label} of selections) {
+		clear.onclick = () => {
+			input.value = "";
+			invalidate(`${label} references removed. Run inspection to refresh the report.`);
+			input.focus();
+		};
+	}
 	byId("clear-inspection").onclick = () => {
-		bookFile.value = spells.value = brew.value = scenes.value = "";
+		bookFile.value = spells.value = subclasses.value = brew.value = scenes.value = "";
 		invalidate("Inspection cleared.");
 		bookFile.focus();
 	};
@@ -259,9 +299,17 @@ export function initBookInspection (loadEngine) {
 			const book = await engine.readJsonFile(file);
 			if (signal.aborted) return;
 			engine.checkInspectionBook(book);
-			const inspect = await engine.createBrowserCompatibilityReporter({brewFiles: brew.files, scenesFile: scenes.files[0], spellReferenceFiles: spells.files, signal});
+			const inspect = await engine.createBrowserCompatibilityReporter({
+				brewFiles: brew.files,
+				scenesFile: scenes.files[0],
+				spellReferenceFiles: spells.files,
+				subclassReferenceFiles: subclasses.files,
+				signal,
+			});
 			if (signal.aborted) return;
-			showReport(report, file, book, inspect(book));
+			const result = inspect(book);
+			if (subclasses.files.length && !result.summary.subclassReferenceFiles) throw new Error("The cached engine cannot inspect subclass references. Reload the workspace before retrying.");
+			showReport(report, file, book, result);
 			status.textContent = "Read-only inspection complete.";
 			if (!panel.hidden && (document.activeElement === document.body || document.activeElement === run)) report.firstElementChild.focus();
 		} catch (cause) {
