@@ -3134,6 +3134,11 @@ attacks belong to another actor, so Combat states the handoff instead of claimin
 to alter its dice. `CharacterSheetItemIncomingDefenses.test.js` covers real
 DMG/XDMG entries, damage/temp HP/immunity, live condition differences, reloads,
 native turn reset and independent external-effect suppression.
+Page `_pApplyDamage()` refreshes `renderCombatEffects()` alongside its initial
+HP/condition refresh, including temp-HP-only hits. Keep this targeted refresh
+when editing the intake pipeline; a full Combat render can discard pending
+choices. `CharacterSheetDamageIntake.test.js` guards the canonical entry point,
+not a test-only manual render after `takeDamage()`.
 
 Active mechanics are normalized into `itemPowers[]`:
 

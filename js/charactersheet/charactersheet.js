@@ -17025,6 +17025,7 @@ class CharacterSheetPage {
 		this._saveCurrentCharacter();
 		this._renderHp();
 		this._renderConditions(); // Update bloodied condition display
+		this._combat?.renderCombatEffects?.();
 
 		// Reduction and multiplier are reported as separate steps because they ARE separate
 		// steps applied in a fixed order; collapsing them into a single "after resistance"
