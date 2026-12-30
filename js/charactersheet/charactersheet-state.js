@@ -1483,6 +1483,12 @@ class FeatureModifierParser {
 		// ===================
 		// SKILL PROFICIENCIES
 		// ===================
+		// Subclass grants may spell out the ability, e.g. Charisma (Intimidation).
+		// Normalize only a complete, unconditional grant, not a check or a choice.
+		const proficiencyText = options.isSubclassFeature
+			? plainText.replace(/((?:^|[.!?])\s*you gain proficiency in the )(\w+) \(\s*(\w+(?: \w+){0,2})\s*\)(?= skill(?:\.|$))/gi,
+				(match, prefix, ability, skill) => abilities.includes(ability.toLowerCase()) && skillNames.includes(skill.toLowerCase()) ? prefix + skill : match)
+			: plainText;
 		skillNames.forEach(skill => {
 			const skillKey = skill.replace(/\s+/g, "");
 			const profPatterns = [
@@ -1506,7 +1512,7 @@ class FeatureModifierParser {
 				{pattern: new RegExp(`(?:you\\s+)?(?:gain|have)\\s+expertise\\s+(?:in|with)\\s+(?:the\\s+)?${skill}(?:\\s+skill)?`, "gi"), expertise: true},
 			];
 			profPatterns.forEach(({pattern, proficiency, expertise}) => {
-				if (pattern.test(plainText)) {
+				if (pattern.test(proficiencyText)) {
 					modifiers.push({
 						type: `proficiency:skill:${skillKey}`,
 						value: expertise ? 2 : 1,
@@ -64295,6 +64301,10 @@ class CharacterSheetState {
 				return true;
 			}
 
+			// A subclass reaction triggered by casting can have its own use limit.
+			// "Cast ... (minimum of once)" isn't a once-per-rest spell grant.
+			if (feature.isSubclassFeature && /\byou can use (?:this reaction|these reactions) a number of times equal to your \w+ modifier\b/.test(desc)) return false;
+
 			// Features that grant spells at multiple character levels (like Elven Lineage, Infernal Legacy)
 			// Pattern: "When you reach character level X" or "at Xth level, you learn/gain"
 			// These grant spells at progression, not abilities you activate
@@ -64622,7 +64632,7 @@ class CharacterSheetState {
 			return;
 		}
 
-		const modifiers = FeatureModifierParser.parseModifiers(featureText, feature.name);
+		const modifiers = FeatureModifierParser.parseModifiers(featureText, feature.name, {isSubclassFeature: feature.isSubclassFeature});
 		if (!modifiers.length) return;
 
 		// Determine feature type for special handling

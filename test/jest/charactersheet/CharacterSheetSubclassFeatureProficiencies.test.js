@@ -71,6 +71,46 @@ function makeLustBonusProficiencies () {
 	};
 }
 
+describe("CS-BUG-202 (FIXED): ability-qualified subclass skill grants", () => {
+	const shape = {
+		name: "Blighted Shape",
+		className: "Druid",
+		classSource: "PHB",
+		source: "TalDoreiCampaignSettingReborn",
+		subclassShortName: "Blighted",
+		subclassSource: "TalDoreiCampaignSettingReborn",
+		level: 3,
+		isSubclassFeature: true,
+		description: "<p>At this level, your appearance changes. You gain proficiency in the Charisma (<a>Intimidation</a>) skill.</p>",
+	};
+
+	it("adds the proficiency bonus once through rebuild and reload, but not for conditional prose", () => {
+		const state = new CharacterSheetState();
+		state.addClass({name: "Druid", source: "TGTT", level: 3, subclass: {name: "Circle of the Blighted", source: "TGTT-2014"}});
+		state.setAbilityBase("cha", 18);
+		state.addFeature({...shape, name: "Temporary", description: "While transformed, you gain proficiency in the Charisma (Intimidation) skill."});
+		expect(state.getSkillBonus("intimidation")).toBe(4);
+		state.addFeature(shape);
+		expect(state.getSkillBonus("intimidation")).toBe(6);
+		state.applyClassFeatureEffects();
+		state.loadFromJson(state.toJson());
+		expect(state.getSkillBonus("intimidation")).toBe(6);
+		state.removeFeature(shape.name, shape.source);
+		state.applyClassFeatureEffects();
+		expect(state.getSkillBonus("intimidation")).toBe(4);
+	});
+
+	it("does not grant by name or replace pre-existing expertise", () => {
+		const state = new CharacterSheetState();
+		state.addFeature({...shape, source: "Other", subclassSource: "Other", description: "You make a Charisma (Intimidation) check."});
+		expect(state.getSkillProficiency("intimidation")).toBe(0);
+		state.setSkillProficiency("intimidation", 2);
+		state.addFeature(shape);
+		state.applyClassFeatureEffects();
+		expect(state.getSkillProficiency("intimidation")).toBe(2);
+	});
+});
+
 describe("5ET-843: subclassFeature skill/tool/language proficiency grants", () => {
 	it("applies fixed skillProficiencies via addFeature", () => {
 		const state = makeState();
