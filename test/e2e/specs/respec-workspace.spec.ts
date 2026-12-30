@@ -573,7 +573,6 @@ test.describe("Respec workspace", () => {
 		await charSheet.prepareLevelFeatSkillRespecFixture();
 		await charSheet.openRespec();
 		await charSheet.stageLevel4SkillExpert("Stealth", "Stealth");
-		await charSheet.closeRespecLevelEditor();
 		await charSheet.applyRespecDraft();
 		const applied = await charSheet.getRespecUndoStatus();
 		expect(applied).toMatchObject({canUndo: true, disabled: false, reason: null, savedHp: applied.hp});
