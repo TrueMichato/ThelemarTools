@@ -21,6 +21,8 @@ import path from "node:path";
 import "../../../js/parser.js";
 import "../../../js/utils.js";
 import "../../../js/render.js";
+import "../../../js/charactersheet/charactersheet-class-utils.js";
+import "../../../js/charactersheet/charactersheet-quickbuild.js";
 
 const repo = path.resolve(process.cwd());
 
@@ -59,6 +61,37 @@ async function pResolveSubclassCopies (subclasses) {
 }
 
 describe("Phase 6.1: Loader resolves _copy on subclasses after raw load", () => {
+	it("CS-BUG-201 (FIXED): resumed Quick Build follows TGTT's mixed-edition Draconic grants, not every Draconic printing", async () => {
+		const brew = loadLocal("homebrew/TravelersGuidetoThelemar.json");
+		const site = loadLocal("data/class/class-sorcerer.json");
+		const child = brew.subclass.find(sc => sc.source === "TGTT" && sc.className === "Sorcerer" && sc._copy?.shortName === "Draconic");
+		const subclasses = [...site.subclass, child];
+		await DataUtil.subclass.pMergeCopy(subclasses, child, {brewContext: {copyCaches: new Map()}});
+		expect(child).toMatchObject({name: "Draconic Sorcery", source: "TGTT", classSource: "TGTT"});
+
+		const cls = {...brew.class.find(c => c.name === "Sorcerer" && c.source === "TGTT"), subclasses};
+		// Level Up saves the spell grants but not the feature UIDs.
+		const {name, shortName, source, additionalSpells} = child;
+		const saved = {name, shortName, source, additionalSpells};
+		const state = {getFeatures: () => [], getClasses: () => [{name: cls.name, source: cls.source, level: 3, subclass: saved}]};
+		const qb = new globalThis.CharacterSheetQuickBuild({
+			getState: () => state,
+			getClasses: () => [cls],
+			getClassFeatures: () => site.classFeature,
+			getSubclassFeatures: () => site.subclassFeature,
+		});
+		qb._fromLevel = 3;
+		qb._classAllocations = [{className: cls.name, classSource: cls.source, currentLevel: 3, targetLevel: 18}];
+		const grants = () => qb._analyzeLevels().flatMap(row => row.features.filter(f => f.isSubclassFeature).map(f => [row.classLevel, f.name, f.source]));
+		expect(grants()).toEqual([
+			[6, "Elemental Affinity", "XPHB"],
+			[14, "Dragon Wings", "XPHB"],
+			[18, "Draconic Presence", "PHB"],
+		]);
+		cls.subclasses = site.subclass;
+		expect(grants()).toEqual([]);
+	});
+
 	it("TGTT-2014 Chronurgy gains additionalSpells from EGW parent after pMergeCopy", async () => {
 		// Mimic loadRawJSON output: parent + TGTT-2014 child both present, NO merge yet
 		const brew = loadLocal("homebrew/TravelersGuidetoThelemar.json");

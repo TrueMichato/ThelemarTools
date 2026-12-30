@@ -245,17 +245,14 @@ class CharacterSheetQuickBuild {
 				continue;
 			}
 
-			// Get the subclass (may have been selected in an earlier level's choice).
-			// Resolve a shallow `{name, source}` ref (from existing state or a fresh
-			// selection) to the canonical full subclass so its
-			// `optionalfeatureProgression` (Arcane Shot "AS", Maneuvers "MV:B") is
-			// visible to `_getOptionalFeatureGains` — without this, picking a subclass
-			// at L3 never surfaces its optional-feature picks in the rebuilt wizard.
+			// Saves retain spell grants and tables, not the subclass's feature UIDs.
+			// Use the same source-qualified lookup as reload; a spell-ready snapshot
+			// would otherwise match every edition sharing its short name.
 			const subclassLevel = CharacterSheetClassUtils.getSubclassLevel(classData);
-			const subclass = classLevel < subclassLevel ? null : this._resolveSubclassFull(
-				this._getSubclassForClass(className, classSource, classLevel),
-				className, classSource,
-			);
+			const selected = classLevel < subclassLevel ? null : this._getSubclassForClass(className, classSource, classLevel);
+			const subclass = selected?.subclassFeatures != null
+				? selected
+				: CharacterSheetClassUtils.findSubclassForReconciliation(selected, classData);
 
 			// Get features for this class level
 			const features = this._getLevelFeatures(classData, classLevel, subclass);
