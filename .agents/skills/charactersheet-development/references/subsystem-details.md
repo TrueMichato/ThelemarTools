@@ -3092,6 +3092,27 @@ Magic weapon bonuses are THREE separate fields on the item:
 
 Catalog items use the existing `effects[]` lifecycle for passive mechanics. `addItem()` normalizes high-confidence prose-only passives into the same schema; item-owned alternative AC formulas use `{type: "acFormula", value, addDex, requireUnarmored}` and are registered/removed with `sourceFeatureId: "item:<inventoryId>"`.
 
+Registration also normalizes older saved rows, merging derived effects without
+replacing authored effects. Reconcile on load, equip/unequip (including aliases),
+attunement and replacement. `_isItemEffectsActive(row, effect)` is per-effect:
+ordinary effects require equipped plus any required attunement; explicit
+`activation: "carried"` effects require possession plus any required attunement,
+not wielding.
+Honor both raw `reqAttune` and normalized `requiresAttunement`. Never let a carried
+effect activate unrelated equipped-only effects on the same item.
+
+The curated registry matches exact source-qualified item/variant identity.
+Warning's DMG initiative effect is carried; XDMG's is additionally conditional
+on the weapon being within reach. Its DMG `conditionImmunity:surprised` effect
+uses `unlessIncapacitated`, so it bypasses permanent defensive-array
+registration and is evaluated live by both condition display and admission.
+Natural-sleep exceptions, alarm and nearby allies remain DM-adjudicated; do not
+infer sleep provenance or mutate other actors. Eyes of the Eagle uses the
+ordinary conditional `skill:perception` advantage pipeline, never a standing
+passive adjustment. `CharacterSheetWarningEagle.test.js` drives actual catalog
+expansion, raw/normalized/legacy rows and native initiative/skill/condition
+consumers.
+
 Active mechanics are normalized into `itemPowers[]`:
 
 ```javascript
@@ -5094,6 +5115,9 @@ stores its one-until-dusk counter in the existing inventory
 `resetTrueNameRecovery(id)`/`onDusk()` recharge it; a rest alone does not.
 The Interdiction panel rerenders HP/resources after the corresponding controls.
 See `CharacterSheetTrueName.test.js` for real State and Combat-handler coverage.
+`CharacterSheetTrueNameCatalog.test.js` additionally expands the indexed
+Illrigger variant metadata through the native Renderer and item normalizer for
+melee/ranged weapons and reloads sparse source-qualified-type exports.
 
 ### Optional XPHB Simulacrum Paid Repair
 

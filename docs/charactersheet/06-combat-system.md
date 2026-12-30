@@ -38,6 +38,40 @@ Each weapon's use persists through saving/loading and rests until the following
 dusk. **Recharge at dusk** asks for confirmation before resetting that weapon;
 the State `onDusk()` event resets all eligible weapons.
 
+Source-qualified raw weapon types (for example `M|XPHB`) also remain eligible
+when an older export lacks the enriched weapon category. Native catalog
+expansion and the normalized inventory path are covered separately from
+hand-authored fixtures. A correctly saved, equipped, attuned +2 True Name
+longsword already uses the existing seal mechanics; no re-add is required.
+
+### Warning weapons and Eyes of the Eagle
+
+The **DMG Weapon of Warning** grants its attuned bearer initiative advantage
+while carried, without requiring the weapon to be wielded. Its surprise
+protection is read live by the condition picker and `addCondition()`, and
+stops while incapacitated or downed. Other sources of immunity remain
+independent. Natural-sleep awakening and its exception require DM adjudication:
+the sheet does not distinguish natural from magical sleep.
+
+The **XDMG Weapon of Warning** instead offers **Supernatural Readiness** in
+the initiative roll's conditional-modifier picker. Select it when the attuned
+weapon is within reach; inventory membership alone cannot establish that.
+It does **not** grant the older edition's surprise immunity. Both editions'
+alarm and nearby-companion benefits remain source-text reminders, not
+automatic changes to other characters. Generic saved Warning items and
+expanded weapon variants are recognized by source-qualified identity.
+
+**Eyes of the Eagle** offers advantage only when a Perception roll's
+**when relying on sight** choice is selected. It never gives unconditional
+Perception advantage or a standing +5 passive bonus. Equip the lenses;
+the DMG version also requires attunement, while XDMG does not. Exceptional
+distance detail in clear visibility is descriptive, not a numeric range bonus.
+
+Old saved items rebuild their derived passive effects on load, preserving
+authored effects and avoiding duplicate modifiers. This also repairs missing
+initiative effects on saved Sentinel Shields and Helms of Awareness; it is
+not a claim that every property of those items is automated.
+
 ### CharacterSheetCombat
 
 Main combat controller that manages all combat interactions.

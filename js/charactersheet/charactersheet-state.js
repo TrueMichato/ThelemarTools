@@ -44389,6 +44389,20 @@ class CharacterSheetState {
 			value,
 			name,
 		}),
+		initiativeAdvantage: ({name, conditional}) => ({
+			type: "initiative",
+			value: 0,
+			advantage: true,
+			activation: "carried",
+			name,
+			...(conditional ? {conditional} : {}),
+		}),
+		conditionImmunity: ({condition, name, unlessIncapacitated}) => ({
+			type: `conditionImmunity:${condition}`,
+			activation: "carried",
+			name,
+			unlessIncapacitated,
+		}),
 	});
 
 	static ITEM_MECHANIC_REGISTRY = Object.freeze([
@@ -44412,6 +44426,26 @@ class CharacterSheetState {
 			sources: ["XDMG"],
 			effects: [{template: "skillBonus", skill: "sleightofhand", value: 5, name: "Thievery"}],
 		},
+		{
+			names: ["Eyes of the Eagle"],
+			sources: ["DMG", "XDMG"],
+			effects: [{template: "skillAdvantage", skill: "perception", name: "Eagle Sight", conditional: "when relying on sight"}],
+		},
+		{
+			names: ["Weapon of Warning"],
+			weaponNameSuffix: " of Warning",
+			sources: ["DMG"],
+			effects: [
+				{template: "initiativeAdvantage", name: "Warning"},
+				{template: "conditionImmunity", condition: "surprised", name: "Warning", unlessIncapacitated: true},
+			],
+		},
+		{
+			names: ["Weapon of Warning"],
+			weaponNameSuffix: " of Warning",
+			sources: ["XDMG"],
+			effects: [{template: "initiativeAdvantage", name: "Supernatural Readiness", conditional: "while this weapon is within your reach"}],
+		},
 	]);
 
 	/**
@@ -44425,7 +44459,11 @@ class CharacterSheetState {
 		const name = String(item.name).toLowerCase();
 		const source = String(item.source).toLowerCase();
 		for (const definition of CharacterSheetState.ITEM_MECHANIC_REGISTRY) {
-			if (!definition.names.some(it => it.toLowerCase() === name)) continue;
+			const identity = String(item._variantName || name).toLowerCase();
+			const isNamedMatch = definition.names.some(it => it.toLowerCase() === identity);
+			const isWeaponFamilyMatch = !item._variantName && definition.weaponNameSuffix
+				&& CharacterSheetItemUtils.isWeapon(item) && name.endsWith(definition.weaponNameSuffix.toLowerCase());
+			if (!isNamedMatch && !isWeaponFamilyMatch) continue;
 			if (definition.sources?.length && !definition.sources.some(it => it.toLowerCase() === source)) continue;
 			for (const effect of definition.effects || []) {
 				const factory = CharacterSheetState.ITEM_MECHANIC_TEMPLATES[effect.template];
@@ -46583,11 +46621,9 @@ class CharacterSheetState {
 			// waiver immediately; a new stone can start a waiver for a host already held.
 			this.reconcileIounHosts();
 
-			// Register any custom-item effects (Bug #8) if the item is active on add
+			// Reconcile both equipped and explicitly carried item effects.
 			const _addedWrapper = this._data.inventory[this._data.inventory.length - 1];
-			if (this._isItemEffectsActive(_addedWrapper)) {
-				this._registerItemEffects(_addedWrapper);
-			}
+			this._registerItemEffects(_addedWrapper);
 
 			if (equipped) this.syncEquippedAcState();
 
@@ -47272,7 +47308,7 @@ class CharacterSheetState {
 		// id / quantity / equipped / starred / note are intentionally left untouched on the wrapper
 
 		// Re-register the NEW payload's effects if the item is currently active.
-		if (this._isItemEffectsActive(wrapper)) this._registerItemEffects(wrapper);
+		this._registerItemEffects(wrapper);
 
 		this._recalculateItemBonuses();
 		if (wrapper.equipped) this.syncEquippedAcState();
@@ -47314,14 +47350,13 @@ class CharacterSheetState {
 			if (!equipped && item.item?._summonedSpell?.status === "held") item.item._summonedSpell.status = "released";
 			if (!equipped) this._deactivateItemSpeedPowers(item);
 			const isActive = this._isItemProficienciesActive(item);
-			// Apply or remove proficiencies + item effects if activation state changed
+			// Proficiencies are equipped-only; each effect checks its own activation gate.
 			if (!wasActive && isActive) {
 				this._applyItemProficiencies(itemId);
-				this._registerItemEffects(item);
 			} else if (wasActive && !isActive) {
 				this._removeItemProficiencies(itemId);
-				this._unregisterItemEffects(itemId);
 			}
+			this._registerItemEffects(item);
 			// Refresh derived armor/shield-upgrade conditional modifiers (equip state changed).
 			this.syncEquippedAcState();
 			this._recalculateEquipmentModifiers();
@@ -47354,7 +47389,7 @@ class CharacterSheetState {
 			invItem.equipped = true;
 
 			// Apply item effects now that it is equipped (if attunement gate also satisfied)
-			if (this._isItemEffectsActive(invItem)) this._registerItemEffects(invItem);
+			this._registerItemEffects(invItem);
 			// Refresh derived armor/shield-upgrade conditional modifiers.
 			this.syncEquippedAcState();
 			this._recalculateEquipmentModifiers();
@@ -47387,8 +47422,8 @@ class CharacterSheetState {
 			// it out of its setting — otherwise the host keeps its +1 for a dormant stone.
 			const host = this.getIounHostOfStone(itemId);
 			if (host) this.unsetIounStone(host.id, itemId);
-			// Remove any effects the item was contributing while equipped
-			this._unregisterItemEffects(itemId);
+			// Remove equipped-only effects while retaining explicit carried effects.
+			this._registerItemEffects(item);
 			// Refresh derived armor/shield-upgrade conditional modifiers (now unequipped).
 			this.syncEquippedAcState();
 			this._recalculateEquipmentModifiers();
@@ -47408,11 +47443,10 @@ class CharacterSheetState {
 			// Apply or remove proficiencies + item effects if activation state changed
 			if (!wasActive && isActive) {
 				this._applyItemProficiencies(itemId);
-				this._registerItemEffects(item);
 			} else if (wasActive && !isActive) {
 				this._removeItemProficiencies(itemId);
-				this._unregisterItemEffects(itemId);
 			}
+			this._registerItemEffects(item);
 			this._data.hp.current = Math.min(this._data.hp.current, this.getMaxHp());
 			this._recalculateItemBonuses();
 			// Bonding or unbonding a stone can start or end a host's attunement waiver, and an
@@ -60228,7 +60262,7 @@ class CharacterSheetState {
 
 	static _getTrueNameWeaponTier (item) {
 		if (String(item?.source || "").toLowerCase() !== "illriggerrevised") return null;
-		if (!["M", "R", "weapon"].includes(item.type) && !item.weaponCategory) return null;
+		if (!["M", "R", "weapon"].includes(item.type?.split("|")[0]) && !item.weaponCategory) return null;
 		const match = item._variantName
 			? /^(?:\+([123]) )?True Name$/i.exec(item._variantName)
 			: /^(?:\+([123]) )?True Name(?: |$)/i.exec(item.name || "");
@@ -69027,8 +69061,16 @@ class CharacterSheetState {
 		const base = [...this._data.conditionImmunities];
 		const stateConditionImmunities = this._getConditionImmunitiesFromStates();
 		const itemConditionImmunities = (this._data.itemDefenses?.conditionImmune || []).map(d => d.type);
-		const combined = new Set([...base, ...stateConditionImmunities, ...itemConditionImmunities]);
+		const combined = new Set([...base, ...stateConditionImmunities, ...itemConditionImmunities, ...this._getConditionalItemConditionImmunities()]);
 		return [...combined];
+	}
+
+	_getConditionalItemConditionImmunities () {
+		if (this.isIncapacitated() || this._isGenuinelyUnconscious()) return [];
+		return (this._data.inventory || []).flatMap(row => (row.item?.effects || [])
+			.filter(effect => effect.type?.startsWith("conditionImmunity:")
+				&& effect.unlessIncapacitated && this._isItemEffectsActive(row, effect))
+			.map(effect => effect.type.slice("conditionImmunity:".length)));
 	}
 
 	/**
@@ -69384,7 +69426,8 @@ class CharacterSheetState {
 		// gating (e.g. Intransigent: charmed immunity only while you are conscious).
 		const hasBaseImmunity = this._isStaticConditionImmunityActive(condName);
 
-		return hasBaseImmunity || this.hasConditionImmunityFromStates(condName);
+		return hasBaseImmunity || this.hasConditionImmunityFromStates(condName)
+			|| this._getConditionalItemConditionImmunities().includes(condName);
 	}
 
 	/**
@@ -70458,6 +70501,8 @@ class CharacterSheetState {
 			return true;
 		}
 		if (effectType.startsWith("conditionImmunity:")) {
+			// Live conditional immunities must not become permanent defensive-array grants.
+			if (effect.unlessIncapacitated) return true;
 			const condition = effectType.replace("conditionImmunity:", "");
 			this.addConditionImmunity(condition);
 			this._trackGrantedDefensiveTrait("conditionImmunities", condition, ctx.sourceFeatureId);
@@ -70850,11 +70895,11 @@ class CharacterSheetState {
 	 * @private
 	 */
 	_isItemProficienciesActive (item) {
-		if (!item?.equipped) return false;
+		if (!item?.equipped || Number(item.quantity ?? 1) <= 0) return false;
 		const efaWeaponId = item?._efaArmorerWeaponId || item?.item?._efaArmorerWeaponId;
 		if (efaWeaponId && !this._isEfaArmorerModelWeaponActive(item)) return false;
 		// requiresAttunement can be on item wrapper or nested item data
-		const requiresAttunement = item.requiresAttunement || item.item?.requiresAttunement;
+		const requiresAttunement = item.requiresAttunement || item.item?.requiresAttunement || item.item?.reqAttune;
 		if (requiresAttunement && !item.attuned) return false;
 		return true;
 	}
@@ -70992,12 +71037,19 @@ class CharacterSheetState {
 
 	/**
 	 * Whether an item's `effects[]` should currently be applied.
-	 * Equipped AND (does not require attunement OR is attuned) — same gate as item proficiencies.
+	 * Equipped by default; explicitly carried effects do not require wielding.
+	 * Both gates honor quantity and raw or normalized attunement metadata.
 	 * @param {object} invItem - The inventory wrapper (has `.item`, `.equipped`, `.attuned`).
+	 * @param {object|null} effect - Optional per-effect activation metadata.
 	 * @returns {boolean}
 	 * @private
 	 */
-	_isItemEffectsActive (invItem) {
+	_isItemEffectsActive (invItem, effect = null) {
+		if (effect?.activation === "carried") {
+			if (!invItem?.item || Number(invItem.quantity ?? 1) <= 0) return false;
+			const requiresAttunement = invItem.requiresAttunement || invItem.item.requiresAttunement || invItem.item.reqAttune;
+			return !requiresAttunement || !!invItem.attuned;
+		}
 		return this._isItemProficienciesActive(invItem);
 	}
 
@@ -71343,16 +71395,17 @@ class CharacterSheetState {
 	 * @private
 	 */
 	_registerItemEffects (invItem) {
-		const effects = invItem?.item?.effects;
-		if (!Array.isArray(effects) || !effects.length) return;
+		if (!invItem?.item) return;
 		const itemName = invItem.item?.name || "Item";
 		const sourceId = `item:${invItem.id}`;
 		// Idempotent: clear any prior contribution from THIS item first, so callers that
 		// don't gate on an activation transition (e.g. the equip() alias, or a re-register
 		// after replaceItem) can never double-apply the same item's modifiers.
 		this._unregisterItemEffects(invItem.id);
+		const effects = invItem.item.effects = this._normalizeItemEffects(invItem.item);
 		const hasNote = !!(invItem.item?.entries || invItem.item?.description);
 		for (const effect of effects) {
+			if (!this._isItemEffectsActive(invItem, effect)) continue;
 			// Items support only the source-agnostic catalog families (numeric named-modifiers,
 			// reach, senses, resistances/immunities/etc.). Active-state effect types return false
 			// and are silently skipped (the item modal does not offer them).
@@ -71401,9 +71454,7 @@ class CharacterSheetState {
 			this._unregisterItemEffects(inv.id);
 		}
 		for (const inv of this._data.inventory) {
-			if (this._isItemEffectsActive(inv)) {
-				this._registerItemEffects(inv);
-			}
+			this._registerItemEffects(inv);
 		}
 	}
 

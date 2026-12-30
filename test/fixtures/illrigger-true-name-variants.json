@@ -1,0 +1,55 @@
+{
+	"magicvariant": [
+		{
+			"name": "True Name",
+			"type": "GV|DMG",
+			"requires": [{"weapon": true}],
+			"inherits": {
+				"namePrefix": "True Name ",
+				"source": "IllriggerRevised",
+				"page": 38,
+				"rarity": "uncommon",
+				"reqAttune": "by a illrigger"
+			}
+		},
+		{
+			"name": "+1 True Name",
+			"type": "GV|DMG",
+			"requires": [{"weapon": true}],
+			"inherits": {
+				"namePrefix": "+1 True Name ",
+				"source": "IllriggerRevised",
+				"page": 38,
+				"rarity": "rare",
+				"reqAttune": "by a illrigger",
+				"bonusWeapon": "+1"
+			}
+		},
+		{
+			"name": "+2 True Name",
+			"type": "GV|DMG",
+			"requires": [{"weapon": true}],
+			"inherits": {
+				"namePrefix": "+2 True Name ",
+				"source": "IllriggerRevised",
+				"page": 38,
+				"rarity": "very rare",
+				"reqAttune": "by a illrigger",
+				"bonusWeapon": "+2"
+			}
+		},
+		{
+			"name": "+3 True Name",
+			"type": "GV|DMG",
+			"requires": [{"weapon": true}],
+			"inherits": {
+				"namePrefix": "+3 True Name ",
+				"source": "IllriggerRevised",
+				"page": 38,
+				"rarity": "legendary",
+				"reqAttune": "by a illrigger",
+				"bonusWeapon": "+3"
+			}
+		}
+	]
+}
