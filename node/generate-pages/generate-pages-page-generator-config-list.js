@@ -245,7 +245,7 @@ class _PageGeneratorListFeats extends PageGeneratorListBase {
 class _PageGeneratorListItems extends PageGeneratorListBase {
 	_page = UrlUtil.PG_ITEMS;
 	_pageTitle = "Items";
-	_assetModules = ["itembuilder/itembuilder-core.js"];
+	_isItemBuilder = true;
 
 	_stylesheets = [
 		"items",

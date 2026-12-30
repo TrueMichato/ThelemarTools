@@ -144,10 +144,13 @@ test("warm upgrade: reference pages load one current search index and item proje
 	const files = [
 		"utils.js", "omnidexer.js", "omnisearch.js", "omnisearch/omnisearch-backing.js", "utils-brew/utils-brew-base.js",
 		"itembuilder/itembuilder-core.js", "items.js", "listpage.js",
+		"charactersheet/charactersheet-materials.js", "itembuilder/itembuilder-composition-rules.js",
 	].map(name => `${base}js/${name}`);
+	files.push(`${base}data/crafting.json`);
 	release = "old";
 	const primed = captureUpgradeResponses(page);
 	await page.goto(`${base}items.html`);
+	await expect(page.locator(".ve-itm__wrp-list--mundane a").first()).toBeVisible();
 	for (const file of files) {
 		const response = [...primed.values()].find(it => it.url().split("?")[0] === file);
 		assert.ok(response?.ok(), `Missing initial ${file}`);
@@ -157,8 +160,8 @@ test("warm upgrade: reference pages load one current search index and item proje
 	release = "new";
 	const responses = captureUpgradeResponses(page);
 	await page.goto(`${base}items.html?upgrade`);
-	await checkFreshResources(page, files, responses);
 	await expect(page.locator(".ve-itm__wrp-list--mundane a").first()).toBeVisible();
+	await checkFreshResources(page, files, responses);
 	await page.locator("#lst__search").pressSequentially("longsword");
 	await expect(page.locator(".ve-itm__wrp-list--mundane a[href*='longsword']").first()).toBeVisible();
 });
@@ -220,6 +223,7 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 	assert.equal(await page.evaluate(() => typeof BrewUtil2.getPublicBookCacheStatus), "function", "Expected the public book cache API after upgrade");
 	await checkFreshResources(page, [
 		...files, `${base}css/charactersheet.css`, `${base}css/charactersheet-mobile.css`,
+		`${base}data/generated/gendata-item-materials.json`,
 		`${base}js/charactersheet/charactersheet-d20.js`, `${base}js/shared/check-explanation.js`,
 		`${base}js/charactersheet/charactersheet-progression-review.js`,
 		`${base}js/utils-brew/utils-brew-base.js`, `${base}js/utils-brew/utils-brew-public-cache.js`,
@@ -337,8 +341,9 @@ if (process.argv.includes("--worker")) {
 			}
 		}
 		assets.add(`${base}data/crafting.json${revision}`);
+		assets.add(`${base}data/generated/gendata-item-materials.json${revision}`);
 		assets.add(`${base}homebrew/TravelersGuidetoThelemar.json${revision}`);
-		const differentRevision = ["js/navigation.js", "data/crafting.json", "homebrew/TravelersGuidetoThelemar.json"].map(file => `${base}${file}?tracker-999999`);
+		const differentRevision = ["js/navigation.js", "data/crafting.json", "data/generated/gendata-item-materials.json", "homebrew/TravelersGuidetoThelemar.json"].map(file => `${base}${file}?tracker-999999`);
 		const misses = await page.evaluate(async urls => {
 			const results = await Promise.allSettled(urls.map(async url => (await fetch(url, {cache: "no-store"})).ok));
 			return urls.filter((url, i) => results[i].status !== "fulfilled" || !results[i].value);

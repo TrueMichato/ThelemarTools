@@ -57,12 +57,12 @@ Keep the Sheet's Level Up, Quick Build (direct and imported), progression and re
 
 The common page generator also versions the search scripts, backing module, `utils.js`, brew loader, list script and Items entry. Update `charactersheet.html`, `crafting.html`, `combatmethods.html` and `itemupgrades.html` by hand. Keep the Sheet's picker helper in its import map. Only the Items, Makebrew and DM Screen pages need Item Builder's core mapping. The loader requests the bundled Thelemar book with its own revision but keeps the unversioned book identity. New local book content invalidates the Sheet's previous public-book set; retry missing sources online before reopening affected characters.
 
-To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-11`). The check compares the Sheet, Items, bundled Thelemar book and Item Pack responses against the files under `new/`, not just their revision strings. For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
+To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-11` with 128 materials). The check compares the Sheet, Items, material projection, bundled Thelemar book and Item Pack responses against the files under `new/`, not just their revision strings. For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
 
 ```sh
 trees=$(mktemp -d)
 mkdir "$trees/old"
-git archive 7b393c33b97597d64345d3878d2ea3c4dad892c4 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
+git archive ec575609bd133af63de4ff3e45dc97bf04c30977 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
 ln -s "$PWD" "$trees/new"
 node test/test-tracker-upgrade.js "$trees"
 ```

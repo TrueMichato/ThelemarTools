@@ -3,7 +3,7 @@
 {{#each scriptsLibAdditionalRemote}}<script type="text/javascript" defer src="{{this}}"></script>
 {{/each}}
 <script type="text/javascript" defer src="js/parser.js"></script>
-<script type="text/javascript" defer src="js/utils.js{{siteQuery}}"></script>
+<script type="text/javascript" defer src="js/utils.js{{siteQuery}}"{{#if isItemBuilder}} data-crafting-query="{{siteQuery}}"{{/if}}></script>
 <script type="text/javascript" defer src="js/utils-ui.js"></script>
 <script type="text/javascript" defer src="lib/localforage.js"></script>
 <script type="module" defer src="js/omnidexer.js{{siteQuery}}"></script>

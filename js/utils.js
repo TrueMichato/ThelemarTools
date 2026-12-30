@@ -7977,7 +7977,9 @@ globalThis.DataUtil = class {
 	static craftingMaterial = class extends _DataUtilPropConfigCrafting {};
 	static craftingRecipe = class extends _DataUtilPropConfigCrafting {};
 	static craftingRule = class extends _DataUtilPropConfigCrafting {};
-	static itemMaterial = class extends _DataUtilPropConfigCrafting {};
+	static itemMaterial = class extends _DataUtilPropConfigCrafting {
+		static getProjectionUrl () { return `${Renderer.get().baseUrl}data/generated/gendata-item-materials.json${this._query}`; }
+	};
 
 	static combatmethod = class extends _DataUtilPropConfigSingleSource {
 		static _PAGE = UrlUtil.PG_COMBAT_METHODS;

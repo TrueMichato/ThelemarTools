@@ -121,7 +121,11 @@ precacheAndRoute(self.__WB_PRECACHE_MANIFEST, {
 	// Workbox stores bare paths. Never give a newer page this worker's older modules.
 	urlManipulation: ({url}) => {
 		if (url.search !== STANDALONE_ASSET_QUERY) return [];
-		if (!/\.(?:js|css)$/.test(url.pathname) && !url.pathname.endsWith("/data/crafting.json") && !url.pathname.endsWith("/homebrew/TravelersGuidetoThelemar.json")) return [];
+		if (!/\.(?:js|css)$/.test(url.pathname) && ![
+			"/data/crafting.json",
+			"/data/generated/gendata-item-materials.json",
+			"/homebrew/TravelersGuidetoThelemar.json",
+		].some(path => url.pathname.endsWith(path))) return [];
 		url.search = "";
 		return [url];
 	},

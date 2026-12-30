@@ -86,9 +86,9 @@ class _PageGeneratorDmscreen extends _PageGeneratorStandalone {
 		"render-map.js",
 		"dmscreen.js",
 	];
+	_isItemBuilder = true;
 	_assetModules = [
 		...ENCOUNTER_SHARED_MODULES,
-		"itembuilder/itembuilder-core.js",
 		"dmscreen/dmscreen-panel.js",
 		"dmscreen/dmscreen-migrator.js",
 		"dmscreen/panels/initiativetracker/dmscreen-initiativetracker.js",
@@ -397,7 +397,7 @@ class _PageGeneratorMakebrew extends PageGeneratorGeneric {
 	_scriptsModules = [
 		"makebrew.js",
 	];
-	_assetModules = ["itembuilder/itembuilder-core.js"];
+	_isItemBuilder = true;
 }
 
 class _PageGeneratorMakecards extends PageGeneratorGeneric {

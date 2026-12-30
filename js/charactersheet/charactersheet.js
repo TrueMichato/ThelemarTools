@@ -25507,7 +25507,7 @@ class CharacterSheetPage {
 	getMaterialsModule () { return this._materials; }
 
 	async _pLoadCraftingData ({isMaterialsOnly = false} = {}) {
-		const url = isMaterialsOnly ? `${Renderer.get().baseUrl}data/generated/gendata-item-materials.json` : DataUtil.craftingMaterial.getDataUrl();
+		const url = isMaterialsOnly ? DataUtil.itemMaterial.getProjectionUrl() : DataUtil.craftingMaterial.getDataUrl();
 		// Keep loadJSON's entity metadata, but let the sheet report failures without a deferred global throw.
 		const data = await DataUtil.loadRawJSON(url, {isSilent: true});
 		const shared = ["itemMaterial", "draconicResonance"];

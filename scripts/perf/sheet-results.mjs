@@ -13,7 +13,7 @@ export const CATALOGS = {
 	_spellsData: 969,
 	_itemsData: 6810,
 	_optionalFeaturesData: 221,
-	_itemMaterialsData: 72,
+	_itemMaterialsData: 128,
 	_draconicResonancesData: 18,
 };
 
@@ -29,7 +29,7 @@ export const PUBLIC_CATALOGS = {
 	_spellsData: 1386,
 	_itemsData: 14584,
 	_optionalFeaturesData: 1451,
-	_itemMaterialsData: 72,
+	_itemMaterialsData: 128,
 	_draconicResonancesData: 18,
 };
 

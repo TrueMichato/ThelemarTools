@@ -14,9 +14,11 @@ paths; a site-wide offline install can precache the full file independently of S
 The catalog contains typed links understood by the matching renderer. When changing the
 standalone asset revision, update both hand-written shells (`crafting.html` and
 `charactersheet.html`), including `data-crafting-query` on `js/utils.js`. The page,
-hover loader and on-demand Sheet reader use `DataUtil.craftingMaterial.getDataUrl()`
-to request the same revision. The worker only maps its own revision to the precached
-catalog. The startup material projection does not contain these links.
+hover loader and on-demand Sheet reader use `DataUtil.craftingMaterial.getDataUrl()`.
+`DataUtil.itemMaterial.getProjectionUrl()` uses the same revision for the startup
+projection. Generated pages with `_isItemBuilder` (Items, Makebrew and DM Screen)
+also request the matching catalog and material rules. The worker only maps its own
+revision to the precached files.
 
 ## Running it
 
