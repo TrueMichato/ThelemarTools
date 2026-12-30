@@ -40876,20 +40876,16 @@
 			"rarity": "uncommon",
 			"price": {
 				"gp": 50,
-				"unit": "vial",
-				"unitText": "One sealed vial",
-				"display": "50 gp per vial",
+				"unit": "lb",
+				"unitText": "About one small sealed vial (1 lb. is about 34 ml)",
+				"display": "50 gp per lb. (about one small sealed vial)",
 				"isPriceless": false
 			},
 			"color": {
 				"css": "linear-gradient(to right, #747c84, #f2f5f7, #747c84)"
 			},
-			"appliesTo": [
-				"other"
-			],
-			"roles": [
-				"focus"
-			],
+			"appliesTo": [],
+			"roles": [],
 			"effects": [
 				{
 					"type": "note",
@@ -41304,7 +41300,7 @@
 			"source": "TGTT",
 			"page": 0,
 			"materialCategory": "wood",
-			"density": 0.15,
+			"density": 7.85,
 			"damage": 0,
 			"protection": 0,
 			"critical": 0,
@@ -41356,7 +41352,7 @@
 			"source": "TGTT",
 			"page": 0,
 			"materialCategory": "wood",
-			"density": 0.175,
+			"density": 0.88,
 			"damage": 0,
 			"protection": 0,
 			"critical": 1,
@@ -41410,7 +41406,7 @@
 			"source": "TGTT",
 			"page": 0,
 			"materialCategory": "wood",
-			"density": 0.14,
+			"density": 0.7,
 			"damage": 0,
 			"protection": 16,
 			"critical": 0,
@@ -41474,7 +41470,7 @@
 			"source": "TGTT",
 			"page": 0,
 			"materialCategory": "wood",
-			"density": 0.07,
+			"density": 0.35,
 			"damage": 0,
 			"protection": 0,
 			"critical": 0,
@@ -42258,13 +42254,13 @@
 			"protection": 18,
 			"critical": 0,
 			"penetration": 0,
-			"magicCapacity": 3,
-			"rarity": "very rare",
+			"magicCapacity": 6,
+			"rarity": "legendary",
 			"price": {
-				"gp": 250,
+				"gp": 500,
 				"unit": "lb",
 				"unitText": "1 lb. of cured hide",
-				"display": "250 gp per lb.",
+				"display": "500 gp per lb.",
 				"isPriceless": false
 			},
 			"color": {
@@ -42284,14 +42280,28 @@
 			],
 			"effects": [
 				{
+					"type": "armorNoStrengthRequirement",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorNoStealthDisadvantage",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
 					"type": "draconicResonanceSlot",
-					"count": 1
+					"count": 2,
+					"text": "May carry up to two Draconic Domain Resonances from its source dragon"
 				}
 			],
 			"entries": [
 				"Dragonhide is cut from the supple portions beneath and between a dragon's scales.",
 				"{@b Equipment.} Properly cured Dragonhide can form Light, Medium, or Heavy Armor. It uses the material properties above regardless of the kind of dragon from which it came.",
-				"{@b Domain Resonance.} A Dragonhide item may carry one Draconic Domain Resonance from its source dragon."
+				"Dragonhide armor has no Strength requirement and never imposes Disadvantage on Dexterity (Stealth) checks, regardless of armor category.",
+				"{@b Domain Resonance.} A Dragonhide item may carry up to two Draconic Domain Resonances from its source dragon."
 			]
 		},
 		{
@@ -42782,7 +42792,7 @@
 			"materialCategory": "constructed",
 			"density": 1.59,
 			"damage": 0,
-			"protection": 0,
+			"protection": 19,
 			"critical": 0,
 			"penetration": 0,
 			"magicCapacity": 8,
@@ -42982,10 +42992,10 @@
 			"magicCapacity": 2,
 			"rarity": "rare",
 			"price": {
-				"gp": 0.5,
+				"gp": 5,
 				"unit": "lb",
 				"unitText": "1 lb. of properly forged stock",
-				"display": "0.5 gp per lb.",
+				"display": "5 gp per lb.",
 				"isPriceless": false
 			},
 			"color": {
@@ -43044,7 +43054,7 @@
 				"isPriceless": false
 			},
 			"color": {
-				"css": "#b7b7b7"
+				"css": "linear-gradient(to right, #000000, #ffe4e1, #000000)"
 			},
 			"objectAc": 21,
 			"objectAcInferred": true,
@@ -43206,7 +43216,7 @@
 				}
 			],
 			"entries": [
-				"This alloy of gold and traces of Mithril is expensive but common among high-end smiths. It counters gold's softness and makes luxury weapons and armor viable for real combat. Rose Gold readily carries magic concerned with loyalty, affection, status, and public identity; the first such effect placed on an item does not count against its Magic Capacity."
+				"This alloy of gold and a substantial share of Mithril, about a third of the metal is expensive but common among high-end smiths. It counters gold's softness and makes luxury weapons and armor viable for real combat. Rose Gold readily carries magic concerned with loyalty, affection, status, and public identity; the first such effect placed on an item does not count against its Magic Capacity."
 			]
 		},
 		{
@@ -43907,13 +43917,13 @@
 					"text": "A creature that spends Hit Dice during a Short Rest while holding Cloudpearl regains additional Hit Points equal to its Proficiency Bonus."
 				},
 				{
-						"type": "shortRestHealingBonus",
-						"role": "focus",
-						"value": "proficiency",
-						"requiresHitDice": true,
-						"note": "Once per Short Rest, however many Hit Dice are spent."
-					},
-					{
+					"type": "shortRestHealingBonus",
+					"role": "focus",
+					"value": "proficiency",
+					"requiresHitDice": true,
+					"note": "Once per Short Rest, however many Hit Dice are spent."
+				},
+				{
 					"type": "condensateInstability",
 					"text": "Cold damage suppresses this benefit until the pearl spends 1 minute in a fire or another source of strong heat."
 				}
@@ -44331,6 +44341,3605 @@
 				"{@b Affinity.} When a living creature dies within 10 feet, Deathglass can hold one death charge for 24 hours. A weapon or focus made from it can expend that charge to deal an extra 2d6 Necrotic damage to one target damaged by it.",
 				"{@b Instability.} If the charge expires, its bearer takes 2d6 Necrotic damage."
 			]
+		},
+		{
+			"name": "Aluminum",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "metal",
+			"density": 2.7,
+			"damage": -1,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 2,
+			"rarity": "rare",
+			"price": {
+				"gp": 60,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "60 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #aeb4bb, #f4f6f8, #aeb4bb)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "removeProperty",
+					"properties": [
+						"H"
+					],
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "Aluminum equipment weighs about a third as much as the same item made of iron. An aluminum weapon loses the Heavy property, but the soft metal gives it Damage -1."
+				},
+				{
+					"type": "note",
+					"text": "Aluminum never rusts."
+				},
+				{
+					"type": "note",
+					"text": "Aluminum is the strongest of the common hardeners. A tenth part of it turns copper into Aluminum Bronze, and a little of it hardens titanium into Whitesteel."
+				}
+			],
+			"entries": [
+				"Aluminum is a light, soft, silver-white metal that never rusts. Winning it from its ore is so difficult that it is prized above gold: a host who wishes to honor a guest serves them on aluminum plate, while the lesser guests eat from gold.",
+				{
+					"type": "list",
+					"items": [
+						"Aluminum equipment weighs about a third as much as the same item made of iron. An aluminum weapon loses the Heavy property, but the soft metal gives it Damage -1.",
+						"Aluminum never rusts.",
+						"Aluminum is the strongest of the common hardeners. A tenth part of it turns copper into Aluminum Bronze, and a little of it hardens titanium into Whitesteel."
+					]
+				}
+			],
+			"objectAc": 17,
+			"weightMultiplier": 0.3333333333333333
+		},
+		{
+			"name": "Aluminum Bronze",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 7.27,
+			"damage": 1,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 1,
+			"magicCapacity": 3,
+			"rarity": "rare",
+			"price": {
+				"gp": 10,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "10 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #8c6a1c, #e6c35c, #8c6a1c)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "Aluminum Bronze never rusts or corrodes, even in salt water."
+				},
+				{
+					"type": "note",
+					"text": "Striking it against stone or metal never throws sparks. Miners and alchemists use Aluminum Bronze tools where a spark could ignite gas, lamp oil, or powder."
+				}
+			],
+			"entries": [
+				"Composition: about 90% copper and 10% aluminum by weight. By volume: 73% copper and 27% aluminum.",
+				"Aluminum Bronze is Copper hardened with a tenth part of Aluminum instead of tin. It is golden, as hard as steel, and costly, because of the aluminum.",
+				{
+					"type": "list",
+					"items": [
+						"Aluminum Bronze never rusts or corrodes, even in salt water.",
+						"Striking it against stone or metal never throws sparks. Miners and alchemists use Aluminum Bronze tools where a spark could ignite gas, lamp oil, or powder."
+					]
+				}
+			],
+			"objectAc": 19
+		},
+		{
+			"name": "Argentline",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 7.9,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 5,
+			"rarity": "legendary",
+			"price": {
+				"gp": 240,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "240 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #8f9aa3, #f4f6f8, #848482)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "countsAsSilvered",
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "countsAsMagical",
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "An Argentline weapon counts as silvered and as magical for the purpose of overcoming Resistance and Immunity."
+				},
+				{
+					"type": "note",
+					"text": "Against a creature that silver specifically harms, an Argentline weapon deals an additional weapon damage die."
+				},
+				{
+					"type": "note",
+					"text": "Argentline never tarnishes."
+				}
+			],
+			"entries": [
+				"Composition: about 67% silver and 33% starmetal by volume. By weight: 89% silver and 11% starmetal.",
+				"Argentline, called starsilver in common speech, is starmetal-alloyed Silver. The starmetal sharpens silver's old enmity with the creatures that fear it.",
+				{
+					"type": "list",
+					"items": [
+						"An Argentline weapon counts as silvered and as magical for the purpose of overcoming Resistance and Immunity.",
+						"Against a creature that silver specifically harms, an Argentline weapon deals an additional weapon damage die.",
+						"Argentline never tarnishes."
+					]
+				}
+			],
+			"objectAc": 17,
+			"objectAcInferred": true
+		},
+		{
+			"name": "Aureline",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 13.8,
+			"damage": -1,
+			"protection": 13,
+			"critical": -1,
+			"penetration": 0,
+			"magicCapacity": 6,
+			"rarity": "legendary",
+			"price": {
+				"gp": 225,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "225 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #a8823a, #f0d58c, #848482)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "Once per Long Rest, when a spell of 5th level or lower is cast through an Aureline spellcasting focus, it is cast as if with a spell slot one level higher, without expending the higher slot."
+				}
+			],
+			"entries": [
+				"Composition: about 67% gold and 33% starmetal by volume. By weight: 93% gold and 7% starmetal.",
+				"Aureline, called stargold in common speech, is starmetal-alloyed Gold. It is still too soft to make a good weapon, but gold's gift as a conduit for magic becomes something close to a lens.",
+				{
+					"type": "list",
+					"items": [
+						"Once per Long Rest, when a spell of 5th level or lower is cast through an Aureline spellcasting focus, it is cast as if with a spell slot one level higher, without expending the higher slot."
+					]
+				}
+			],
+			"objectAc": 17,
+			"objectAcInferred": true
+		},
+		{
+			"name": "Bane Iron",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 7.1,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 2,
+			"magicCapacity": 0,
+			"rarity": "very rare",
+			"price": {
+				"gp": 300,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "300 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #4a5248, #8a9a7e, #4a5248)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "countsAsMagical",
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "extraDamageDiceVsType",
+					"dice": 1,
+					"creatureType": "fey",
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "A Bane Iron weapon deals an additional weapon damage die against Fey and counts as magical for the purpose of overcoming Resistance and Immunity."
+				},
+				{
+					"type": "note",
+					"text": "A creature hit by a Bane Iron weapon cannot teleport or magically change its shape until the start of the wielder's next turn."
+				},
+				{
+					"type": "note",
+					"text": "Bane Iron cannot safely store enchantments."
+				}
+			],
+			"entries": [
+				"Composition: about 75% cold iron and 25% orichalcum by volume. By weight: 83% cold iron and 17% orichalcum.",
+				"Bane Iron is Cold Iron hammered together with a quarter part Orichalcum, without fire, so that neither metal loses its nature. It is a hunter's metal, made for creatures that rely on glamour and escape.",
+				{
+					"type": "list",
+					"items": [
+						"A Bane Iron weapon deals an additional weapon damage die against Fey and counts as magical for the purpose of overcoming Resistance and Immunity.",
+						"A creature hit by a Bane Iron weapon cannot teleport or magically change its shape until the start of the wielder's next turn.",
+						"Bane Iron cannot safely store enchantments."
+					]
+				}
+			],
+			"objectAc": 21
+		},
+		{
+			"name": "Bell Metal",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 8.6,
+			"damage": -1,
+			"protection": "na",
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 3,
+			"rarity": "common",
+			"price": {
+				"gp": 1,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "1 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #8a7a4a, #d4c48a, #8a7a4a)"
+			},
+			"appliesTo": [
+				"weapon",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "A Bell Metal object always uses fragile Hit Points. A Bell Metal weapon cracks as stone does on a natural 1."
+				},
+				{
+					"type": "note",
+					"text": "A bell or gong of Bell Metal can be heard up to 1 mile away in calm conditions."
+				},
+				{
+					"type": "note",
+					"text": "When a spell that deals Thunder damage is cast through a Bell Metal spellcasting focus, the caster can reroll one damage die that rolled a 1."
+				}
+			],
+			"entries": [
+				"Composition: about 80% copper and 20% tin by weight. By volume: 77% copper and 23% tin.",
+				"Bell Metal is a bronze unusually rich in tin. It is hard, pale, and rings clearly when struck, but it is too brittle for armor or blades. It is cast into bells, gongs, horns, and instruments.",
+				{
+					"type": "list",
+					"items": [
+						"A Bell Metal object always uses fragile Hit Points. A Bell Metal weapon cracks as stone does on a natural 1.",
+						"A bell or gong of Bell Metal can be heard up to 1 mile away in calm conditions.",
+						"When a spell that deals Thunder damage is cast through a Bell Metal spellcasting focus, the caster can reroll one damage die that rolled a 1."
+					]
+				}
+			],
+			"objectAcInferred": true,
+			"objectAc": 19
+		},
+		{
+			"name": "Candle Metal",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 9.3,
+			"damage": "na",
+			"protection": "na",
+			"critical": "na",
+			"penetration": "na",
+			"magicCapacity": "-infinity",
+			"rarity": "very rare",
+			"price": {
+				"gp": 40,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "40 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #b0b0a8, #e8e8e0, #b0b0a8)"
+			},
+			"appliesTo": [
+				"other"
+			],
+			"roles": [
+				"focus"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "A Candle Metal seal, plug, or link melts when it takes any Fire damage or is held in a flame or boiling water for 1 round."
+				},
+				{
+					"type": "note",
+					"text": "Trapmakers use Candle Metal links as triggers that spring when a fire is lit nearby. A Candle Metal seal on a lead box keeps the box's warding intact until the seal melts."
+				},
+				{
+					"type": "note",
+					"text": "Candle Metal cannot hold any magical effects."
+				}
+			],
+			"entries": [
+				"Composition: about 50% bismuth, 25% lead, and 25% tin by weight. By volume: 48% bismuth, 21% lead, and 32% tin.",
+				"Candle Metal is a soft grey alloy of bismuth, Lead, and tin that melts in a candle flame or a pot of boiling water, far below the melting point of any of its parts. It is useless for weapons and armor. Because it carries lead's ward, locksmiths, trapmakers, and smugglers prize it despite its price.",
+				{
+					"type": "list",
+					"items": [
+						"A Candle Metal seal, plug, or link melts when it takes any Fire damage or is held in a flame or boiling water for 1 round.",
+						"Trapmakers use Candle Metal links as triggers that spring when a fire is lit nearby. A Candle Metal seal on a lead box keeps the box's warding intact until the seal melts.",
+						"Candle Metal cannot hold any magical effects."
+					]
+				}
+			],
+			"objectAc": 17
+		},
+		{
+			"name": "Cast Iron",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 7.31,
+			"damage": -1,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 3,
+			"rarity": "common",
+			"price": {
+				"gp": 1,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "1 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #3d3d3d, #6e6e6e, #3d3d3d)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "Cast iron is over-hardened: Damage -1."
+				},
+				{
+					"type": "note",
+					"text": "A Cast Iron weapon or armor breaks on a natural 1 attack roll made with it, or when its wearer takes a critical hit."
+				}
+			],
+			"entries": [
+				"Composition: about 97% iron and 3% carbon by weight. By volume: 90% iron and 10% carbon.",
+				"Cast Iron is Iron carrying three times the carbon of steel. It melts easily and pours into any mold, which makes it the cheap metal of cauldrons, pots, grates, stoves, and cannon. It is too brittle for a good blade.",
+				{
+					"type": "list",
+					"items": [
+						"Cast iron is over-hardened: Damage -1.",
+						"A Cast Iron weapon or armor breaks on a natural 1 attack roll made with it, or when its wearer takes a critical hit."
+					]
+				}
+			],
+			"objectAc": 19
+		},
+		{
+			"name": "Collapsium",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "metal",
+			"density": 120,
+			"damage": 3,
+			"protection": "na",
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 15,
+			"rarity": "legendary",
+			"price": {
+				"gp": 5000,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "5,000 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "radial-gradient(circle, #5b3a8c, #2e1a47, #0b0612)"
+			},
+			"appliesTo": [],
+			"roles": [],
+			"effects": [
+				{
+					"type": "note",
+					"text": "Collapsium is far too heavy for armor or for a whole weapon; its Damage applies only to a weapon made wholly of it, which only a giant could lift. It is used instead as a core. A 1 lb. core, about the size of a thumbnail, set into a weapon, shield, or spellcasting focus is an exception to the composite rule: the item keeps its own material and also gains 2 Magic Capacity. A weapon with a core also moves its Damage up 1 step and gains the Heavy property."
+				},
+				{
+					"type": "note",
+					"text": "The power of the Collapse still clings to it. A creature that carries collapsium for more than 8 hours in a day must succeed on a DC 15 Constitution saving throw or gain 1 level of Exhaustion."
+				},
+				{
+					"type": "note",
+					"text": "No forge can melt collapsium, and it cannot be alloyed by any ordinary means."
+				}
+			],
+			"entries": [
+				"Collapsium is found only in the Heart of the Empire, where the Collapse began. The powers unleashed there crushed metal into something impossibly dense and drenched it in magic. A lump the size of a fist weighs about 80 lb.",
+				{
+					"type": "list",
+					"items": [
+						"Collapsium is far too heavy for armor or for a whole weapon; its Damage applies only to a weapon made wholly of it, which only a giant could lift. It is used instead as a core. A 1 lb. core, about the size of a thumbnail, set into a weapon, shield, or spellcasting focus is an exception to the composite rule: the item keeps its own material and also gains 2 Magic Capacity. A weapon with a core also moves its Damage up 1 step and gains the Heavy property.",
+						"The power of the Collapse still clings to it. A creature that carries collapsium for more than 8 hours in a day must succeed on a DC 15 Constitution saving throw or gain 1 level of Exhaustion.",
+						"No forge can melt collapsium, and it cannot be alloyed by any ordinary means."
+					]
+				}
+			],
+			"objectAc": 30
+		},
+		{
+			"name": "Crown Gold",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 17.6,
+			"damage": 0,
+			"protection": 13,
+			"critical": -1,
+			"penetration": 0,
+			"magicCapacity": 3,
+			"rarity": "rare",
+			"price": {
+				"gp": 70,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "70 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #b3802c, #e8c66a, #b3802c)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "The copper cancels gold's Damage penalty, so a Crown Gold weapon hits as hard as an iron one. It keeps gold's Critical penalty and its low Protection."
+				}
+			],
+			"entries": [
+				"Composition: about 92% gold and 8% copper by weight. By volume: 84% gold and 16% copper.",
+				"Crown Gold is Gold hardened with about a twelfth part of Copper. It is the standard for royal regalia, fine coin, and ceremonial arms, because unlike pure gold it takes an edge.",
+				{
+					"type": "list",
+					"items": [
+						"The copper cancels gold's Damage penalty, so a Crown Gold weapon hits as hard as an iron one. It keeps gold's Critical penalty and its low Protection."
+					]
+				}
+			],
+			"objectAc": 17,
+			"objectAcInferred": true
+		},
+		{
+			"name": "Cupreline",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 5.8,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 4,
+			"rarity": "legendary",
+			"price": {
+				"gp": 475,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "475 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #8a4b2a, #e8b48a, #848482)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "When a creature holding or wearing Cupreline takes Lightning damage, it can take a Reaction to halve that damage. The item then holds a charge for 1 minute."
+				},
+				{
+					"type": "note",
+					"text": "While charged, the next time the creature hits with a Cupreline weapon or deals damage with a spell cast through a Cupreline focus, one target takes an extra 1d8 Lightning damage and the charge is spent."
+				}
+			],
+			"entries": [
+				"Composition: about 50% copper and 50% starmetal by volume. By weight: 76% copper and 24% starmetal.",
+				"Cupreline is starmetal-alloyed copper. Copper's natural tendency to carry current becomes a hunger for it: Cupreline draws lightning the way a lodestone draws iron.",
+				{
+					"type": "list",
+					"items": [
+						"When a creature holding or wearing Cupreline takes Lightning damage, it can take a Reaction to halve that damage. The item then holds a charge for 1 minute.",
+						"While charged, the next time the creature hits with a Cupreline weapon or deals damage with a spell cast through a Cupreline focus, one target takes an extra 1d8 Lightning damage and the charge is spent."
+					]
+				}
+			],
+			"objectAc": 17,
+			"objectAcInferred": true
+		},
+		{
+			"name": "Dusk Electrum",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": null,
+			"densityVaries": true,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 2,
+			"rarity": "very rare",
+			"price": {
+				"gp": 200,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "200 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #fff59d, #ffffc2, #1b263b)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "Dusk Electrum carries both condensates' affinities, but only one works at a time. As a Bonus Action, its user switches between them: the Sunprism's light and revealing of the Invisible, or the Voidglass's silence and Advantage on Stealth."
+				},
+				{
+					"type": "note",
+					"text": "Only the active affinity's instability applies."
+				},
+				{
+					"type": "note",
+					"text": "By electrum's rule, the two count as one effect against its Magic Capacity."
+				}
+			],
+			"entries": [
+				"Composition: about 90% electrum, 5% sunprism, and 5% voidglass by weight. The volume varies with the voidglass.",
+				"Dusk Electrum is Electrum infused with equal parts of Sunprism and Voidglass. Light and silence should not share a metal, but electrum holds opposed states as one.",
+				{
+					"type": "list",
+					"items": [
+						"Dusk Electrum carries both condensates' affinities, but only one works at a time. As a Bonus Action, its user switches between them: the Sunprism's light and revealing of the Invisible, or the Voidglass's silence and Advantage on Stealth.",
+						"Only the active affinity's instability applies.",
+						"By electrum's rule, the two count as one effect against its Magic Capacity."
+					]
+				}
+			],
+			"objectAc": 17,
+			"objectAcInferred": true
+		},
+		{
+			"name": "Emberdark",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 9.03,
+			"damage": 0,
+			"protection": 0,
+			"critical": 2,
+			"penetration": 2,
+			"magicCapacity": 5,
+			"rarity": "very rare",
+			"price": {
+				"gp": 1000,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "1,000 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #000000, #8b0000, #e34234)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "An Emberdark weapon never needs sharpening and cannot be dulled by nonmagical means."
+				},
+				{
+					"type": "note",
+					"text": "Emberdark keeps Hihi'irokane's warmth: a creature wearing or carrying at least 1 lb. of it against its skin automatically succeeds on saving throws against extreme cold."
+				},
+				{
+					"type": "note",
+					"text": "Emberdark does not have darkmetal's weight: its weapons do not gain the Heavy property."
+				}
+			],
+			"entries": [
+				"Composition: about 70% hihi'irokane and 30% darkmetal by volume. By weight: 48% hihi'irokane and 52% darkmetal.",
+				"Emberdark is Hihi'irokane with about a third part of Darkmetal stirred into it. The darkmetal lends its hardness to the point; the scarlet metal keeps its keenness and its warmth. It is a duelist's metal, made to find the gap in armor.",
+				{
+					"type": "list",
+					"items": [
+						"An Emberdark weapon never needs sharpening and cannot be dulled by nonmagical means.",
+						"Emberdark keeps Hihi'irokane's warmth: a creature wearing or carrying at least 1 lb. of it against its skin automatically succeeds on saving throws against extreme cold.",
+						"Emberdark does not have darkmetal's weight: its weapons do not gain the Heavy property."
+					]
+				}
+			],
+			"objectAc": 21
+		},
+		{
+			"name": "Flaymetal",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 5.57,
+			"damage": 0,
+			"protection": 0,
+			"critical": 3,
+			"penetration": 5,
+			"magicCapacity": 4,
+			"rarity": "legendary",
+			"price": {
+				"gp": 2150,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "2,150 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #e34234, #7fff00, #e34234)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "countsAsMagical",
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "When a Flaymetal weapon scores a critical hit against a creature wearing armor, the armor's AC is reduced by 1 until it is repaired during a Short Rest with smith's tools. This can reduce an armor's AC by at most 3."
+				},
+				{
+					"type": "note",
+					"text": "A Flaymetal weapon counts as magical for the purpose of overcoming Resistance and Immunity."
+				}
+			],
+			"entries": [
+				"Composition: about 50% hihi'irokane and 50% orichalcum by volume. By weight: 56% hihi'irokane and 44% orichalcum.",
+				"Flaymetal is Hihi'irokane and Orichalcum forced together without a binder, where magic saturates the world. The keenest metal and the hardest point, held in tension, make an edge that peels armor apart.",
+				{
+					"type": "list",
+					"items": [
+						"When a Flaymetal weapon scores a critical hit against a creature wearing armor, the armor's AC is reduced by 1 until it is repaired during a Short Rest with smith's tools. This can reduce an armor's AC by at most 3.",
+						"A Flaymetal weapon counts as magical for the purpose of overcoming Resistance and Immunity."
+					]
+				}
+			],
+			"objectAc": 21
+		},
+		{
+			"name": "Galvorline",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 5.7,
+			"damage": 0,
+			"protection": 18,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 7,
+			"rarity": "legendary",
+			"price": {
+				"gp": 1400,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "1,400 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #000000, #4a4a58, #848482)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "armorDexCapDelta",
+					"value": "uncapped",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorNoStrengthRequirement",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorNoStealthDisadvantage",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "note",
+					"text": "A creature can wear Galvorline armor without proficiency in its armor type."
+				},
+				{
+					"type": "note",
+					"text": "The wearer adds their full Dexterity modifier to AC whatever the armor type, and the armor has no Strength requirement."
+				},
+				{
+					"type": "note",
+					"text": "Galvorline armor never imposes Disadvantage on Dexterity (Stealth) checks."
+				}
+			],
+			"entries": [
+				"Composition: about 67% galvorn and 33% starmetal by volume. By weight: 84% galvorn and 16% starmetal.",
+				"Galvorline is Galvorn reforged with Starmetal. It bends so readily with its wearer that it needs no training to wear. Its common name is Stargalvorn.",
+				{
+					"type": "list",
+					"items": [
+						"A creature can wear Galvorline armor without proficiency in its armor type.",
+						"The wearer adds their full Dexterity modifier to AC whatever the armor type, and the armor has no Strength requirement.",
+						"Galvorline armor never imposes Disadvantage on Dexterity (Stealth) checks."
+					]
+				}
+			],
+			"objectAc": 21
+		},
+		{
+			"name": "Galvorn",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "metal",
+			"density": 7.2,
+			"damage": 0,
+			"protection": 17,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 4,
+			"rarity": "very rare",
+			"price": {
+				"gp": 650,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "650 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #000000, #3c3c46, #000000)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "armorDexCapDelta",
+					"value": "uncapped",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorNoStrengthRequirement",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorNoStealthDisadvantage",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "note",
+					"text": "Galvorn armor moves with its wearer. The wearer adds their full Dexterity modifier to AC whatever the armor type, and the armor has no Strength requirement."
+				},
+				{
+					"type": "note",
+					"text": "Galvorn swallows light rather than reflecting it. Galvorn armor never imposes Disadvantage on Dexterity (Stealth) checks."
+				}
+			],
+			"entries": [
+				"Galvorn is a black metal with the gloss of jet. It is as hard as steel, yet bends like thick leather.",
+				{
+					"type": "list",
+					"items": [
+						"Galvorn armor moves with its wearer. The wearer adds their full Dexterity modifier to AC whatever the armor type, and the armor has no Strength requirement.",
+						"Galvorn swallows light rather than reflecting it. Galvorn armor never imposes Disadvantage on Dexterity (Stealth) checks."
+					]
+				}
+			],
+			"objectAc": 21
+		},
+		{
+			"name": "Ghostplate",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 5.9,
+			"damage": 0,
+			"protection": 17,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 4,
+			"rarity": "legendary",
+			"price": {
+				"gp": 1475,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "1,475 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #000000, #a9b0d8, #000000)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "armorDexCapDelta",
+					"value": "uncapped",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorNoStrengthRequirement",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorNoStealthDisadvantage",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "damageReduction",
+					"value": 3,
+					"damageTypes": [
+						"bludgeoning",
+						"thunder"
+					],
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "note",
+					"text": "The wearer adds their full Dexterity modifier to AC whatever the armor type, and the armor has no Strength requirement and never imposes Disadvantage on Dexterity (Stealth) checks."
+				},
+				{
+					"type": "note",
+					"text": "Ghostplate reduces the Bludgeoning and Thunder damage its wearer takes by 3 and stores the damage it prevents, up to 20 points. Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy as extra Thunder damage equal to the energy stored. Stored energy fades after 1 minute."
+				}
+			],
+			"entries": [
+				"Composition: about 50% galvorn and 50% quiverium by volume. By weight: 61% galvorn and 39% quiverium.",
+				"Ghostplate is Galvorn and Quiverium mixed in equal parts: armor that bends like leather, makes no sound, and drinks the blows it takes. Assassins who can afford it wear it into battle.",
+				{
+					"type": "list",
+					"items": [
+						"The wearer adds their full Dexterity modifier to AC whatever the armor type, and the armor has no Strength requirement and never imposes Disadvantage on Dexterity (Stealth) checks.",
+						"Ghostplate reduces the Bludgeoning and Thunder damage its wearer takes by 3 and stores the damage it prevents, up to 20 points. Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy as extra Thunder damage equal to the energy stored. Stored energy fades after 1 minute."
+					]
+				}
+			],
+			"objectAc": 21
+		},
+		{
+			"name": "Gravesilver",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 7.6,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 2,
+			"rarity": "very rare",
+			"price": {
+				"gp": 130,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "130 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #a9b0b5, #f0ece6, #8c8378)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "countsAsSilvered",
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "A Gravesilver weapon counts as silvered."
+				},
+				{
+					"type": "note",
+					"text": "A creature hit by a Gravesilver weapon cannot regain Hit Points until the start of the wielder's next turn, and its Regeneration or similar trait does not function during that time."
+				},
+				{
+					"type": "note",
+					"text": "Instability. Immersion in fresh water for 1 minute leaches the salt from the surface. The previous property is suppressed until the next Long Rest."
+				}
+			],
+			"entries": [
+				"Composition: about 90% silver and 10% gravesalt by weight. By volume: 65% silver and 35% gravesalt.",
+				"Gravesilver is Silver with powdered Gravesalt stirred into the melt. Unlike a quench, which marks only a surface, the salt runs through the whole metal. It is a hunter's metal for things that heal too fast.",
+				{
+					"type": "list",
+					"items": [
+						"A Gravesilver weapon counts as silvered.",
+						"A creature hit by a Gravesilver weapon cannot regain Hit Points until the start of the wielder's next turn, and its Regeneration or similar trait does not function during that time.",
+						"Instability. Immersion in fresh water for 1 minute leaches the salt from the surface. The previous property is suppressed until the next Long Rest."
+					]
+				}
+			],
+			"objectAc": 17
+		},
+		{
+			"name": "Hard Mercury",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 9.92,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 7,
+			"rarity": "legendary",
+			"price": {
+				"gp": 275,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "275 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #747c84, #f2f5f7, #848482)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "As a bonus action, the wielder of a Hard Mercury weapon can let it flow into any other simple or martial melee weapon that weighs no more than the original. It keeps its enchantments through the change."
+				},
+				{
+					"type": "note",
+					"text": "Unlike free quicksilver, Hard Mercury is not poisonous while it is solid. If it is reduced to 0 Hit Points, it melts back into a toxic pool of quicksilver."
+				}
+			],
+			"entries": [
+				"Composition: about 67% quicksilver and 33% starmetal by volume. By weight: 91% quicksilver and 9% starmetal.",
+				"Hard Mercury is Quicksilver fixed into a solid by Starmetal, achieving the old alchemists' dream of fixing the volatile. It is solid and safe to handle, but it remembers being liquid.",
+				{
+					"type": "list",
+					"items": [
+						"As a bonus action, the wielder of a Hard Mercury weapon can let it flow into any other simple or martial melee weapon that weighs no more than the original. It keeps its enchantments through the change.",
+						"Unlike free quicksilver, Hard Mercury is not poisonous while it is solid. If it is reduced to 0 Hit Points, it melts back into a toxic pool of quicksilver."
+					]
+				}
+			],
+			"objectAc": 19,
+			"objectAcInferred": true
+		},
+		{
+			"name": "Hihi'irokane",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "metal",
+			"density": 6.2,
+			"damage": 0,
+			"protection": 0,
+			"critical": 2,
+			"penetration": 1,
+			"magicCapacity": 5,
+			"rarity": "very rare",
+			"price": {
+				"gp": 800,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "800 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #8b0000, #e34234, #d4a017)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "A hihi'irokane weapon never needs sharpening and cannot be dulled by nonmagical means."
+				},
+				{
+					"type": "note",
+					"text": "Its warmth never fades. A creature wearing or carrying at least 1 lb. of hihi'irokane against its skin automatically succeeds on saving throws against extreme cold."
+				}
+			],
+			"entries": [
+				"Hihi'irokane is a scarlet metal with a golden sheen, lighter than iron and always faintly warm. It never rusts or tarnishes, and an edge put on it does not dull. It is the keenest metal known.",
+				{
+					"type": "list",
+					"items": [
+						"A hihi'irokane weapon never needs sharpening and cannot be dulled by nonmagical means.",
+						"Its warmth never fades. A creature wearing or carrying at least 1 lb. of hihi'irokane against its skin automatically succeeds on saving throws against extreme cold."
+					]
+				}
+			],
+			"objectAc": 21
+		},
+		{
+			"name": "Hushmetal",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 4.77,
+			"damage": 0,
+			"protection": 21,
+			"critical": 0,
+			"penetration": 5,
+			"magicCapacity": 3,
+			"rarity": "legendary",
+			"price": {
+				"gp": 3100,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "3,100 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #4b4f6b, #7fff00, #4b4f6b)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "Hushmetal armor or a Hushmetal shield reduces the Bludgeoning and Thunder damage its wearer takes by 3 and stores the damage it prevents, up to 20 points. Stored energy fades after 1 minute."
+				},
+				{
+					"type": "note",
+					"text": "Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy as extra Thunder damage equal to the energy stored. If they release 10 or more, one spell of 3rd level or lower affecting the target also ends."
+				},
+				{
+					"type": "note",
+					"text": "Hushmetal makes no sound when struck."
+				}
+			],
+			"entries": [
+				"Composition: about 50% quiverium and 50% orichalcum by volume. By weight: 48% quiverium and 52% orichalcum.",
+				"Hushmetal is Quiverium and Orichalcum forced together. Quiverium drinks force; orichalcum breaks magic. Forced together, the metal drinks blows and spells alike.",
+				{
+					"type": "list",
+					"items": [
+						"Hushmetal armor or a Hushmetal shield reduces the Bludgeoning and Thunder damage its wearer takes by 3 and stores the damage it prevents, up to 20 points. Stored energy fades after 1 minute.",
+						"Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy as extra Thunder damage equal to the energy stored. If they release 10 or more, one spell of 3rd level or lower affecting the target also ends.",
+						"Hushmetal makes no sound when struck."
+					]
+				}
+			],
+			"objectAc": 23
+		},
+		{
+			"name": "Layered Steel",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": null,
+			"densityVaries": true,
+			"damage": null,
+			"protection": null,
+			"critical": null,
+			"penetration": null,
+			"magicCapacity": null,
+			"rarity": "uncommon or as rarer metal",
+			"price": {
+				"gp": null,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "1.5 x combined material price per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "repeating-linear-gradient(90deg, #5d6166 0 3px, #b9bec3 3px 6px)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "When forged, choose a core metal and an edge metal. The item uses the core's material properties, except that it can use the edge's Critical or its Penetration (choose one) if that value is higher."
+				},
+				{
+					"type": "note",
+					"text": "Its Magic Capacity is the lower of the two metals'."
+				},
+				{
+					"type": "note",
+					"text": "If the two metals differ, they corrode each other where they meet. A Layered Steel item left wet or uncleaned for a week loses the benefit of its edge metal until it is cleaned and oiled during a Short Rest with Smith's Tools."
+				},
+				{
+					"type": "note",
+					"text": "A layered item is prepared at the DC for its rarer metal."
+				}
+			],
+			"entries": [
+				"Composition: Two metals of the smith's choice, a core and an edge, forge-welded in layers. Not an alloy.",
+				"Layered steel is not an alloy. Two metals are forge-welded together, either folded into a patterned billet or sandwiched as a hard edge around a tough core, and each keeps its own nature.",
+				{
+					"type": "list",
+					"items": [
+						"When forged, choose a core metal and an edge metal. The item uses the core's material properties, except that it can use the edge's Critical or its Penetration (choose one) if that value is higher.",
+						"Its Magic Capacity is the lower of the two metals'.",
+						"If the two metals differ, they corrode each other where they meet. A Layered Steel item left wet or uncleaned for a week loses the benefit of its edge metal until it is cleaned and oiled during a Short Rest with Smith's Tools.",
+						"A layered item is prepared at the DC for its rarer metal."
+					]
+				}
+			]
+		},
+		{
+			"name": "Leadheart Steel",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 9,
+			"damage": 1,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 1,
+			"magicCapacity": "-infinity",
+			"rarity": "very rare",
+			"price": {
+				"gp": 65,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "65 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #434343, #cccccc, #434343)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "addProperty",
+					"properties": [
+						"H"
+					],
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "A Leadheart weapon gains the Heavy property."
+				},
+				{
+					"type": "note",
+					"text": "A creature that is hit by a Leadheart weapon while concentrating on a spell has Disadvantage on the Constitution saving throw to maintain Concentration."
+				},
+				{
+					"type": "note",
+					"text": "Leadheart Steel cannot hold any magical effects."
+				}
+			],
+			"entries": [
+				"Composition: about 67% steel and 33% lead by volume. By weight: 58% steel and 42% lead.",
+				"Leadheart Steel is not an alloy. Lead and iron will not mix, so a smith seals a core of Lead inside a Steel shell. It is a spellbreaker's weapon: heavy, plain, and deaf to magic.",
+				{
+					"type": "list",
+					"items": [
+						"A Leadheart weapon gains the Heavy property.",
+						"A creature that is hit by a Leadheart weapon while concentrating on a spell has Disadvantage on the Constitution saving throw to maintain Concentration.",
+						"Leadheart Steel cannot hold any magical effects."
+					]
+				}
+			],
+			"objectAc": 19
+		},
+		{
+			"name": "Moonsilver",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 7.05,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 4,
+			"rarity": "uncommon",
+			"price": {
+				"gp": 20,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "20 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #c9d3e0, #ffffff, #ffe4e1)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "countsAsSilvered",
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "removeProperty",
+					"properties": [
+						"H"
+					],
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "A Moonsilver weapon counts as silvered and loses the Heavy property."
+				},
+				{
+					"type": "note",
+					"text": "Moonsilver turns black within 1 minute of touching poison and stays black until polished. Cups and tasting spoons of Moonsilver are prized at court."
+				},
+				{
+					"type": "note",
+					"text": "Under moonlight, Moonsilver sheds dim light in a 5-foot radius."
+				}
+			],
+			"entries": [
+				"Composition: about 67% silver and 33% mithril by volume. By weight: over 99% silver and under 1% mithril.",
+				"Moonsilver is Silver alloyed with about a third part Mithril. The mithril stiffens and lightens the soft silver, so that a hunter can finally carry a true silver blade rather than a silvered one.",
+				{
+					"type": "list",
+					"items": [
+						"A Moonsilver weapon counts as silvered and loses the Heavy property.",
+						"Moonsilver turns black within 1 minute of touching poison and stays black until polished. Cups and tasting spoons of Moonsilver are prized at court.",
+						"Under moonlight, Moonsilver sheds dim light in a 5-foot radius."
+					]
+				}
+			],
+			"objectAc": 17,
+			"objectAcInferred": true
+		},
+		{
+			"name": "Mythmetal",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "metal",
+			"density": null,
+			"densityVaries": true,
+			"damage": null,
+			"protection": null,
+			"critical": null,
+			"penetration": null,
+			"magicCapacity": null,
+			"rarity": "artifact",
+			"price": {
+				"gp": null,
+				"unit": "none",
+				"unitText": "Not traded",
+				"display": "Priceless",
+				"isPriceless": true
+			},
+			"color": {
+				"css": "linear-gradient(to right, #c0c0c0, #ffd700, #7fffd4, #c0c0c0)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "A mythmetal item requires attunement. Its statistics are set by its legend. Whenever its attuned bearer completes a deed that is widely retold, the DM raises one of the item's statistics by 1: Damage, Critical, or Penetration for a weapon, AC for armor or a shield, or Magic Capacity for any item. Each statistic other than Magic Capacity can rise by at most 3."
+				},
+				{
+					"type": "note",
+					"text": "Mythmetal cannot be melted, alloyed, reforged, or damaged by nonmagical means. It reshapes itself only to fit its legend."
+				},
+				{
+					"type": "note",
+					"text": "If no living creature remembers the item's deeds, it dulls to plain grey metal and loses every bonus its legend gave it."
+				}
+			],
+			"entries": [
+				"Mythmetal is not mined, smelted, or traded. Every known piece is already an item, every item has a story, and the metal becomes what its story says it is. Each is an artifact in its own right.",
+				{
+					"type": "list",
+					"items": [
+						"A mythmetal item requires attunement. Its statistics are set by its legend. Whenever its attuned bearer completes a deed that is widely retold, the DM raises one of the item's statistics by 1: Damage, Critical, or Penetration for a weapon, AC for armor or a shield, or Magic Capacity for any item. Each statistic other than Magic Capacity can rise by at most 3.",
+						"Mythmetal cannot be melted, alloyed, reforged, or damaged by nonmagical means. It reshapes itself only to fit its legend.",
+						"If no living creature remembers the item's deeds, it dulls to plain grey metal and loses every bonus its legend gave it."
+					]
+				}
+			],
+			"objectAc": 30
+		},
+		{
+			"name": "Nightgalvorn",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": null,
+			"densityVaries": true,
+			"damage": 0,
+			"protection": 17,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 4,
+			"rarity": "very rare",
+			"price": {
+				"gp": 1320,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "1,320 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #000000, #1b263b, #000000)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "armorDexCapDelta",
+					"value": "uncapped",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorNoStrengthRequirement",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorNoStealthDisadvantage",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "note",
+					"text": "It keeps galvorn's rules: the wearer adds their full Dexterity modifier to AC whatever the armor type, and the armor has no Strength requirement and never imposes Disadvantage on Stealth."
+				},
+				{
+					"type": "note",
+					"text": "Affinity. On command, Nightgalvorn produces no sound and grants Advantage on Dexterity (Stealth) checks that depend on moving quietly."
+				},
+				{
+					"type": "note",
+					"text": "Instability. While this property is active, its wearer cannot speak or provide Verbal spell components."
+				}
+			],
+			"entries": [
+				"Composition: about 90% galvorn and 10% voidglass by weight. The volume varies with the voidglass.",
+				"Nightgalvorn is Galvorn infused with Voidglass. Galvorn already swallows light; Nightgalvorn swallows sound as well.",
+				{
+					"type": "list",
+					"items": [
+						"It keeps galvorn's rules: the wearer adds their full Dexterity modifier to AC whatever the armor type, and the armor has no Strength requirement and never imposes Disadvantage on Stealth.",
+						"Affinity. On command, Nightgalvorn produces no sound and grants Advantage on Dexterity (Stealth) checks that depend on moving quietly.",
+						"Instability. While this property is active, its wearer cannot speak or provide Verbal spell components."
+					]
+				}
+			],
+			"objectAc": 21
+		},
+		{
+			"name": "Palladium",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "metal",
+			"density": 12.02,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 3,
+			"rarity": "rare",
+			"price": {
+				"gp": 200,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "200 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #b8b6ae, #eeece6, #b8b6ae)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "A mask, hood, or stopper lined with 1 lb. of palladium gives its wearer Advantage on saving throws against inhaled poisons and gases. The lining is saturated after the first such saving throw and works again only after it is heated in a fire for 1 minute, which releases what it absorbed into a 5-foot cube."
+				},
+				{
+					"type": "note",
+					"text": "Alloyed with gold, palladium bleaches it to a pale white gold."
+				}
+			],
+			"entries": [
+				"Palladium is a silver-white metal of platinum's family, lighter and a little softer. It has one strange gift: it drinks gas, soaking up hundreds of times its own volume, and gives it back when heated.",
+				{
+					"type": "list",
+					"items": [
+						"A mask, hood, or stopper lined with 1 lb. of palladium gives its wearer Advantage on saving throws against inhaled poisons and gases. The lining is saturated after the first such saving throw and works again only after it is heated in a fire for 1 minute, which releases what it absorbed into a 5-foot cube.",
+						"Alloyed with gold, palladium bleaches it to a pale white gold."
+					]
+				}
+			],
+			"objectAc": 17
+		},
+		{
+			"name": "Palladline",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 8.91,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 6,
+			"rarity": "legendary",
+			"price": {
+				"gp": 560,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "560 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #b8b6ae, #eeece6, #848482)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "A mask, hood, or shield of Palladline gives its wearer Advantage on saving throws against inhaled poisons and gases."
+				},
+				{
+					"type": "note",
+					"text": "Once per Long Rest, when the wearer is caught in a breath weapon or a spell that creates a cloud of gas, they can take a Reaction to absorb it: they take no damage and suffer no effect from it. As an action before their next Long Rest, they can breathe it out again, with the same area, damage, and save DC."
+				}
+			],
+			"entries": [
+				"Composition: about 67% palladium and 33% starmetal by volume. By weight: 90% palladium and 10% starmetal.",
+				"Palladline is Palladium reforged with Starmetal. Palladium drinks gas; Palladline can drink a dragon's breath. Its common name is Starpalladium.",
+				{
+					"type": "list",
+					"items": [
+						"A mask, hood, or shield of Palladline gives its wearer Advantage on saving throws against inhaled poisons and gases.",
+						"Once per Long Rest, when the wearer is caught in a breath weapon or a spell that creates a cloud of gas, they can take a Reaction to absorb it: they take no damage and suffer no effect from it. As an action before their next Long Rest, they can breathe it out again, with the same area, damage, and save DC."
+					]
+				}
+			],
+			"objectAc": 17,
+			"objectAcInferred": true
+		},
+		{
+			"name": "Platinline",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 15.3,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 7,
+			"rarity": "legendary",
+			"price": {
+				"gp": 1050,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "1,050 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #9aa0b5, #f2f2f5, #9aa0b5)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "Platinline cannot rust or corrode and is unaffected by Acid damage and by effects that corrode metal."
+				},
+				{
+					"type": "note",
+					"text": "When a spell or effect would dispel or suppress one of a Platinline item's magical properties, roll a d20. On an 11 or higher, that property is unaffected."
+				}
+			],
+			"entries": [
+				"Composition: about 67% platinum and 33% starmetal by volume. By weight: 94% platinum and 6% starmetal.",
+				"Platinline is starmetal-alloyed platinum. Platinum's refusal to tarnish or react extends to magic: enchantments set in Platinline are very hard to unpick.",
+				{
+					"type": "list",
+					"items": [
+						"Platinline cannot rust or corrode and is unaffected by Acid damage and by effects that corrode metal.",
+						"When a spell or effect would dispel or suppress one of a Platinline item's magical properties, roll a d20. On an 11 or higher, that property is unaffected."
+					]
+				}
+			],
+			"objectAc": 19,
+			"objectAcInferred": true
+		},
+		{
+			"name": "Quench-Tempered Steel",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 7.85,
+			"damage": 1,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 1,
+			"magicCapacity": 3,
+			"rarity": "as the condensate",
+			"price": {
+				"gp": null,
+				"unit": "none",
+				"unitText": "One quench, added to the steel",
+				"display": "Condensate price + 50 gp per quench (added to the steel)",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #cccccc, #9fb7c9, #d9a27a)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "The quench-mark and instability depend on the condensate used; see the six-option quench table."
+				}
+			],
+			"entries": [
+				"Composition: Steel, quenched in a slurry made from 1 lb. of one elemental condensate.",
+				"A smith can quench red-hot steel in a slurry of a dissolved elemental condensate instead of water or oil. The steel takes on a faint tint and a weakened quench-mark of the condensate's affinity, along with its instability. A quench-mark permanently occupies one slot of the item's Magic Capacity. Each item takes one quench, which consumes 1 lb. of the condensate.",
+				{
+					"type": "table",
+					"colLabels": [
+						"Quench Medium",
+						"Quench-Mark",
+						"Instability"
+					],
+					"rows": [
+						[
+							"Emberglass",
+							"A weapon deals an extra 1d6 Fire damage on a critical hit.",
+							"Immersion in water suppresses the mark until the end of the user's next turn."
+						],
+						[
+							"Rimeglass",
+							"A creature critically hit by the weapon has its Speed reduced by 5 feet until the end of its next turn.",
+							"Fire damage to the item suppresses the mark until it is cleaned during a Short Rest."
+						],
+						[
+							"Tideglass",
+							"Once per Long Rest, when an attack hits the wearer of armor, they can take a Reaction to move 5 feet without provoking Opportunity Attacks.",
+							"Cold damage suppresses the mark until the end of the wearer's next turn."
+						],
+						[
+							"Stormprism",
+							"The user gains a +1 bonus to Initiative.",
+							"On a natural 1 involving the item, its user takes 1 Lightning damage."
+						],
+						[
+							"Rootstone",
+							"While standing on earth or stone, the wearer of armor has Advantage on checks made to resist being knocked Prone.",
+							"The armor weighs 10 lb. more."
+						],
+						[
+							"Vitriol Crystal",
+							"The item repairs its own mundane damage during a Long Rest.",
+							"On a natural 1 involving the item, its user takes 1 Acid damage."
+						]
+					]
+				}
+			],
+			"objectAc": 19
+		},
+		{
+			"name": "Quiverium",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "metal",
+			"density": 4.6,
+			"damage": 0,
+			"protection": 20,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 4,
+			"rarity": "legendary",
+			"price": {
+				"gp": 1500,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "1,500 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #4b4f6b, #a9b0d8, #4b4f6b)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "damageReduction",
+					"value": 3,
+					"damageTypes": [
+						"bludgeoning",
+						"thunder"
+					],
+					"appliesTo": [
+						"armor",
+						"shield"
+					]
+				},
+				{
+					"type": "armorNoStealthDisadvantage",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "note",
+					"text": "Armor or a shield made of quiverium reduces the Bludgeoning and Thunder damage its wearer takes by 3. It stores the damage it prevents, up to 20 points. Stored energy fades after 1 minute."
+				},
+				{
+					"type": "note",
+					"text": "Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy through the armor, shield, or a quiverium weapon, dealing extra Thunder damage equal to the energy stored."
+				},
+				{
+					"type": "note",
+					"text": "Quiverium makes no sound when struck. Quiverium armor never imposes Disadvantage on Dexterity (Stealth) checks."
+				}
+			],
+			"entries": [
+				"Quiverium is a silver-violet metal that drinks the force of a blow and holds it.",
+				{
+					"type": "list",
+					"items": [
+						"Armor or a shield made of quiverium reduces the Bludgeoning and Thunder damage its wearer takes by 3. It stores the damage it prevents, up to 20 points. Stored energy fades after 1 minute.",
+						"Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy through the armor, shield, or a quiverium weapon, dealing extra Thunder damage equal to the energy stored.",
+						"Quiverium makes no sound when struck. Quiverium armor never imposes Disadvantage on Dexterity (Stealth) checks."
+					]
+				}
+			],
+			"objectAc": 23
+		},
+		{
+			"name": "Quiverline",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 3.97,
+			"damage": 0,
+			"protection": 21,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 7,
+			"rarity": "legendary",
+			"price": {
+				"gp": 2775,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "2,775 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #4b4f6b, #c9cff0, #848482)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "damageReduction",
+					"value": 5,
+					"damageTypes": [
+						"bludgeoning",
+						"thunder",
+						"force"
+					],
+					"appliesTo": [
+						"armor",
+						"shield"
+					]
+				},
+				{
+					"type": "armorNoStealthDisadvantage",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "note",
+					"text": "Armor or a shield made of Quiverline reduces the Bludgeoning, Thunder, and Force damage its wearer takes by 5. It stores the damage it prevents, up to 30 points. Stored energy fades after 1 minute."
+				},
+				{
+					"type": "note",
+					"text": "Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy as extra Thunder damage equal to the energy stored."
+				},
+				{
+					"type": "note",
+					"text": "Quiverline makes no sound when struck, and its armor never imposes Disadvantage on Dexterity (Stealth) checks."
+				}
+			],
+			"entries": [
+				"Composition: about 67% quiverium and 33% starmetal by volume. By weight: 77% quiverium and 23% starmetal.",
+				"Quiverline is Quiverium reforged with Starmetal. It drinks every kind of force, not only blunt blows. Its common name is Starquiver.",
+				{
+					"type": "list",
+					"items": [
+						"Armor or a shield made of Quiverline reduces the Bludgeoning, Thunder, and Force damage its wearer takes by 5. It stores the damage it prevents, up to 30 points. Stored energy fades after 1 minute.",
+						"Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy as extra Thunder damage equal to the energy stored.",
+						"Quiverline makes no sound when struck, and its armor never imposes Disadvantage on Dexterity (Stealth) checks."
+					]
+				}
+			],
+			"objectAc": 23
+		},
+		{
+			"name": "Ravenmail",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 3.69,
+			"damage": 0,
+			"protection": 17,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 4,
+			"rarity": "very rare",
+			"price": {
+				"gp": 975,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "975 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #000000, #ffe4e1, #000000)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "armorDexCapDelta",
+					"value": "uncapped",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorNoStrengthRequirement",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorNoStealthDisadvantage",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "note",
+					"text": "The wearer adds their full Dexterity modifier to AC whatever the armor type. The armor has no Strength requirement and never imposes Disadvantage on Dexterity (Stealth) checks."
+				},
+				{
+					"type": "note",
+					"text": "Ravenmail armor can be concealed beneath ordinary clothing if its shape permits."
+				}
+			],
+			"entries": [
+				"Composition: about 50% galvorn and 50% mithril by volume. By weight: 98% galvorn and 2% mithril.",
+				"Ravenmail is Galvorn and Mithril mixed in equal parts. It has galvorn's give and mithril's lightness: a suit of full plate that folds into a pack and hides under a coat.",
+				{
+					"type": "list",
+					"items": [
+						"The wearer adds their full Dexterity modifier to AC whatever the armor type. The armor has no Strength requirement and never imposes Disadvantage on Dexterity (Stealth) checks.",
+						"Ravenmail armor can be concealed beneath ordinary clothing if its shape permits."
+					]
+				}
+			],
+			"objectAc": 21
+		},
+		{
+			"name": "Red Mercury",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": null,
+			"densityVaries": true,
+			"damage": "na",
+			"protection": "na",
+			"critical": "na",
+			"penetration": "na",
+			"magicCapacity": null,
+			"rarity": "very rare",
+			"price": {
+				"gp": 1000,
+				"unit": "vial",
+				"unitText": "One vial; most offered are fakes",
+				"display": "1,000 gp per vial (most offered are fakes)",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #5c0a0a, #c41e3a, #5c0a0a)"
+			},
+			"appliesTo": [],
+			"roles": [],
+			"effects": [
+				{
+					"type": "note",
+					"text": "A fake is ordinary quicksilver, and just as poisonous."
+				}
+			],
+			"entries": [
+				"Composition: Disputed. Sellers claim it is quicksilver fixed with dragon's blood.",
+				"Red Mercury is a black-market legend: a heavy, blood-red liquid metal said to hold terrible power. Most samples offered for sale prove to be Quicksilver colored with cinnabar dust, and many scholars doubt that genuine red mercury exists at all.",
+				{
+					"type": "list",
+					"items": [
+						"A fake is ordinary quicksilver, and just as poisonous."
+					]
+				}
+			]
+		},
+		{
+			"name": "Remembering Brass",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 8.5,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 4,
+			"rarity": "uncommon",
+			"price": {
+				"gp": 4,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "4 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #8c6818, #e0bd56, #dce4e8)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "Whenever Remembering Brass is heated to red heat, it springs back to its cast shape, undoing bends, dents, and any deliberate reshaping. It reaches red heat when it takes 10 or more Fire damage at once or spends 1 minute in a forge."
+				},
+				{
+					"type": "note",
+					"text": "Armor or a shield of Remembering Brass that is heated this way during a Short Rest regains all Hit Points lost to mundane damage."
+				},
+				{
+					"type": "note",
+					"text": "Bars bent apart, hinges forced, and keys twisted in their locks all return to form when heated. Only remelting resets the shape the metal remembers."
+				}
+			],
+			"entries": [
+				"Composition: about 99% brass and 1% quicksilver by volume. By weight: 98% brass and 2% quicksilver.",
+				"Remembering Brass is Brass touched with a trace of Quicksilver and cold-worked in a long, exacting sequence after casting. The metal remembers the shape in which it was first cast and returns to it when heated.",
+				{
+					"type": "list",
+					"items": [
+						"Whenever Remembering Brass is heated to red heat, it springs back to its cast shape, undoing bends, dents, and any deliberate reshaping. It reaches red heat when it takes 10 or more Fire damage at once or spends 1 minute in a forge.",
+						"Armor or a shield of Remembering Brass that is heated this way during a Short Rest regains all Hit Points lost to mundane damage.",
+						"Bars bent apart, hinges forced, and keys twisted in their locks all return to form when heated. Only remelting resets the shape the metal remembers."
+					]
+				}
+			],
+			"objectAc": 19
+		},
+		{
+			"name": "Rimesilver",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 5.08,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 2,
+			"rarity": "very rare",
+			"price": {
+				"gp": 90,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "90 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #bcc6cc, #ffffff, #76b5c5)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "countsAsSilvered",
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "A Rimesilver weapon counts as silvered. A creature critically hit by it has its Speed reduced by 10 feet until the end of its next turn."
+				},
+				{
+					"type": "note",
+					"text": "Instability. Fire damage suppresses the previous property until the item is repaired during a Short Rest with smith's tools."
+				}
+			],
+			"entries": [
+				"Composition: about 90% silver and 10% rimeglass by weight. By volume: 44% silver and 56% rimeglass.",
+				"Rimesilver is Silver with powdered Rimeglass stirred into the melt. It is always cold to the touch and frosts over in damp air.",
+				{
+					"type": "list",
+					"items": [
+						"A Rimesilver weapon counts as silvered. A creature critically hit by it has its Speed reduced by 10 feet until the end of its next turn.",
+						"Instability. Fire damage suppresses the previous property until the item is repaired during a Short Rest with smith's tools."
+					]
+				}
+			],
+			"objectAc": 17
+		},
+		{
+			"name": "Shadow Bronze",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 9.4,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 3,
+			"rarity": "uncommon",
+			"price": {
+				"gp": 5,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "5 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #15161f, #3b3355, #1e2a3a)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "Shadow Bronze does not glint. Armor made from it does not impose Disadvantage on Dexterity (Stealth) checks made in dim light or darkness to avoid being seen."
+				},
+				{
+					"type": "note",
+					"text": "Acid or heavy abrasion strips the patina, ending this benefit until it is re-patinated over 1 day with Alchemist's Supplies."
+				}
+			],
+			"entries": [
+				"Composition: about 95% copper, 2% gold, and 3% silver by volume. By weight: 92% copper, 4% gold, and 3% silver.",
+				"Shadow Bronze is copper with a small measure of gold and silver, steeped in a pickling bath until it takes a deep blue-black patina. It is prized for inlay, sword fittings, and the armor of those who would rather not be seen.",
+				{
+					"type": "list",
+					"items": [
+						"Shadow Bronze does not glint. Armor made from it does not impose Disadvantage on Dexterity (Stealth) checks made in dim light or darkness to avoid being seen.",
+						"Acid or heavy abrasion strips the patina, ending this benefit until it is re-patinated over 1 day with Alchemist's Supplies."
+					]
+				}
+			],
+			"objectAc": 19
+		},
+		{
+			"name": "Skybronze",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 0.91,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 3,
+			"rarity": "rare",
+			"price": {
+				"gp": 60,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "60 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #cd8c45, #eafaff, #9bdcf4)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "thrownRangeDelta",
+					"value": 20,
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "Skybronze weighs about a tenth as much as bronze. A Skybronze weapon's normal and long thrown ranges increase by 20 feet."
+				},
+				{
+					"type": "note",
+					"text": "Instability. When it takes Thunder damage, a creature holding or wearing it must succeed on a DC 13 Strength saving throw or be pushed 10 feet."
+				}
+			],
+			"entries": [
+				"Composition: about 90% bronze and 10% skyshard by weight. By volume: 9% bronze and 91% skyshard.",
+				"Skybronze is Bronze with powdered Skyshard stirred into the melt. Skyshard is so light that a tenth part by weight is most of the volume, and the finished metal floats.",
+				{
+					"type": "list",
+					"items": [
+						"Skybronze weighs about a tenth as much as bronze. A Skybronze weapon's normal and long thrown ranges increase by 20 feet.",
+						"Instability. When it takes Thunder damage, a creature holding or wearing it must succeed on a DC 13 Strength saving throw or be pushed 10 feet."
+					]
+				}
+			],
+			"objectAc": 19,
+			"weightMultiplier": 0.1
+		},
+		{
+			"name": "Speculum",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 8.34,
+			"damage": -1,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 3,
+			"rarity": "uncommon",
+			"price": {
+				"gp": 1,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "1 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #9a9a92, #f5f5ee, #9a9a92)"
+			},
+			"appliesTo": [
+				"weapon",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "Once per Long Rest, when a creature the bearer can see uses a gaze against them, such as a petrifying gaze, a bearer holding a polished Speculum shield or mirror can take a Reaction to turn the gaze back. The gazer must make the saving throw against its own gaze instead."
+				},
+				{
+					"type": "note",
+					"text": "A Speculum weapon or shield cracks on a natural 1 attack roll made with it, and loses its polish until repaired during a Short Rest with tinker's tools."
+				}
+			],
+			"entries": [
+				"Composition: about 67% copper and 33% tin by weight. By volume: 62% copper and 38% tin.",
+				"Speculum is Copper with a full third of tin, polished until it is a true mirror. It is too brittle to fight with, but no glass or silver gives a cleaner reflection.",
+				{
+					"type": "list",
+					"items": [
+						"Once per Long Rest, when a creature the bearer can see uses a gaze against them, such as a petrifying gaze, a bearer holding a polished Speculum shield or mirror can take a Reaction to turn the gaze back. The gazer must make the saving throw against its own gaze instead.",
+						"A Speculum weapon or shield cracks on a natural 1 attack roll made with it, and loses its polish until repaired during a Short Rest with tinker's tools."
+					]
+				}
+			],
+			"objectAc": 19
+		},
+		{
+			"name": "Staradamant",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 34.25,
+			"damage": 0,
+			"protection": 23,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 9,
+			"rarity": "legendary",
+			"price": {
+				"gp": 1500,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "1,500 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #2f5f8a, #b9d3ea, #848482)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "Objects made of Staradamant are immune to nonmagical damage."
+				},
+				{
+					"type": "note",
+					"text": "Staradamant is too heavy for armor worn by anything smaller than a giant. It is used for shields, gates, anvils, and vault doors. A Staradamant shield grants 1 more AC than an ordinary shield of its type."
+				}
+			],
+			"entries": [
+				"Composition: about 67% adamant and 33% starmetal by volume. By weight: 97% adamant and 3% starmetal.",
+				"Staradamant is Adamant reforged with Starmetal. It is the strongest metal that can be made in a forge, and more than four times as heavy as steel.",
+				{
+					"type": "list",
+					"items": [
+						"Objects made of Staradamant are immune to nonmagical damage.",
+						"Staradamant is too heavy for armor worn by anything smaller than a giant. It is used for shields, gates, anvils, and vault doors. A Staradamant shield grants 1 more AC than an ordinary shield of its type."
+					]
+				}
+			],
+			"objectAc": 23
+		},
+		{
+			"name": "Starforged Steel",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 6.14,
+			"damage": 2,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 2,
+			"magicCapacity": 6,
+			"rarity": "legendary",
+			"price": {
+				"gp": 295,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "295 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #8f969c, #e6e9ec, #848482)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "Starforged Steel weighs about three quarters as much as steel."
+				}
+			],
+			"entries": [
+				"Composition: about 67% steel and 33% starmetal by volume. By weight: 85% steel and 15% starmetal.",
+				"Starforged Steel is Steel reforged with Starmetal in a smith's forge. Steeline forms only where a meteor strikes iron; Starforged Steel is the deliberate version, harder at the edge but holding less magic.",
+				{
+					"type": "list",
+					"items": [
+						"Starforged Steel weighs about three quarters as much as steel."
+					]
+				}
+			],
+			"objectAc": 19,
+			"weightMultiplier": 0.75
+		},
+		{
+			"name": "Starscarlet",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 5.03,
+			"damage": 0,
+			"protection": 0,
+			"critical": 3,
+			"penetration": 1,
+			"magicCapacity": 8,
+			"rarity": "legendary",
+			"price": {
+				"gp": 1675,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "1,675 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #8b0000, #ff6347, #848482)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "A Starscarlet weapon never needs sharpening and cannot be dulled by nonmagical means."
+				},
+				{
+					"type": "note",
+					"text": "Its warmth never fades: a creature wearing or carrying at least 1 lb. of it against its skin automatically succeeds on saving throws against extreme cold."
+				}
+			],
+			"entries": [
+				"Composition: about 67% hihi'irokane and 33% starmetal by volume. By weight: 82% hihi'irokane and 18% starmetal.",
+				"Starscarlet is Hihi'irokane reforged with Starmetal. The starmetal draws the scarlet metal's keenness finer still: it is the keenest edge that can be made.",
+				{
+					"type": "list",
+					"items": [
+						"A Starscarlet weapon never needs sharpening and cannot be dulled by nonmagical means.",
+						"Its warmth never fades: a creature wearing or carrying at least 1 lb. of it against its skin automatically succeeds on saving throws against extreme cold."
+					]
+				}
+			],
+			"objectAc": 21
+		},
+		{
+			"name": "Sterling Silver",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 10.36,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 3,
+			"rarity": "uncommon",
+			"price": {
+				"gp": 7,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "7 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #a8b2b8, #f6f7f8, #a8b2b8)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "countsAsSilvered",
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "A Sterling Silver weapon counts as silvered without the usual cost of silvering."
+				},
+				{
+					"type": "note",
+					"text": "Sterling Silver is as hard to damage as iron (Object AC 19), where pure silver is not."
+				}
+			],
+			"entries": [
+				"Composition: about 92% silver and 8% copper by weight. By volume: 91% silver and 9% copper.",
+				"Sterling Silver is Silver hardened with a little Copper. Pure silver is too soft to keep a point; sterling silver keeps one, and it is tough enough for everyday use as a weapon.",
+				{
+					"type": "list",
+					"items": [
+						"A Sterling Silver weapon counts as silvered without the usual cost of silvering.",
+						"Sterling Silver is as hard to damage as iron (Object AC 19), where pure silver is not."
+					]
+				}
+			],
+			"objectAc": 19
+		},
+		{
+			"name": "Stillmetal",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 23.2,
+			"damage": 0,
+			"protection": 21,
+			"critical": 0,
+			"penetration": 3,
+			"magicCapacity": 0,
+			"rarity": "legendary",
+			"price": {
+				"gp": 1150,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "1,150 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #3f7f3f, #4682b4, #ffffc2)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "armorForceHeavy",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorStealthDisadvantage",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorStrengthRequirementDelta",
+					"value": 2,
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "addProperty",
+					"properties": [
+						"H"
+					],
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "countsAsMagical",
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "saveAdvantage",
+					"conditional": "Against spells",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "note",
+					"text": "Stillmetal armor is Heavy Armor, imposes Disadvantage on Dexterity (Stealth) checks, and increases its Strength requirement by 2. A Stillmetal weapon gains the Heavy property and counts as magical for the purpose of overcoming Resistance and Immunity."
+				},
+				{
+					"type": "note",
+					"text": "A creature wearing Stillmetal armor has Advantage on saving throws against spells. Spells that restore Hit Points to it restore only half as many."
+				},
+				{
+					"type": "note",
+					"text": "Stillmetal cannot safely store enchantments."
+				}
+			],
+			"entries": [
+				"Composition: about 33% orichalcum, 33% adamant, and 33% electrum by volume. By weight: 7% orichalcum, 72% adamant, and 21% electrum.",
+				"Stillmetal is Orichalcum and Adamant bound together with Electrum in equal thirds. Without the electrum, the two refuse each other. With it, they settle into a heavy, blue-green metal around which magic seems to go quiet.",
+				{
+					"type": "list",
+					"items": [
+						"Stillmetal armor is Heavy Armor, imposes Disadvantage on Dexterity (Stealth) checks, and increases its Strength requirement by 2. A Stillmetal weapon gains the Heavy property and counts as magical for the purpose of overcoming Resistance and Immunity.",
+						"A creature wearing Stillmetal armor has Advantage on saving throws against spells. Spells that restore Hit Points to it restore only half as many.",
+						"Stillmetal cannot safely store enchantments."
+					]
+				}
+			],
+			"objectAc": 23
+		},
+		{
+			"name": "Stormbronze",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 6.57,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 3,
+			"rarity": "very rare",
+			"price": {
+				"gp": 160,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "160 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #172a55, #cd8c45, #fff36b)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "bonusInitiative",
+					"value": 1,
+					"appliesTo": [
+						"armor",
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "A creature wearing Stormbronze armor or wielding a Stormbronze weapon gains a +1 bonus to Initiative and can take a Reaction immediately after being hit to move up to 10 feet without provoking Opportunity Attacks."
+				},
+				{
+					"type": "note",
+					"text": "Instability. On a natural 1 involving the item, its user takes 1d6 Lightning damage."
+				}
+			],
+			"entries": [
+				"Composition: about 90% bronze and 10% stormprism by weight. By volume: 67% bronze and 33% stormprism.",
+				"Stormbronze is Bronze with powdered Stormprism stirred into the melt. Faint sparks crawl over it before a storm.",
+				{
+					"type": "list",
+					"items": [
+						"A creature wearing Stormbronze armor or wielding a Stormbronze weapon gains a +1 bonus to Initiative and can take a Reaction immediately after being hit to move up to 10 feet without provoking Opportunity Attacks.",
+						"Instability. On a natural 1 involving the item, its user takes 1d6 Lightning damage."
+					]
+				}
+			],
+			"objectAc": 19
+		},
+		{
+			"name": "Stormquiver",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 4.07,
+			"damage": 0,
+			"protection": 20,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 4,
+			"rarity": "legendary",
+			"price": {
+				"gp": 2860,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "2,860 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #172a55, #a9b0d8, #fff36b)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "damageReduction",
+					"value": 3,
+					"damageTypes": [
+						"bludgeoning",
+						"thunder"
+					],
+					"appliesTo": [
+						"armor",
+						"shield"
+					]
+				},
+				{
+					"type": "armorNoStealthDisadvantage",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "bonusInitiative",
+					"value": 1,
+					"appliesTo": [
+						"armor",
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "It keeps quiverium's rules: armor or a shield reduces the Bludgeoning and Thunder damage its wearer takes by 3 and stores the damage it prevents, up to 20 points. When the wearer releases the stored energy on a hit, they choose Lightning or Thunder damage."
+				},
+				{
+					"type": "note",
+					"text": "Affinity. Its wearer gains a +1 bonus to Initiative and can take a Reaction immediately after being hit to move up to 10 feet without provoking Opportunity Attacks."
+				},
+				{
+					"type": "note",
+					"text": "Instability. On a natural 1 involving the item, its wearer takes 1d6 Lightning damage."
+				}
+			],
+			"entries": [
+				"Composition: about 90% quiverium and 10% stormprism by weight. By volume: 80% quiverium and 20% stormprism.",
+				"Stormquiver is Quiverium infused with Stormprism. The blows it drinks come back out as lightning.",
+				{
+					"type": "list",
+					"items": [
+						"It keeps quiverium's rules: armor or a shield reduces the Bludgeoning and Thunder damage its wearer takes by 3 and stores the damage it prevents, up to 20 points. When the wearer releases the stored energy on a hit, they choose Lightning or Thunder damage.",
+						"Affinity. Its wearer gains a +1 bonus to Initiative and can take a Reaction immediately after being hit to move up to 10 feet without provoking Opportunity Attacks.",
+						"Instability. On a natural 1 involving the item, its wearer takes 1d6 Lightning damage."
+					]
+				}
+			],
+			"objectAc": 23,
+			"objectAcInferred": true
+		},
+		{
+			"name": "Sunbronze",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 6.9,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 3,
+			"rarity": "very rare",
+			"price": {
+				"gp": 160,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "160 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #b5652a, #ffd27a, #fff59d)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "On command, Sunbronze sheds bright light in a 20-foot radius and dim light for a further 20 feet. As a Magic action, its user can outline Invisible creatures and objects in the bright light until the start of the user's next turn."
+				},
+				{
+					"type": "note",
+					"text": "A Sunbronze casting of Large size or larger sheds bright light in a 60-foot radius and dim light for a further 60 feet instead."
+				},
+				{
+					"type": "note",
+					"text": "Instability. Magical Darkness of spell level 3 or higher suppresses it while their areas overlap."
+				}
+			],
+			"entries": [
+				"Composition: about 90% bronze and 10% sunprism by weight. By volume: 71% bronze and 29% sunprism.",
+				"Sunbronze is Bronze with powdered Sunprism stirred into the melt. Sunprism is brittle and hard to shape, but Sunbronze casts as easily as any bronze, so it is used for things too large for a crystal: temple bells, holy symbols, lantern housings, gates, and statues.",
+				{
+					"type": "list",
+					"items": [
+						"On command, Sunbronze sheds bright light in a 20-foot radius and dim light for a further 20 feet. As a Magic action, its user can outline Invisible creatures and objects in the bright light until the start of the user's next turn.",
+						"A Sunbronze casting of Large size or larger sheds bright light in a 60-foot radius and dim light for a further 60 feet instead.",
+						"Instability. Magical Darkness of spell level 3 or higher suppresses it while their areas overlap."
+					]
+				}
+			],
+			"objectAc": 19
+		},
+		{
+			"name": "Thirstmetal",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 2.55,
+			"damage": 0,
+			"protection": 19,
+			"critical": 0,
+			"penetration": 5,
+			"magicCapacity": 4,
+			"rarity": "legendary",
+			"price": {
+				"gp": 2000,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "2,000 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #7fff00, #ffe4e1, #7fff00)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "armorNoStealthDisadvantage",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "armorNoStrengthRequirement",
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "removeProperty",
+					"properties": [
+						"H"
+					],
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "Thirstmetal armor imposes no Disadvantage on Dexterity (Stealth) checks and has no Strength requirement. A Thirstmetal weapon loses the Heavy property."
+				},
+				{
+					"type": "note",
+					"text": "Drink. Once per Long Rest, when the wielder hits a creature with a Thirstmetal weapon, they can end one spell of 3rd level or lower that is affecting that creature. The wielder gains Temporary Hit Points equal to five times the spell's level."
+				},
+				{
+					"type": "note",
+					"text": "Thirst. Whenever its wielder or wearer casts a spell, they roll a d20. On a 1, the metal drinks the spell instead: it has no effect, and the spell slot is wasted."
+				}
+			],
+			"entries": [
+				"Composition: about 50% mithril and 50% orichalcum by volume. By weight: 3% mithril and 97% orichalcum.",
+				"Thirstmetal is Mithril and Orichalcum fused in equal parts. One metal hungers for magic and the other unravels it, and they will not mix in any ordinary forge. Like Paradox Metal, it is rumored to be craftable only where magic saturates the world. The result is a pale green metal that seems to drink the light around active spells.",
+				{
+					"type": "list",
+					"items": [
+						"Thirstmetal armor imposes no Disadvantage on Dexterity (Stealth) checks and has no Strength requirement. A Thirstmetal weapon loses the Heavy property.",
+						"Drink. Once per Long Rest, when the wielder hits a creature with a Thirstmetal weapon, they can end one spell of 3rd level or lower that is affecting that creature. The wielder gains Temporary Hit Points equal to five times the spell's level.",
+						"Thirst. Whenever its wielder or wearer casts a spell, they roll a d20. On a 1, the metal drinks the spell instead: it has no effect, and the spell slot is wasted."
+					]
+				}
+			],
+			"objectAc": 21
+		},
+		{
+			"name": "Tilkal",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 10.88,
+			"damage": 1,
+			"protection": 0,
+			"critical": 1,
+			"penetration": 1,
+			"magicCapacity": 6,
+			"rarity": "legendary",
+			"price": {
+				"gp": null,
+				"unit": "none",
+				"unitText": "Not normally traded",
+				"display": "Priceless",
+				"isPriceless": true
+			},
+			"color": {
+				"css": "linear-gradient(to right, #b87333, #c0c0c0, #d8d8d0, #434343, #b7b7b7, #d4a017)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "saveAdvantage",
+					"schools": [
+						"abjuration",
+						"divination",
+						"enchantment",
+						"illusion"
+					]
+				},
+				{
+					"type": "note",
+					"text": "Tilkal holds enchantments despite its lead, and keeps lead's ward. A creature wearing tilkal armor, or carrying a tilkal shield or weapon, has Advantage on saving throws against Abjuration, Divination, Enchantment, and Illusion spells."
+				},
+				{
+					"type": "note",
+					"text": "Tilkal shimmers through the colors of all six of its metals as the light changes."
+				}
+			],
+			"entries": [
+				"Composition: Six metals in equal parts by volume - copper, silver, tin, lead, iron, and gold. By weight, about 14% copper, 16% silver, 11% tin, 17% lead, 12% iron, and 30% gold. No mortal method is known.",
+				"Tilkal is an alloy of six metals in equal parts: copper, silver, tin, lead, iron, and gold. By every law of the forge it should not exist, because Lead will not alloy with anything that holds magic. No mortal smith knows how it is made, and the few known pieces are attributed to divine craft.",
+				{
+					"type": "list",
+					"items": [
+						"Tilkal holds enchantments despite its lead, and keeps lead's ward. A creature wearing tilkal armor, or carrying a tilkal shield or weapon, has Advantage on saving throws against Abjuration, Divination, Enchantment, and Illusion spells.",
+						"Tilkal shimmers through the colors of all six of its metals as the light changes."
+					]
+				}
+			],
+			"objectAc": 23
+		},
+		{
+			"name": "Titanium",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "metal",
+			"density": 4.51,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 2,
+			"rarity": "rare",
+			"price": {
+				"gp": 30,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "30 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #878d96, #d4d8dd, #878d96)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "armorStrengthRequirementDelta",
+					"value": -2,
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "note",
+					"text": "Titanium equipment weighs about 60% as much as the same item made of iron. Titanium armor's Strength requirement is reduced by 2."
+				},
+				{
+					"type": "note",
+					"text": "Titanium never rusts or corrodes, even in salt water or acid. Effects that specifically rust or corrode metal, such as a rust monster's touch, do not affect it."
+				}
+			],
+			"entries": [
+				"Titanium is a pale grey metal as strong as iron at a little more than half its weight. It clings to its ore so stubbornly that most smiths cannot win it at all, which keeps it rare despite its plain looks.",
+				{
+					"type": "list",
+					"items": [
+						"Titanium equipment weighs about 60% as much as the same item made of iron. Titanium armor's Strength requirement is reduced by 2.",
+						"Titanium never rusts or corrodes, even in salt water or acid. Effects that specifically rust or corrode metal, such as a rust monster's touch, do not affect it."
+					]
+				}
+			],
+			"objectAc": 19,
+			"weightMultiplier": 0.6
+		},
+		{
+			"name": "Tumbaga",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 10.5,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 3,
+			"rarity": "rare",
+			"price": {
+				"gp": 20,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "20 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #b87333, #deb761, #c39738)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "A Tumbaga object can pass for solid gold. Telling the difference by sight requires a successful DC 15 Intelligence (Investigation) check, but weighing it against true gold or cutting into it reveals the copper automatically."
+				}
+			],
+			"entries": [
+				"Composition: about 85% copper and 15% gold by volume. By weight: 72% copper and 28% gold.",
+				"Tumbaga is an alloy of copper and gold that melts easily and casts finely. Pickling a finished piece in acid leaches the copper from its surface, leaving a skin of nearly pure gold over a cheaper body. It is used for ornaments and votive figures, and by counterfeiters.",
+				{
+					"type": "list",
+					"items": [
+						"A Tumbaga object can pass for solid gold. Telling the difference by sight requires a successful DC 15 Intelligence (Investigation) check, but weighing it against true gold or cutting into it reveals the copper automatically."
+					]
+				}
+			],
+			"objectAc": 17,
+			"objectAcInferred": true
+		},
+		{
+			"name": "Vitriol Copper",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 5.98,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": 1,
+			"rarity": "very rare",
+			"price": {
+				"gp": 90,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "90 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #b87333, #b7d12a, #536b00)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "overrideDamageType",
+					"damageType": "acid",
+					"optional": true,
+					"appliesTo": [
+						"weapon"
+					]
+				},
+				{
+					"type": "note",
+					"text": "Vitriol Copper repairs its own mundane damage during a Long Rest. A Vitriol Copper weapon can deal Acid damage instead of its normal type."
+				},
+				{
+					"type": "note",
+					"text": "Instability. On a natural 1 attack roll, its user takes 1d4 Acid damage."
+				}
+			],
+			"entries": [
+				"Composition: about 90% copper and 10% vitriol crystal by weight. By volume: 60% copper and 40% vitriol crystal.",
+				"Vitriol Copper is Copper with powdered Vitriol Crystal stirred into the melt. It never tarnishes, because its surface is always faintly eating itself and growing back.",
+				{
+					"type": "list",
+					"items": [
+						"Vitriol Copper repairs its own mundane damage during a Long Rest. A Vitriol Copper weapon can deal Acid damage instead of its normal type.",
+						"Instability. On a natural 1 attack roll, its user takes 1d4 Acid damage."
+					]
+				}
+			],
+			"objectAc": 17
+		},
+		{
+			"name": "Wardshot",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 10.75,
+			"damage": 0,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 0,
+			"magicCapacity": "-infinity",
+			"rarity": "very rare",
+			"price": {
+				"gp": 135,
+				"unit": "lb",
+				"unitText": "1 lb., about ten sling bullets",
+				"display": "135 gp per lb. (about ten sling bullets)",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #3a3a3a, #8a8a8a, #3a3a3a)"
+			},
+			"appliesTo": [],
+			"roles": [],
+			"effects": [
+				{
+					"type": "note",
+					"text": "Wardshot ammunition ignores any bonus to AC that a spell gives its target, such as the bonus from Shield or Shield of Faith."
+				},
+				{
+					"type": "note",
+					"text": "Wardshot cannot hold any magical effects."
+				}
+			],
+			"entries": [
+				"Composition: about 90% lead and 10% tin by weight. By volume: 85% lead and 15% tin.",
+				"Wardshot is Lead hardened with tin so that it holds its shape when it strikes. It is cast into sling bullets and crossbow bolt heads. A pound makes about ten sling bullets.",
+				{
+					"type": "list",
+					"items": [
+						"Wardshot ammunition ignores any bonus to AC that a spell gives its target, such as the bonus from Shield or Shield of Faith.",
+						"Wardshot cannot hold any magical effects."
+					]
+				}
+			],
+			"objectAc": 19
+		},
+		{
+			"name": "Watered Steel",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 7.85,
+			"damage": 1,
+			"protection": 0,
+			"critical": 1,
+			"penetration": 1,
+			"magicCapacity": 3,
+			"rarity": "rare",
+			"price": {
+				"gp": 15,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "15 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "repeating-linear-gradient(115deg, #8d9399 0 6px, #d7dadd 6px 10px, #6f757b 10px 15px)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "note",
+					"text": "A Watered Steel weapon's Damage cannot be reduced by chipping, notching, or other mundane wear."
+				},
+				{
+					"type": "note",
+					"text": "No two patterns are alike. A smith who has handled one blade from a particular maker can recognize another of that maker's blades with a successful DC 15 Intelligence check using Smith's Tools."
+				}
+			],
+			"entries": [
+				"Composition: Steel (about 99% iron and 1% carbon by weight) with trace impurities, smelted in sealed crucibles.",
+				"Watered Steel is crucible steel, smelted in sealed clay pots and forged at low heat until a flowing pattern of light and dark bands appears across the blade like ripples on water. The bands form a microscopically serrated edge that bites deeper and holds far longer than ordinary steel.",
+				{
+					"type": "list",
+					"items": [
+						"A Watered Steel weapon's Damage cannot be reduced by chipping, notching, or other mundane wear.",
+						"No two patterns are alike. A smith who has handled one blade from a particular maker can recognize another of that maker's blades with a successful DC 15 Intelligence check using Smith's Tools."
+					]
+				}
+			],
+			"objectAc": 19
+		},
+		{
+			"name": "Whitesteel",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 4.34,
+			"damage": 1,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 1,
+			"magicCapacity": 3,
+			"rarity": "rare",
+			"price": {
+				"gp": 50,
+				"unit": "lb",
+				"unitText": "1 lb.",
+				"display": "50 gp per lb.",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to bottom, #9aa1aa, #eef1f4, #9aa1aa)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "armorStrengthRequirementDelta",
+					"value": -2,
+					"appliesTo": [
+						"armor"
+					]
+				},
+				{
+					"type": "note",
+					"text": "Whitesteel equipment weighs about 55% as much as the same item made of steel. Whitesteel armor's Strength requirement is reduced by 2."
+				},
+				{
+					"type": "note",
+					"text": "Whitesteel never rusts or corrodes. Effects that specifically rust or corrode metal do not affect it."
+				}
+			],
+			"entries": [
+				"Composition: about 94% titanium and 6% aluminum by weight. By volume: 90% titanium and 10% aluminum.",
+				"Whitesteel is Titanium hardened with a little Aluminum. It is as hard as steel at a little over half its weight, and it never rusts.",
+				{
+					"type": "list",
+					"items": [
+						"Whitesteel equipment weighs about 55% as much as the same item made of steel. Whitesteel armor's Strength requirement is reduced by 2.",
+						"Whitesteel never rusts or corrodes. Effects that specifically rust or corrode metal do not affect it."
+					]
+				}
+			],
+			"objectAc": 19,
+			"weightMultiplier": 0.55
+		},
+		{
+			"name": "Wyrmcased Steel",
+			"source": "TGTT",
+			"page": 0,
+			"materialCategory": "constructed",
+			"density": 7.85,
+			"damage": 1,
+			"protection": 0,
+			"critical": 0,
+			"penetration": 1,
+			"magicCapacity": 4,
+			"rarity": "very rare",
+			"price": {
+				"gp": 550,
+				"unit": "none",
+				"unitText": "One casing, added to the steel",
+				"display": "550 gp per casing (added to the steel)",
+				"isPriceless": false
+			},
+			"color": {
+				"css": "linear-gradient(to right, #6e6a63, #cccccc, #8b826f)"
+			},
+			"appliesTo": [
+				"weapon",
+				"armor",
+				"shield",
+				"other"
+			],
+			"roles": [
+				"strikingSurface",
+				"focus",
+				"protectiveLayer"
+			],
+			"effects": [
+				{
+					"type": "draconicResonanceSlot",
+					"count": 1
+				},
+				{
+					"type": "note",
+					"text": "Wyrmcased Steel has an Object AC of 21."
+				},
+				{
+					"type": "note",
+					"text": "A Wyrmcased Steel item may carry one Draconic Domain Resonance from the dragon whose bone cased it."
+				}
+			],
+			"entries": [
+				"Composition: Steel, case-hardened in 1 lb. of charred dragon bone.",
+				"Wyrmcased Steel is finished steel packed in a sealed box with charred Dragon Bone and held at heat for days, until the bone's essence soaks into its surface as a hard outer case. Each item consumes 1 lb. of Dragon Bone.",
+				{
+					"type": "list",
+					"items": [
+						"Wyrmcased Steel has an Object AC of 21.",
+						"A Wyrmcased Steel item may carry one Draconic Domain Resonance from the dragon whose bone cased it."
+					]
+				}
+			],
+			"objectAc": 21
 		}
 	],
 	"draconicResonance": [

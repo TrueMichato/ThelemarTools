@@ -24,7 +24,7 @@ Welcome to the 5etools Character Sheet system documentation. This comprehensive 
 | [Talent & Psionics](./17-talent-psionics.md) | MCDM Talent base class: psionic strain, powers as first-class entities, the power parser, multi-slot concentration, `manifestPower()`, Psionic Exertion, the Powers tab |
 | [NPC Export](./18-npc-export.md) | Character → bestiary monster conversion, export options, CR, legendary framing, brew save |
 | [Ioun Stones](./20-ioun-stones.md) | MECIounStones and official-stone parity: attunement exemption, orbit/bond manager, item conditional modifiers, effect-implementation audit |
-| [Item Materials](./21-item-materials.md) | Thelemar item materials: the 72 `itemMaterial` entities, the six axes, the read-time projection, the damage die ladder, and the picker/custom-item/craft entry points |
+| [Item Materials](./21-item-materials.md) | Thelemar item materials: the 128 `itemMaterial` entities, the six axes, the read-time projection, the damage die ladder, and the picker/custom-item/craft entry points |
 | [Beastheart](./22-beastheart.md) | MCDM Beastheart (`BST`): the companion-as-`_data.companions[]` decision, Ferocity on the companion record rather than in the resource pool, `ScaleClassSummonedCreature` reuse, derived pick counts, and all five Companion Bonds |
 | [EFA Alchemist](./24-efa-alchemist.md) | Planned full `Alchemist|EFA` support: exact-source identity, spell grants, Experimental Elixirs, crafting, save/respec ownership, Operate-mode UX, and acceptance criteria |
 | [EFA Battle Smith Support](./efa-battle-smith-support.md) | Complete exact-source subclass support: spells, tools, Battle Ready, Steel Defender setup/operations/lifecycle, Arcane Jolt, persistence, output, and E2E contracts |

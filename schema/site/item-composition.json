@@ -64,7 +64,20 @@
 					"$ref": "#/$defs/itemMaterialRole"
 				},
 				"resonance": {
-					"$ref": "#/$defs/itemComponentRef"
+					"oneOf": [
+						{
+							"$ref": "#/$defs/itemComponentRef"
+						},
+						{
+							"type": "array",
+							"items": {
+								"$ref": "#/$defs/itemComponentRef"
+							},
+							"minItems": 1,
+							"maxItems": 2,
+							"uniqueItems": true
+						}
+					]
 				}
 			},
 			"required": [

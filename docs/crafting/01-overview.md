@@ -24,7 +24,7 @@ The page is a standard 5etools `ListPage` spanning four props.
 | `craftingMaterial` | MAT | Anything you harvest, gather, mine, or buy as an input |
 | `craftingRecipe` | CRF | Anything you can make — magic items, potions, dishes, poisons |
 | `craftingRule` | RUL | The rules governing harvesting, crafting, cooking, and components |
-| `itemMaterial` | MTL | What a finished item is *made of* — the 72 Thelemar materials and their six axes. See [05-item-materials.md](05-item-materials.md) |
+| `itemMaterial` | MTL | What a finished item is *made of* — the 128 Thelemar materials and their six axes. See [05-item-materials.md](05-item-materials.md) |
 
 Materials are further split by `materialCategory`: **creature part**, **herb**, **mineral**,
 **food ingredient**, **spell component**.

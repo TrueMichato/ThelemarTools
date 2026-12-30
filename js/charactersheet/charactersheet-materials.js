@@ -67,7 +67,7 @@ class CharacterSheetMaterials {
 	/** Iron, not steel, is the metal baseline for density-derived weight. */
 	static METAL_BASELINE_DENSITY = 7.87;
 	/** Seasoned equipment stock. Verified by Desert Ironwood (+25%) and Yellowwood (−50%). */
-	static WOOD_BASELINE_DENSITY = 0.14;
+	static WOOD_BASELINE_DENSITY = 0.7;
 
 	/** Categories whose density is compared against the wood baseline. */
 	static WOOD_CATEGORIES = new Set(["wood"]);
@@ -171,7 +171,7 @@ class CharacterSheetMaterials {
 		armorNoStealthDisadvantage: {consumer: "projection", note: "Removes Stealth disadvantage."},
 		armorNoStrengthRequirement: {consumer: "projection", note: "Drops the Strength requirement."},
 		armorStrengthRequirementDelta: {consumer: "projection", note: "Adjusts the Strength requirement."},
-		armorDexCapDelta: {consumer: "projection", note: "Adjusts the Dex cap."},
+		armorDexCapDelta: {consumer: "projection", note: "Adjusts or removes the Dex cap."},
 		rangeMultiplier: {consumer: "projection", note: "Multiplies weapon range."},
 		thrownRangeDelta: {consumer: "projection", note: "Adjusts thrown range."},
 		doubleNumericProperties: {consumer: "modifier", note: "Ioun Sand doubles every structured numeric bonus granted by an intact Ioun Stone set in the matrix; prose-only quantities remain a table call."},
@@ -372,17 +372,27 @@ class CharacterSheetMaterials {
 	 * @param {Array<object>} [allResonances]
 	 * @returns {object|null}
 	 */
-	static resolveResonance (item, allResonances) {
-		const ref = item?.material?.resonance;
-		if (!ref?.name) return null;
+	static getResonanceRefs (item) {
+		const value = item?.material?.resonance;
+		return (Array.isArray(value) ? value : [value]).filter(ref => ref?.name);
+	}
+
+	/** Resolve every stored resonance, keeping the legacy singular shape compatible. */
+	static resolveResonances (item, allResonances) {
 		const pool = allResonances || globalThis.__csResonanceCatalog || [];
-		const name = ref.name.toLowerCase();
-		const source = (ref.source || "").toLowerCase();
-		const found = pool.find(r => r.name?.toLowerCase() === name && (!source || (r.source || "").toLowerCase() === source))
-			|| pool.find(r => r.name?.toLowerCase() === name)
-			|| null;
-		if (!found) CharacterSheetMaterials._noteUnresolved("resonance", ref, pool.length);
-		return found;
+		return CharacterSheetMaterials.getResonanceRefs(item).map(ref => {
+			const name = ref.name.toLowerCase();
+			const source = (ref.source || "").toLowerCase();
+			const found = pool.find(r => r.name?.toLowerCase() === name && (!source || (r.source || "").toLowerCase() === source))
+				|| pool.find(r => r.name?.toLowerCase() === name)
+				|| null;
+			if (!found) CharacterSheetMaterials._noteUnresolved("resonance", ref, pool.length);
+			return found;
+		}).filter(Boolean);
+	}
+
+	static resolveResonance (item, allResonances) {
+		return CharacterSheetMaterials.resolveResonances(item, allResonances)[0] || null;
 	}
 
 	/**
@@ -421,8 +431,8 @@ class CharacterSheetMaterials {
 	static isEligible (item, material) {
 		if (!material) return false;
 		const kind = CharacterSheetMaterials.getItemKind(item);
-		const appliesTo = material.appliesTo || [];
-		return !appliesTo.length || appliesTo.includes(kind);
+		if (!Array.isArray(material.appliesTo)) return true;
+		return material.appliesTo.includes(kind);
 	}
 
 	/** Every material this item could legally be made from. */
@@ -505,6 +515,7 @@ class CharacterSheetMaterials {
 			armorNoStrengthRequirement: false,
 			armorStrengthRequirementDelta: 0,
 			armorDexCapDelta: 0,
+			armorDexCapUnlimited: false,
 			armorWearableUnderClothing: false,
 			damageReduction: [],
 			countsAsMagical: false,
@@ -588,7 +599,10 @@ class CharacterSheetMaterials {
 				case "armorNoStealthDisadvantage": out.armorNoStealthDisadvantage = true; break;
 				case "armorNoStrengthRequirement": out.armorNoStrengthRequirement = true; break;
 				case "armorStrengthRequirementDelta": out.armorStrengthRequirementDelta += fx.value || 0; break;
-				case "armorDexCapDelta": out.armorDexCapDelta += fx.value || 0; break;
+				case "armorDexCapDelta":
+					if (fx.value === "uncapped") out.armorDexCapUnlimited = true;
+					else out.armorDexCapDelta += fx.value || 0;
+					break;
 				case "armorWearableUnderClothing": out.armorWearableUnderClothing = true; break;
 
 				case "damageReduction": out.damageReduction.push({value: fx.value || 0, armorType: fx.armorType || null, damageTypes: fx.damageTypes || []}); break;
@@ -834,7 +848,8 @@ class CharacterSheetMaterials {
 
 			if (fx.armorForceHeavy) out.armorType = "heavy";
 
-			if (fx.armorDexCapDelta && out.dexterityMax != null) {
+			if (fx.armorDexCapUnlimited) out.dexterityMax = null;
+			else if (fx.armorDexCapDelta && out.dexterityMax != null) {
 				out.dexterityMax = Math.max(0, out.dexterityMax + fx.armorDexCapDelta);
 			}
 		}
@@ -1606,19 +1621,23 @@ class CharacterSheetMaterials {
 			push("perceptionPenaltyToNotice", `Creatures take a ${fx.perceptionPenaltyToNotice} penalty to sight-based Perception checks to notice you`, "passive");
 		}
 		if (fx.draconicResonanceSlots) {
-			// Once a resonance is chosen the slot note is redundant — show the resonance itself.
-			const chosen = CharacterSheetMaterials.resolveResonance(item);
-			if (chosen) {
-				// Consume any authored slot prose without emitting the now-redundant slot line.
+			const chosen = CharacterSheetMaterials.resolveResonances(item);
+			for (const resonance of chosen) {
+				notes.push({
+					label: `${resonance.domain} \u2014 ${resonance.name}`,
+					description: Renderer.stripTags(resonance.entries?.[0] || ""),
+					type: resonance.kind === "fear" ? "drawback" : "passive",
+				});
+			}
+			if (chosen.length < fx.draconicResonanceSlots) {
+				push(
+					"draconicResonanceSlot",
+					`May carry ${fx.draconicResonanceSlots - chosen.length} more Draconic Domain Resonance${fx.draconicResonanceSlots - chosen.length === 1 ? "" : "s"} from its source dragon`,
+					"passive",
+				);
+			} else {
 				take(unusedAuthored, "draconicResonanceSlot");
 				take(unusedQualifiers, "draconicResonanceSlot");
-				notes.push({
-					label: `${chosen.domain} \u2014 ${chosen.name}`,
-					description: Renderer.stripTags(chosen.entries?.[0] || ""),
-					type: chosen.kind === "fear" ? "drawback" : "passive",
-				});
-			} else {
-				push("draconicResonanceSlot", `May carry ${fx.draconicResonanceSlots} Draconic Domain Resonance from its source dragon`, "passive");
 			}
 		}
 		// `grantsAction` carries its note inside the action itself, so it is never in `effectNotes`.
@@ -1995,40 +2014,50 @@ class CharacterSheetMaterials {
 				currentSection.append(sel);
 			}
 
-			// Items made of solid dragon remains may carry one Draconic Domain Resonance from
-			// their source dragon — a second, independent choice on top of the material.
+			// Resonance capacity is material data; most materials have one slot, while Dragonhide has two.
 			const slots = CharacterSheetMaterials.getMaterialEffects(rawItem, mat)?.draconicResonanceSlots || 0;
 			const resonances = this.getResonances();
 			if (slots > 0 && resonances.length) {
-				const cur = rawItem.material?.resonance || null;
-				const byKind = {fear: [], safety: []};
-				for (const r of resonances) (byKind[r.kind] || (byKind[r.kind] = [])).push(r);
-				const optGroup = (kind, label) => (byKind[kind]?.length
-					? `<optgroup label="${esc(label)}">${byKind[kind].map(r => `<option value="${esc(r.name)}" ${cur?.name === r.name ? "selected" : ""}>${esc(r.domain)} \u2014 ${esc(r.name)}</option>`).join("")}</optgroup>`
-					: "");
-				const active = cur ? resonances.find(r => r.name === cur.name) : null;
-				const res = e_({outer: `
-					<div class="charsheet__material-resonance-picker">
+				const selectedRefs = CharacterSheetMaterials.getResonanceRefs(rawItem);
+				const getUid = ref => `${String(ref?.name || "").toLowerCase()}|${String(ref?.source || "").toLowerCase()}`;
+				const selectors = Array.from({length: slots}, (_, slotIndex) => {
+					const current = selectedRefs[slotIndex] || null;
+					const excluded = new Set(selectedRefs.filter((_, i) => i !== slotIndex).map(getUid));
+					const available = resonances.filter(r => !excluded.has(getUid(r)));
+					const byKind = {fear: [], safety: []};
+					for (const r of available) (byKind[r.kind] || (byKind[r.kind] = [])).push(r);
+					const optGroup = (kind, label) => (byKind[kind]?.length
+						? `<optgroup label="${esc(label)}">${byKind[kind].map(r => `<option value="${esc(getUid(r))}" ${current && getUid(current) === getUid(r) ? "selected" : ""}>${esc(r.domain)} \u2014 ${esc(r.name)}</option>`).join("")}</optgroup>`
+						: "");
+					const id = `charsheet-material-resonance-${slotIndex}`;
+					const currentEntity = current && resonances.find(r => getUid(r) === getUid(current));
+					return `
 						<div class="ve-flex-v-center mt-2 px-2">
-							<label class="ve-muted ve-small mb-0 mr-2" for="charsheet-material-resonance">Domain resonance</label>
-							<select id="charsheet-material-resonance" class="form-control input-xs w-auto charsheet__material-resonance">
-								<option value="" ${cur ? "" : "selected"}>None</option>
+							<label class="ve-muted ve-small mb-0 mr-2" for="${id}">Domain resonance${slots > 1 ? ` ${slotIndex + 1}` : ""}</label>
+							<select id="${id}" data-slot="${slotIndex}" class="form-control input-xs w-auto charsheet__material-resonance" ${slotIndex > selectedRefs.length ? "disabled" : ""}>
+								<option value="" ${current ? "" : "selected"}>None</option>
 								${optGroup("fear", "Fear")}
 								${optGroup("safety", "Safety")}
 							</select>
 						</div>
-						${active
-		? `<div class="ve-small mt-1 px-2"><strong>${esc(active.name)}.</strong> ${esc(Renderer.stripTags(active.entries?.[0] || ""))}</div>`
-		: `<div class="ve-small ve-muted mt-1 px-2">This item may carry one resonance from its source dragon's domain.</div>`}
+						${currentEntity ? `<div class="ve-small mt-1 px-2"><strong>${esc(currentEntity.name)}.</strong> ${esc(Renderer.stripTags(currentEntity.entries?.[0] || ""))}</div>` : ""}
+					`;
+				}).join("");
+				const res = e_({outer: `
+					<div class="charsheet__material-resonance-picker">
+						${selectors}
+						${selectedRefs.length < slots ? `<div class="ve-small ve-muted mt-1 px-2">This item may carry up to ${slots} resonances from its source dragon's domain.</div>` : ""}
 					</div>
 				`});
-				res.querySelector(".charsheet__material-resonance")?.addEventListener("change", (evt) => {
-					const picked = resonances.find(r => r.name === evt.target.value);
-					this._state.setDraconicResonance(itemId, picked ? {name: picked.name, source: picked.source} : null);
-					this._page.saveCharacter?.();
-					this._page.renderCharacter?.();
-					renderCurrent();
-					renderPreview();
+				res.querySelectorAll(".charsheet__material-resonance").forEach(select => {
+					select.addEventListener("change", (evt) => {
+						const picked = resonances.find(r => getUid(r) === evt.target.value);
+						this._state.setDraconicResonance(itemId, picked ? {name: picked.name, source: picked.source} : null, Number(evt.target.dataset.slot));
+						this._page.saveCharacter?.();
+						this._page.renderCharacter?.();
+						renderCurrent();
+						renderPreview();
+					});
 				});
 				currentSection.append(res);
 			}
@@ -2393,7 +2422,7 @@ class CharacterSheetMaterials {
 	 * Offer to put back what a material change replaced.
 	 *
 	 * Applying a material is reversible, so a confirm dialog would be the wrong trade —
-	 * it taxes all 72 choices to protect against a mistake in one of them, and the
+	 * it taxes all 124 eligible materials to protect against a mistake in one of them, and the
 	 * player has to answer it before they can see whether they were right. Undo taxes
 	 * nothing and arrives after the result is visible on the sheet.
 	 *

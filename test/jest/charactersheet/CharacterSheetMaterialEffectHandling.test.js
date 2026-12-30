@@ -3,7 +3,7 @@
  *
  * The bug this test exists to prevent: a material effect could be authored in the brew,
  * normalised by `getMaterialEffects`, described in tidy prose by `getMaterialNotes` — and
- * then do nothing at all. Silently. Forever. 34 of 72 materials were in that state, and
+ * then do nothing at all. Silently. Forever. 34 of the original 72 materials were in that state, and
  * nothing distinguished "deliberately a table call" from "someone forgot to wire it up".
  *
  * `EFFECT_HANDLING` is the declaration; this is its enforcement.

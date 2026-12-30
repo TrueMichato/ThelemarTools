@@ -170,7 +170,7 @@ const MATERIALS = [
 		name: "Desert Ironwood",
 		source: "TGTT",
 		materialCategory: "wood",
-		density: 0.175,
+		density: 0.88,
 		weightMultiplier: 1.25,
 		damage: 0,
 		protection: 0,
@@ -365,6 +365,21 @@ describe("Item Materials", () => {
 			expect(CharacterSheetMaterials.isEligible(sword, findMat("Common Cloth"))).toBe(false);
 			expect(CharacterSheetMaterials.isEligible(armor, findMat("Common Cloth"))).toBe(true);
 		});
+
+		it("treats an explicit empty appliesTo list as site-only", () => {
+			const item = {name: "Vial", type: "P"};
+			expect(CharacterSheetMaterials.isEligible(item, {name: "Red Mercury", appliesTo: []})).toBe(false);
+			expect(CharacterSheetMaterials.isEligible(item, {name: "Legacy Material"})).toBe(true);
+		});
+
+		it("keeps site-only source materials out of equipment pickers", () => {
+			const item = {name: "Longsword", weapon: true, type: "M", dmg1: "1d8"};
+			for (const name of ["Collapsium", "Quicksilver", "Red Mercury", "Wardshot"]) {
+				const material = REAL_MATERIALS.find(it => it.name === name);
+				expect(material).toBeDefined();
+				expect(CharacterSheetMaterials.isEligible(item, material)).toBe(false);
+			}
+		});
 	});
 
 	// ==========================================================================
@@ -459,6 +474,20 @@ describe("Item Materials", () => {
 			expect(out.strength).toBe(null);
 		});
 
+		it("applies Dragonhide's armor reliefs to light, medium, and heavy armor", () => {
+			const dragonhide = REAL_MATERIALS.find(material => material.name === "Dragonhide");
+			for (const type of ["LA", "MA", "HA"]) {
+				const armor = CharacterSheetMaterials.applyToItem({...breastplate(), type}, dragonhide);
+				expect(armor.strength).toBe(null);
+				expect(armor.stealth).toBe(false);
+			}
+		});
+
+		it("removes an armor Dexterity cap when the material says full Dexterity applies", () => {
+			const material = {...findMat("Mithril"), effects: [{type: "armorDexCapDelta", value: "uncapped"}]};
+			expect(CharacterSheetMaterials.applyToItem(breastplate(), material).dexterityMax).toBe(null);
+		});
+
 		it("gates the AC bonus to shields", () => {
 			// The user's explicit rule: Darkmetal's +1 AC is for SHIELDS, not armour.
 			expect(CharacterSheetMaterials.applyToItem(shield(), findMat("Darkmetal")).acBonus).toBe(3);
@@ -477,6 +506,13 @@ describe("Item Materials", () => {
 			expect(CharacterSheetMaterials.getEffectiveWeight(sword, findMat("Mithril"))).toBeCloseTo(0.06, 2);
 			// Gold 19.32 / 7.87 = 2.455x
 			expect(CharacterSheetMaterials.getEffectiveWeight(sword, findMat("Gold"))).toBeCloseTo(7.36, 1);
+		});
+
+		it("uses the attachment's seasoned-wood density baseline", () => {
+			const ironwood = REAL_MATERIALS.find(material => material.name === "Ironwood");
+			const stoutBlackwood = REAL_MATERIALS.find(material => material.name === "Stout Blackwood");
+			expect(CharacterSheetMaterials.getWeightMultiplier(stoutBlackwood)).toBe(1);
+			expect(CharacterSheetMaterials.getWeightMultiplier(ironwood)).toBeCloseTo(7.85 / 0.7, 2);
 		});
 
 		it("prefers an explicit weightMultiplier over the density ratio", () => {
@@ -1551,11 +1587,16 @@ describe("Item Materials", () => {
 			{name: "Ruinous Release", source: "TGTT", kind: "fear", domain: "Cataclysm", entries: ["After a critical hit with the item, creatures other than the user within 5 feet take {@damage 2d6} damage."]},
 			{name: "Restorative Shelter", source: "TGTT", kind: "safety", domain: "Sanctuary", entries: ["When the item restores Hit Points, reroll one healing die that rolled a 1 or a 2."]},
 		];
+		const DRAGONHIDE = {
+			...DRAGON_BONE,
+			name: "Dragonhide",
+			effects: [{type: "draconicResonanceSlot", count: 2, text: "May carry up to two Draconic Domain Resonances from its source dragon"}],
+		};
 
 		let itemId;
 
 		beforeEach(() => {
-			state.setItemMaterialCatalog([...MATERIALS, DRAGON_BONE]);
+			state.setItemMaterialCatalog([...MATERIALS, DRAGON_BONE, DRAGONHIDE]);
 			state.setDraconicResonanceCatalog(RESONANCES);
 			state.addItem({name: "Bone Blade", type: "M", weight: 3, value: 1500, dmg1: "1d8", dmgType: "S", quantity: 1});
 			itemId = state.getItems().at(-1).id;
@@ -1570,11 +1611,22 @@ describe("Item Materials", () => {
 			const item = state.getItems().find(i => i.id === itemId);
 			const fx = CharacterSheetMaterials.getMaterialEffects(item, DRAGON_BONE);
 			expect(fx.draconicResonanceSlots).toBe(1);
+			expect(CharacterSheetMaterials.getMaterialEffects(item, DRAGONHIDE).draconicResonanceSlots).toBe(2);
 		});
 
 		it("resolves a resonance reference from the catalog", () => {
 			const res = CharacterSheetMaterials.resolveResonance({material: {resonance: {name: "Ruinous Release", source: "TGTT"}}}, RESONANCES);
 			expect(res.domain).toBe("Cataclysm");
+		});
+
+		it("resolves both legacy singleton and multi-slot resonance assignments", () => {
+			const item = {material: {resonance: [
+				{name: "Ruinous Release", source: "TGTT"},
+				{name: "Restorative Shelter", source: "TGTT"},
+			]}};
+			expect(CharacterSheetMaterials.resolveResonances(item, RESONANCES).map(it => it.name))
+				.toEqual(["Ruinous Release", "Restorative Shelter"]);
+			expect(CharacterSheetMaterials.resolveResonance(item, RESONANCES).name).toBe("Ruinous Release");
 		});
 
 		it("resolves case-insensitively", () => {
@@ -1589,6 +1641,30 @@ describe("Item Materials", () => {
 		it("stores a chosen resonance on the material reference", () => {
 			expect(state.setDraconicResonance(itemId, {name: "Ruinous Release", source: "TGTT"})).toBe(true);
 			expect(state.getDraconicResonance(itemId).domain).toBe("Cataclysm");
+		});
+
+		it("stores two distinct Dragonhide resonances and shifts the remaining choice when one is cleared", () => {
+			state.setItemMaterial(itemId, {name: "Dragonhide", source: "TGTT"});
+			expect(state.setDraconicResonance(itemId, RESONANCES[0], 0)).toBe(true);
+			expect(state.setDraconicResonance(itemId, RESONANCES[1], 1)).toBe(true);
+			expect(state.getDraconicResonances(itemId).map(it => it.name))
+				.toEqual(["Ruinous Release", "Restorative Shelter"]);
+			expect(state.setDraconicResonance(itemId, RESONANCES[0], 1)).toBe(false);
+			expect(state.setDraconicResonance(itemId, null, 0)).toBe(true);
+			expect(state.getDraconicResonances(itemId).map(it => it.name)).toEqual(["Restorative Shelter"]);
+		});
+
+		it("round-trips two Dragonhide resonances through save and load", () => {
+			state.setItemMaterial(itemId, {name: "Dragonhide", source: "TGTT"});
+			state.setDraconicResonance(itemId, RESONANCES[0], 0);
+			state.setDraconicResonance(itemId, RESONANCES[1], 1);
+			const restored = new CharacterSheetState();
+			restored.setItemMaterialCatalog([...MATERIALS, DRAGON_BONE, DRAGONHIDE]);
+			restored.setDraconicResonanceCatalog(RESONANCES);
+			restored.loadFromJson(JSON.parse(JSON.stringify(state.toJson())));
+			const restoredId = restored.getItems().find(i => i.name === "Bone Blade").id;
+			expect(restored.getDraconicResonances(restoredId).map(it => it.name))
+				.toEqual(["Ruinous Release", "Restorative Shelter"]);
 		});
 
 		it("rejects a reference that is not in the catalog", () => {

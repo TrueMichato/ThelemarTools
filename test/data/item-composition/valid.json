@@ -29,6 +29,19 @@
 			}
 		},
 		{
+			"name": "material with two resonances",
+			"value": {
+				"material": {
+					"name": "Dragonhide",
+					"source": "TGTT",
+					"resonance": [
+						{"name": "Ruinous Release", "source": "TGTT"},
+						{"name": "Restorative Shelter", "source": "TGTT"}
+					]
+				}
+			}
+		},
+		{
 			"name": "all composition axes",
 			"value": {
 				"material": {

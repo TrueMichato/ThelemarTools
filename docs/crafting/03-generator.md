@@ -77,7 +77,7 @@ load books ─┬─ extract-hamund-materials     ─┐
 | `extract-complete-crafter.js` | Named materials + the "Parts by Creature" tables |
 | `extract-recipes.js` | Hamund craftables, Arcadia dishes, Complete Crafter items; preserves each output's existing item type for downstream taxonomy |
 | `extract-rules.js` | Crafting-relevant `variantrule` / `skill` / `itemProperty` entries |
-| `extract-item-materials.js` | The 72 Thelemar `itemMaterial` entities — a **pass-through**, since they are authored already-structured in the TGTT brew. See [05-item-materials.md](05-item-materials.md) |
+| `extract-item-materials.js` | The 128 Thelemar `itemMaterial` entities — a **pass-through**, since they are authored already-structured in the TGTT brew. See [05-item-materials.md](05-item-materials.md) |
 | `build-graph.js` | Material ↔ recipe linking and duplicate marking |
 
 ## How the tricky bits work
@@ -130,7 +130,7 @@ and `A or B or C` alternative sets.
 craftingMaterial  1875
 craftingRecipe    456
 craftingRule      46
-itemMaterial      72
+itemMaterial      128
 
 Effect-tag coverage  2314/2316 (99.9%)
 Materials linked to a craftable  642

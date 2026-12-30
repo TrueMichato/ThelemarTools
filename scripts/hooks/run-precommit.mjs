@@ -43,6 +43,16 @@ if (cls.docsOnly) {
 	process.exit(0);
 }
 
+if (staged.some(file => [
+	"homebrew/TravelersGuidetoThelemar.json",
+	"data/crafting.json",
+	"tools/materials_check.py",
+	"tools/config/alloy_recipes.yaml",
+].includes(file))) {
+	code = run(process.platform === "win32" ? "python" : "python3", ["tools/materials_check.py"], "materials catalog and alloy checks");
+	if (code !== 0) process.exit(code);
+}
+
 // 3. Jest --findRelatedTests for staged JS
 code = run("node", ["scripts/hooks/run-related-jest.mjs"], "jest --findRelatedTests");
 if (code !== 0) process.exit(code);
