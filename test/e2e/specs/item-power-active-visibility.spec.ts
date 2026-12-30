@@ -9,7 +9,7 @@ async function start (page: Page, {caster = false} = {}): Promise<{editor: ItemE
 	await page.waitForFunction(() => !!(globalThis as any).charSheet?.spawn, null, {timeout: 120_000});
 	const sheet = new CharacterSheetPage(page);
 	if (caster) await sheet.spawnSavedCharacter("wizard[XPHB]/1/human", "Staff user");
-	else await sheet.spawnCharacter("fighter//1");
+	else await sheet.spawnSavedCharacter("fighter//1", "Boots user");
 	return {editor: new ItemEditorPage(page), status: new ItemPowerStatusPage(page)};
 }
 

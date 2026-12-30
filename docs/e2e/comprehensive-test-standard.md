@@ -186,6 +186,11 @@ before reading or selecting the exact saved ID. Static Overview visibility is
 not readiness: it can appear before initialization or remain hidden when Respec
 is legitimately restored. Keep exact-ID, ownership, and persisted-edit checks.
 
+For item editor and active-power checks that save, reject a write or reload,
+start with `CharacterSheetPage.spawnSavedCharacter`. `spawnCharacter` uses
+`save: false`: that temporary actor cannot persist an item or exercise the
+real write-failure path.
+
 The PHB Fighter fixtures for background parity and partial repairs declare
 `optFeatCount: 1`, matching the authored one-style picker. In the existing
 wizard driver, `0` invokes a five-pick fallback rather than disabling that
