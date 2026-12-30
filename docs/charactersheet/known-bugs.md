@@ -512,6 +512,38 @@ issue numbers stay stable.
 
 ## Resolved
 
+### CS-BUG-203 — Gilded Transference had no reaction uses — FIXED
+
+On a TGTT-AR Circle of the Gilded Druid, the Ar5 feature arrived at level 3
+but its spell trigger and minimum of one use looked like a free spell cast.
+The Sheet now recognizes an explicit ability-based reaction limit before
+checking for free casts, without overriding named shared costs. With Wisdom
+16, spending one of three uses leaves two through reload and a short rest;
+a long rest restores three. `CharacterSheetFeatureUseLimits.test.js` also
+covers a missing legacy counter, a shared cost and a real free cast. This
+does not select a gem or change Wild Shape costs. Fix: `b38bc119e`.
+
+### CS-BUG-202 — Blighted Shape did not grant Intimidation — FIXED
+
+The level-3 TGTT-2014 Druid received the Tal'Dorei feature but the ability
+label before the skill name prevented the fixed proficiency from applying.
+The subclass parser now recognizes the unconditional grant. With Charisma
+18, Intimidation changes from +4 to +6. Existing expertise, conditional
+text, rebuild, removal and reload are covered by
+`CharacterSheetSubclassFeatureProficiencies.test.js`. Fix: `b38bc119e`.
+
+### CS-BUG-201 — Quick Build combined Draconic editions on a saved Sorcerer — FIXED
+
+Continue a level-3 TGTT Draconic Sorcerer to 18 in Quick Build. The saved
+subclass had spell grants but no feature list, so the old lookup collected
+every Draconic printing, including duplicate Affinity and Wings and an extra
+Dragon Companion use. Quick Build now uses the same source-qualified
+subclass lookup as reload. It follows TGTT's explicit XPHB features at
+6 and 14 and PHB Draconic Presence at 18, matching ordinary Level Up.
+`CharacterSheetLoaderCopyResolution.test.js` also removes the TGTT entry
+to check that another printing cannot supply the missing progression.
+No book edits or automatic removal of previously stored grants. Fix: `58f026670`.
+
 ### CS-BUG-197 — The last suppressed item lost its restore button — FIXED
 
 When the Cloak of Displacement was the only combat effect, taking damage
