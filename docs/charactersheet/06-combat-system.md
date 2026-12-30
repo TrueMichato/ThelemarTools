@@ -105,6 +105,21 @@ These are player-facing incoming-defense controls: tell the attacker which
 effects apply, resolving any opposing advantage normally. The sheet does not
 silently change another creature's dice.
 
+### Dwarven armor reaction
+
+DMG **Dwarven Plate** and the generated XDMG **Dwarven Plate Armor** and
+**Dwarven Half Plate Armor** provide **Reduce Forced Movement** in Inventory
+and Combat. While wearing the armor, enter a positive distance in feet and
+confirm involuntary movement along the ground. The result prevents at most
+10 feet, never more than the declared distance. During combat it consumes the
+same Reaction used by the rest of the sheet, and becomes available again at
+the next turn reset. Incapacitation and a spent Reaction block use; cancelling
+either prompt commits nothing.
+
+The result is a distance for the table to apply, not automatic token movement
+or passive forced-movement immunity. It does not spend the character's own
+movement. The existing +2 AC remains independent of using the reaction.
+
 ### CharacterSheetCombat
 
 Main combat controller that manages all combat interactions.

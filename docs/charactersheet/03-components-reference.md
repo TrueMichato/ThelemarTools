@@ -671,6 +671,24 @@ Gemstone buttons spend or restore the socket's uses, not the host's charges.
 If the result says **Not saved**, retry Save or export a backup instead of
 repeating the action.
 
+**Dwarven armor.** DMG Dwarven Plate and XDMG Dwarven Plate/Half Plate retain
+their +2 AC and provide **Reduce movement** in the item powers controls.
+Enter the forced movement distance and confirm that it is against your will
+and along the ground. The sheet prevents up to 10 feet, reports the remaining
+distance and spends the shared Reaction during combat. Cancel spends nothing;
+incapacitation or an already-used Reaction blocks the power. Move the token
+manually: forced movement does not consume your ordinary movement budget.
+
+**Editing magic items.** Modify overlays changed fields onto the raw owned item;
+it does not replace the whole item or bake in material-projected statistics.
+Rules, powers, remaining charges, upgrades and material references survive an
+unrelated edit and save/load. For older catalog rows without stored rules text,
+the original structured description is captured before an actual field edit
+detaches the item from the catalog. A no-op stays a no-op and explicitly clearing
+the description stays cleared. Item Info displays the owned item's current
+rules, magic armor bonus and upgrades instead of stale catalog statistics.
+Normalized attunement waivers stay authoritative in both Modify and Item Info.
+
 **Pearl of Power and Winged Boots.** Their source-qualified powers use the
 same guarded item controls as other equipment. Pearl recovery asks for an
 expended ordinary or Pact slot and confirms the attuned pearl is physically

@@ -2736,7 +2736,24 @@ the draft-only summary explains combined conditions and activation. The same
 form selects passive speed or creates an operational `modifySpeed` toggle with
 a chosen action cost. Keep the raw-field difference overlay in
 `_getCustomItemDraftPatch`; re-seeding or modifying an owned item must not
-materialize untouched catalog/nested fields into an edited payload.
+rebuild untouched catalog/nested fields from the form's flattened text.
+For an actual field edit of a sparse catalog row, `_saveCustomItem` snapshots
+the effective structured `entries` before source becomes Custom; no-op saves
+and explicit description clears must not rehydrate it. Material and upgrade
+writers mutate only their own references/receipts. Item Info renders the current
+projected inventory item with effective rules text, not its catalog match;
+normalized `requiresAttunement: false` overrides raw `reqAttune`.
+
+Source-qualified Dwarven Plate (including XDMG's generated Half Plate) overlays
+an operational `forcedMovementReduction: {maxFeet: 10}` Reaction power and removes
+its obsolete reference-only reaction. Inventory prompts for positive feet and
+involuntary ground movement, checking live ownership/availability after each
+prompt. `invokeItemPower` validates the declaration before any spend and owns
+the combat Reaction via `consumeActionType("reaction", {trackOnlyInCombat: true})`,
+returning `actionConsumed` to prevent Combat from charging twice. It reports
+clamped reduction/remaining distance without mutating ordinary movement or
+granting persistent immunity. Incapacitation and spent-Reaction availability are
+shared by both entry points.
 
 **Crafting-time calculation.** `CharacterSheetCrafting.getCraftingWorkweeks(recipe, {state, items})`
 is the only reusable workweek calculator: resolve the crafted item by `name|source`, calculate the
