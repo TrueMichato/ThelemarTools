@@ -234,9 +234,12 @@ test("warm upgrade: opening an item file loads the matching editor and lazy conv
 	await page.locator("#inspect").click();
 	await page.locator("#book-file").setInputFiles("homebrew/TravelersGuidetoThelemar.json");
 	await page.locator("#book-spells").setInputFiles(["phb", "xphb", "ai", "xge", "tce", "llk"].map(id => `data/spells/spells-${id}.json`));
+	const classes = Object.values(JSON.parse(readFileSync("data/class/index.json", "utf8")));
+	await page.locator("#book-subclasses").setInputFiles(classes.map(file => `data/class/${file}`));
 	await page.locator("#run-inspection").click();
 	await expect(page.locator("#book-report")).toContainText("Whole-book schema: unverified");
 	await expect(page.locator("#book-report")).toContainText("24 direct spell parents matched");
+	await expect(page.locator("#book-report")).toContainText("137 direct subclass parents matched. 30 to review.");
 	await page.getByRole("searchbox", {name: "Search findings"}).fill("Goodberry");
 	await expect(page.locator("#book-report")).toContainText("1 unique record");
 	await expect(page.locator("#record")).toContainText("Road Token|DemoSample");
