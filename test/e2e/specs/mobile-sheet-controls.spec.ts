@@ -108,6 +108,7 @@ test("a namesake cannot edit the previous character's Respec draft", async ({pag
 	await expect(sheet.startingScores.getByRole("spinbutton", {name: "Strength starting score"})).toHaveValue("12");
 	await sheet.startingScores.getByRole("button", {name: "Cancel", exact: true}).click();
 	await sheet.selector.selectOption(second.id);
+	await expect(sheet.draftStatus).toContainText("Another character");
 	await sheet.cancelRespec.click();
 	await sheet.discardDraft.click();
 	await expect(sheet.cancelRespec).toBeDisabled();
