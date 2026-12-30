@@ -90,6 +90,73 @@ function reopen (state, page) {
 }
 
 describe("Respec partial repairs distinguish unchanged problems from unsafe changes", () => {
+	it("reports stale Undo after a live HP edit without rediscovering the draft or losing the repair summary", async () => {
+		const {state, respec, engine, page} = fixture();
+		state.setHp(9, 10);
+		engine.syncCleanDraft();
+		respec._state = engine.state;
+		await repair(respec, "skills", ["athletics"]);
+		await engine.apply();
+		respec._timeline = e_();
+		respec._legacyBadge = e_();
+		respec._draftStatus = e_();
+		respec._btnUndo = e_({tag: "button"});
+		respec.render();
+		const summary = respec._draftStatus.textContent;
+		expect(summary).toContain("2 unchanged issues");
+		expect(respec._btnUndo.disabled).toBe(false);
+
+		const sync = jest.spyOn(engine, "syncCleanDraft");
+		const validate = jest.spyOn(engine, "getValidation");
+		const hp = state.getCurrentHp();
+		state.setCurrentHp(hp + 1);
+		expect(engine.canUndo).toBe(false);
+		respec.refreshLiveStatus();
+		respec.refreshLiveStatus();
+		expect(respec._btnUndo.disabled).toBe(true);
+		expect(respec._draftStatus.textContent).toBe(`${summary} · ${engine.undoUnavailableReason}`);
+		expect(respec._draftStatus.textContent).toContain("Undo would overwrite newer changes");
+		expect(await engine.undo()).toBe(false);
+		expect(state.getCurrentHp()).toBe(hp + 1);
+		expect(page.saveCharacter).toHaveBeenCalledTimes(1);
+
+		state.setCurrentHp(hp);
+		respec.refreshLiveStatus();
+		expect(respec._btnUndo.disabled).toBe(false);
+		expect(respec._draftStatus.textContent).toBe(summary);
+		expect(sync).not.toHaveBeenCalled();
+		expect(validate).not.toHaveBeenCalled();
+		expect(await engine.undo()).toBe(true);
+		expect(await engine.undo()).toBe(false);
+	});
+
+	it("keeps the dirty candidate reviewable but not publishable when HP changes", async () => {
+		const {state, respec, engine} = fixture();
+		state.setHp(9, 10);
+		engine.syncCleanDraft();
+		respec._state = engine.state;
+		await repair(respec, "skills", ["athletics"]);
+		const candidate = engine.state;
+		respec._draftStatus = e_();
+		respec._btnApply = e_({tag: "button"});
+		respec._btnReview = e_({tag: "button"});
+		respec._btnCancel = e_({tag: "button"});
+		respec._renderDraftStatus(engine.getValidation());
+		expect(respec._btnApply.disabled).toBe(false);
+		state.setCurrentHp(state.getCurrentHp() + 1);
+		respec.refreshLiveStatus();
+		expect(respec._draftStatus.textContent).toContain("The live character changed");
+		expect(respec._btnApply.disabled).toBe(true);
+		expect(respec._btnReview.disabled).toBe(false);
+		expect(respec._btnCancel.disabled).toBe(false);
+		expect(engine.state).toBe(candidate);
+		expect(engine.state.getSkillProficiency("athletics")).toBe(1);
+		state.setCurrentHp(9);
+		respec.refreshLiveStatus();
+		expect(respec._btnApply.disabled).toBe(false);
+		expect(respec._draftStatus.textContent).toContain("1 staged change");
+	});
+
 	it("validates once per render and rechecks a dirty draft when the same evidence changes in place", async () => {
 		const {respec, engine, page} = fixture({freeOrigin: true});
 		await repair(respec, "skills", ["athletics"]);
