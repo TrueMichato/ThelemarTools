@@ -348,6 +348,12 @@ other sources, including nested parents. Resolve site first, then existing
 prerelease, prerelease index, existing brew, brew index. Preserve installed
 before index order. Direct download counts alone never prove a working merge.
 
+Index entries never enter the lazy URL installation batch, so they do not need
+its duplicate-detection fingerprint. `PublicFiles.pBook()` parses a fresh
+body per call; `DataUtil.loadRawJSON()` can return a shared object and still
+requires a copy. Keep merge diagnostics and migrations on a separate copy.
+None of these optimizations replaces public response digest verification.
+
 `js/utils-brew/utils-brew-public-cache.js` owns the base-path-scoped IndexedDB,
 separate from `StorageUtil`. Only immutable, credential-free public response
 text and manifests go there. A compatibility digest covers ordered URLs and
@@ -1042,6 +1048,9 @@ Read the filtered spell list once per `buildManifest`, never across builds.
 Clean issue snapshots compare the full decision contract and ancestry as JSON
 before falling back to the order-insensitive comparison. Do not compare only
 IDs or retain validation across renders: options can change in place.
+`syncAndValidateDraft()` can classify an issue from the contract it just
+captured during a synchronous rebuild. All later renders and Apply compare
+the full detached evidence again, even for an apparently untouched draft.
 Keep the live commit context separate from these issue comparisons.
 `syncCleanDraft()` must not replace a pending mutation or staged edit. A
 different character ID hides the old timeline; a changed context (including

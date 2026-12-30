@@ -200,7 +200,9 @@ class _BrewDocHead {
 		return new this({
 			docIdLocal: CryptUtil.uid(),
 			timeAdded: Date.now(),
-			checksum: CryptUtil.hashFast(JSON.stringify(json)),
+			// Only lazy URL installs deduplicate by this fingerprint. Indexed books
+			// are kept in source order and never enter that batch.
+			checksum: isLocal ? null : CryptUtil.hashFast(JSON.stringify(json)),
 			url: url,
 			filename: filename,
 			isLocal: isLocal,
