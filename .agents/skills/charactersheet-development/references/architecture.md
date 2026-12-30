@@ -678,6 +678,22 @@ Form controls on mobile take a 16px **floor**
 16px, so Safari's one-way auto-zoom is avoided without disabling the page's own
 text-size feature.
 
+**Header and Roll Log.** Page owns `charsheet__header-row--collapsed`. Read it
+on mobile entry as well as on mutations: More can already be open on desktop
+or restored from storage. The secondary row grows to its content. The closed
+Roll History wrapper is inert and clips its translated child locally. Opening
+focuses Close; closing returns focus to `#charsheet-btn-rolllog`. The phone log
+uses the measured tab-bar height (including the safe area), not a fixed footer
+estimate. Only the entry list scrolls.
+
+For phone overflow, compare `document.documentElement.scrollWidth` with
+`clientWidth` and check `visualViewport.pageLeft` and real taps. Chromium can
+pan without changing `scrollX`, then retain magnification after a resize.
+Do not attribute overflow to the furthest offscreen rectangle: the fixed log
+can reflect a too-wide Overview. Check Jumps/Carry, Hit Dice, ability cells,
+section headings and the Bloodied badge after damage. `mobile-sheet-controls.spec.ts`
+exercises these paths and the desktop → phone transition at enlarged text.
+
 #### Design tokens & light mode (Day Mode)
 
 - All colours flow through `--cs-*` design tokens defined in `charactersheet-modern.css`.

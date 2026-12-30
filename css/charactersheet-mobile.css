@@ -293,7 +293,11 @@
 	}
 
 	body.is-charsheet-mobile .charsheet__header-group--tools {
-		flex: 0 0 auto;
+		max-width: 100%;
+	}
+
+	body.is-charsheet-mobile #charsheet-header :is(button, select) {
+		scroll-margin-bottom: calc(var(--cs-tabbar-height) + var(--cs-status-height, 0px));
 	}
 
 	/* Expanded, the folded groups return as a wrapped block rather than a
@@ -323,11 +327,14 @@
 		flex: 1 1 12rem;
 		min-width: 0;
 		max-width: none;
+		height: auto;
+		min-height: 44px;
 	}
 
 	/* The settings toggle is the only way back to the folded controls, so it
 	   must read as a real, thumb-sized target and show its own state. */
-	body.is-charsheet-mobile .charsheet__more-toggle {
+	body.is-charsheet-mobile .charsheet__more-toggle,
+	body.is-charsheet-mobile .charsheet__rolllog-toggle {
 		min-height: 44px;
 		min-width: 44px;
 	}
@@ -869,21 +876,10 @@
 		display: none;
 	}
 
-	/* Secondary row - hidden by default, toggled via JS */
-	.charsheet__header-row--secondary {
-		max-height: 0;
-		padding: 0 0.5rem;
-		opacity: 0;
-		overflow: hidden;
-		border-top: none;
-		transition: max-height 0.3s ease, padding 0.3s ease, opacity 0.2s ease;
-	}
-
-	.charsheet__header-row--secondary.charsheet-mobile--expanded {
-		max-height: 300px;
+	/* The page owns collapse state. Wrapped actions can exceed 300px at large text. */
+	.charsheet__header-row--secondary:not(.charsheet__header-row--collapsed) {
+		max-height: none;
 		padding: 0.5rem;
-		opacity: 1;
-		overflow: visible;
 		border-top: 1px solid var(--cs-border, rgba(255, 255, 255, 0.06));
 	}
 
@@ -958,6 +954,7 @@
 		user-select: none;
 		position: relative;
 		padding-right: 1.5rem;
+		flex-wrap: wrap;
 	}
 
 	/* Collapse chevron indicator */
@@ -1053,7 +1050,8 @@
 	   Ability Scores Grid — Touch Optimized
 	   ==================================================================== */
 	.charsheet__abilities-grid {
-		grid-template-columns: repeat(3, 1fr) !important;
+		/* Keep three columns until the enlarged ability abbreviations need two. */
+		grid-template-columns: repeat(auto-fit, minmax(max(30%, 4.125rem), 1fr)) !important;
 		gap: 0.5rem;
 	}
 
@@ -1064,6 +1062,10 @@
 
 	.charsheet__ability-score {
 		font-size: 1.5rem;
+	}
+
+	.charsheet__core-stats-row > .charsheet__stat-box {
+		min-width: min-content;
 	}
 
 	/* ====================================================================
@@ -1077,6 +1079,45 @@
 		min-width: 80px;
 		min-height: 80px;
 		padding: 0.5rem;
+	}
+
+	.charsheet__physical-stats,
+	.charsheet__physical-stat-item,
+	.charsheet__carry-bar-mini,
+	.charsheet__hitdice-pool {
+		flex-wrap: wrap;
+	}
+
+	.charsheet__physical-stat-group {
+		flex: 1 1 max-content;
+		min-width: 0;
+	}
+
+	.charsheet__physical-stat-item {
+		justify-content: center;
+	}
+
+	.charsheet__physical-stat-label,
+	.charsheet__carry-bar-text {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
+	.charsheet__carry-bar-track {
+		min-width: 2rem;
+	}
+
+	.charsheet__hitdice-box {
+		max-width: 100%;
+	}
+
+	/* Bloodied can appear as soon as damage is applied. Keep its source and
+	   remove control with the condition instead of widening Overview. */
+	.charsheet__conditions-grid .charsheet__condition-badge {
+		max-width: 100%;
+		flex-wrap: wrap;
+		justify-content: center;
+		overflow-wrap: anywhere;
 	}
 
 	/* ====================================================================
@@ -1164,15 +1205,34 @@
 	   Roll Log — Full Width Overlay on Mobile
 	   ==================================================================== */
 	.charsheet__roll-history-wrapper {
-		position: fixed !important;
-		top: 0;
-		left: 0;
-		right: 0;
-		bottom: calc(56px + env(safe-area-inset-bottom, 0px));
-		width: 100% !important;
-		max-width: 100% !important;
-		z-index: var(--cs-z-panel, 1040);
-		border-radius: 0;
+		left: var(--cs-mobile-left, 0px);
+		right: var(--cs-mobile-inset-right, 0px);
+		bottom: calc(var(--cs-mobile-inset-bottom, 0px) + var(--cs-tabbar-height));
+		width: auto;
+		height: auto;
+		z-index: var(--cs-z-banner);
+	}
+
+	.charsheet__roll-history-header {
+		padding-top: max(12px, env(safe-area-inset-top));
+	}
+
+	.charsheet__roll-history-btn {
+		min-width: 44px;
+		min-height: 44px;
+	}
+
+	body.ve-ui-modal__body-active .charsheet__roll-history-wrapper {
+		z-index: var(--cs-z-sticky);
+	}
+
+	.charsheet__concentration-result + .ve-flex-h-right {
+		flex-wrap: wrap;
+		gap: var(--cs-space-sm);
+	}
+
+	.charsheet__concentration-result + .ve-flex-h-right .ve-btn {
+		min-height: 44px;
 	}
 
 	/* ====================================================================
@@ -1836,6 +1896,15 @@
 	.charsheet__respec-toolbar-actions .ve-btn,
 	.charsheet__level-entry-remove {
 		min-height: 44px;
+	}
+
+	.charsheet__respec-toolbar-actions .ve-btn,
+	.charsheet__respec-base-rows .ve-btn {
+		white-space: normal;
+	}
+
+	.charsheet__respec-base-row {
+		flex-wrap: wrap;
 	}
 
 	.charsheet__respec-choice-row {
