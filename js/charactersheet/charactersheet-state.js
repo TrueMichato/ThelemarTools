@@ -56141,6 +56141,27 @@ class CharacterSheetState {
 		return {desiredMax, shortRestRecovery};
 	}
 
+	_getChannelDivinityGrant () {
+		const grants = this._data.features.filter(f => f.name === "Channel Divinity" && !f.isSubclassFeature && !f.subclassShortName && !f.subclassName
+			&& (f.className ? /^(cleric|paladin)$/i.test(f.className) : !f.featureType || f.featureType === "Class"));
+		let linked;
+		for (const feature of grants) {
+			const resource = this._getUnambiguousUseMirror(feature);
+			if (resource === null) continue;
+			if (linked || resource === false || resource.name !== "Channel Divinity") return {};
+			linked = {feature, resource};
+		}
+		if (linked) return linked;
+
+		// Old saves can have a single unlinked pool. Never adopt another grant or
+		// choose between ambiguous mirrors by array order.
+		const legacy = this._data.resources.filter(r => r.name === "Channel Divinity" && !r.featureId && !r.featId
+			&& !r.sourceDecisionKey && !r.grantId && !r.linkedInnateSpellId);
+		if (legacy.length > 1 || grants.length > 1) return {};
+		if (legacy.length && this._data.resources.some(r => r !== legacy[0] && r.id === legacy[0].id)) return {};
+		return {feature: grants[0], resource: legacy[0]};
+	}
+
 	/**
 	 * Re-scale the player-facing "Channel Divinity" pool to the character's current level.
 	 *
@@ -56165,9 +56186,8 @@ class CharacterSheetState {
 		const {desiredMax, shortRestRecovery} = CharacterSheetState._getChannelDivinityRecovery(this._data.classes || []);
 		if (desiredMax <= 0) return;
 
-		let resource = (this._data.resources || []).find(r => r.name === "Channel Divinity");
-		const feature = (resource && this._data.features?.find(f => f.id === resource.featureId))
-			|| this._data.features?.find(f => f.name === "Channel Divinity");
+		const {feature, resource: existing} = this._getChannelDivinityGrant();
+		let resource = existing;
 
 		// CS-BUG-054: the pool is normally minted by `addFeature` parsing a use count out
 		// of the feature's prose ("you can use your Channel Divinity twice"). The 2014
@@ -59780,7 +59800,9 @@ class CharacterSheetState {
 	 * @returns {object|null} Resource object or null
 	 */
 	getResource (name) {
-		return this.getResources().find(r => r.name === name || r.id === name) || null;
+		const resources = this.getResources();
+		if (name === "Channel Divinity") return this._getChannelDivinityGrant().resource || null;
+		return resources.find(r => r.name === name || r.id === name) || null;
 	}
 
 	/**
@@ -59809,12 +59831,15 @@ class CharacterSheetState {
 	} = {}) {
 		const normalizedTypes = [...new Set((damageTypes || []).map(it => `${it}`.toLowerCase()).filter(Boolean))];
 		const resource = this.getResource(resourceName);
-		if (!normalizedTypes.length || !resource || resource.current < resourceCost) return false;
+		if (!normalizedTypes.length || !resource?.id || !Number.isFinite(resource.current)
+			|| !Number.isSafeInteger(resourceCost) || resourceCost < 1 || resource.current < resourceCost) return false;
 		this._data.pendingDamageMaximization = {
 			sourceFeatureId,
 			sourceName,
 			damageTypes: normalizedTypes,
 			resourceName,
+			resourceId: resource.id,
+			resourceFeatureId: resource.featureId ?? null,
 			resourceCost,
 		};
 		return true;
@@ -59824,17 +59849,26 @@ class CharacterSheetState {
 		return this._data.pendingDamageMaximization ? {...this._data.pendingDamageMaximization} : null;
 	}
 
-	canApplyPendingDamageMaximization (damageType) {
+	_getPendingDamageMaximizationResource (damageType) {
 		const pending = this._data.pendingDamageMaximization;
-		if (!pending?.damageTypes?.includes(`${damageType || ""}`.toLowerCase())) return false;
-		const resource = this.getResource(pending.resourceName);
-		return !!resource && resource.current >= pending.resourceCost;
+		if (!pending?.damageTypes?.includes(`${damageType || ""}`.toLowerCase())) return null;
+		const resource = pending.resourceName === "Channel Divinity"
+			? this._getChannelDivinityGrant().resource
+			: this.getResource(pending.resourceName);
+		if (!resource?.id || !Number.isFinite(resource.current) || !Number.isSafeInteger(pending.resourceCost)
+			|| pending.resourceCost < 1 || resource.current < pending.resourceCost) return null;
+		if (pending.resourceId != null && (resource.id !== pending.resourceId || (resource.featureId ?? null) !== pending.resourceFeatureId)) return null;
+		return resource;
+	}
+
+	canApplyPendingDamageMaximization (damageType) {
+		return !!this._getPendingDamageMaximizationResource(damageType);
 	}
 
 	consumePendingDamageMaximization (damageType) {
-		if (!this.canApplyPendingDamageMaximization(damageType)) return false;
-		const pending = this._data.pendingDamageMaximization;
-		if (!this.useResourceCharge(pending.resourceName, pending.resourceCost)) return false;
+		const resource = this._getPendingDamageMaximizationResource(damageType);
+		if (!resource) return false;
+		this.setResourceCurrent(resource.id, resource.current - this._data.pendingDamageMaximization.resourceCost);
 		this._data.pendingDamageMaximization = null;
 		return true;
 	}
@@ -60421,7 +60455,7 @@ class CharacterSheetState {
 					}
 				}
 			}
-			if (pool.name === "Channel Divinity" && pool.featureId) {
+			if (pool.name === "Channel Divinity" && pool.featureId && resource === this._getChannelDivinityGrant().resource) {
 				const {desiredMax, shortRestRecovery} = CharacterSheetState._getChannelDivinityRecovery(this._data.classes);
 				if (desiredMax && (pool.max !== desiredMax || pool.shortRestRecovery !== shortRestRecovery)) {
 					issues.push({code: "grant-needs-reconciliation"});
@@ -80919,6 +80953,10 @@ class CharacterSheetState {
 	 * @returns {object|null} The resource object or null
 	 */
 	_findResource (resources, resourceName, cost = null) {
+		if (resourceName === "Channel Divinity") {
+			const {resource} = this._getChannelDivinityGrant();
+			return resource && cost ? {...resource, cost} : resource || null;
+		}
 		const nameLower = resourceName.toLowerCase();
 		const resource = resources.find(r =>
 			r.name.toLowerCase() === nameLower

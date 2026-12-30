@@ -498,6 +498,13 @@ from a resolved damage type use `getTriggeredDamageEffects(type)` (for example, 
 Cleric's optional Thunderbolt Strike push) so spell, weapon, and combat-action results share
 one effect description.
 
+Channel Divinity uses `_getChannelDivinityGrant()` for scaling, option availability and
+payment. Prefer the exact class-feature mirror; don't pick the first display name.
+New pending rolls record `resourceId` and `resourceFeatureId`; an older name-only
+intent still needs an unambiguous pool. Weapon damage, including a channeled rider,
+finishes a paid roll via Page's `_pFinishResourceAction`. Spell casts and reactions
+already refresh and save in their own transactions.
+
 ### Items
 Magic items can provide bonuses that stack with or override feature calculations. Item bonuses are tracked separately in state and aggregated during AC/save/skill computation.
 

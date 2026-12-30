@@ -739,14 +739,27 @@ describe("Resource mutations update the other rendered surfaces", () => {
 		expect(page._combat.render).not.toHaveBeenCalled();
 	});
 
-	test("arming Destructive Wrath does not pay Channel Divinity until the first eligible damage", async () => {
+	function addTempest (source = "PHB", level = 2) {
 		const state = page._state;
-		state.addClass({name: "Cleric", source: "PHB", level: 2, subclass: {name: "Tempest Domain", shortName: "Tempest", source: "PHB"}});
-		state.addFeature({name: "Channel Divinity", source: "PHB", className: "Cleric", level: 2});
-		state.addFeature({name: "Channel Divinity: Destructive Wrath", source: "PHB", className: "Cleric", description: "When you roll lightning or thunder damage, you can use your Channel Divinity to deal maximum damage, instead of rolling."});
-		const pool = state.getResource("Channel Divinity");
+		const {classFeature, subclassFeature} = JSON.parse(fs.readFileSync("data/class/class-cleric.json", "utf8"));
+		const printing = source === "TGTT" ? "XPHB" : "PHB";
+		const channel = classFeature.find(f => f.name === "Channel Divinity" && f.classSource === printing && f.level === 2);
+		const wrath = subclassFeature.find(f => f.name === "Channel Divinity: Destructive Wrath" && f.classSource === printing);
+		const entries = wrath.entries || subclassFeature.find(f => f.name === wrath._copy.name && f.classSource === wrath._copy.classSource && f.level === wrath._copy.level).entries;
+		const subclass = {name: "Tempest Domain", shortName: "Tempest", source: source === "TGTT" ? "TGTT-2014" : "PHB"};
+		page._classes = [{name: "Cleric", source, subclasses: [subclass]}];
+		state.addClass({name: "Cleric", source, level, subclass});
+		state.addFeature(channel);
+		state.addFeature({...wrath, source: subclass.source, subclassSource: subclass.source, description: entries.join(" ")});
+		const grant = state.getFeature("Channel Divinity");
+		const pool = state.getResources().find(row => row.featureId === grant.id);
 		const feature = state.getFeature("Channel Divinity: Destructive Wrath");
 		state.startCombat();
+		return {state, feature, pool, grant};
+	}
+
+	test("arming Destructive Wrath does not pay Channel Divinity until the first eligible damage", async () => {
+		const {state, feature, pool} = addTempest();
 		await page._combat._useCombatAction(feature);
 		await page._pWithCharacterStorageLock(async () => {});
 		expect(state.getPendingDamageMaximization()?.sourceFeatureId).toBe(feature.id);
@@ -757,6 +770,93 @@ describe("Resource mutations update the other rendered surfaces", () => {
 		expect(state.consumePendingDamageMaximization("lightning")).toBe(true);
 		expect(state.consumePendingDamageMaximization("lightning")).toBe(false);
 		expect(pool.current).toBe(0);
+	});
+
+	test.each([["PHB", 2, 2], ["TGTT", 3, 1]])("%s Tempest spends and recovers the linked pool, not an earlier namesake", async (source, max, restored) => {
+		page._state.addFeature({id: "other", name: "Other grant", source: "TST"});
+		const other = page._state.addResource({name: "Channel Divinity", featureId: "other", max: 5, current: 4, recharge: "long"});
+		const {state, feature, pool, grant} = addTempest(source, 6);
+		const {CharacterSheetSpells} = await import("../../../js/charactersheet/charactersheet-spells.js");
+		const spells = Object.assign(Object.create(CharacterSheetSpells.prototype), {_state: state, _page: {rollDice: () => 1}});
+		const roll = () => spells._rollSpellDamage({
+			damageInflict: ["fire", "lightning", "thunder"],
+			entries: ["{@damage 1d6} fire damage, {@damage 2d8} lightning damage, and {@damage 1d8} thunder damage."],
+		}, 1, 1, null, null, null, {resolveAllRolls: true});
+		expect(other).toMatchObject({max: 5, current: 4});
+		expect(page._getActivatableAbilityForFeature(feature).resource.id).toBe(pool.id);
+		for (let left = max; left > 0; left--) {
+			await page._combat._useCombatAction(feature);
+			expect(pool.current).toBe(left);
+			expect(roll().damageRolls.map(row => [row.damageType, row.total])).toEqual([["fire", 1], ["lightning", 16], ["thunder", 1]]);
+			expect(roll().total).toBe(4);
+			expect([pool.current, grant.uses.current, other.current]).toEqual([left - 1, left - 1, 4]);
+		}
+		expect(page._canUseFeature(feature)).toBe(false);
+		const {rows} = state.getRestRecovery("short");
+		expect(rows.find(row => row.id === pool.id).next).toBe(restored);
+		expect(rows.find(row => row.id === other.id).next).toBe(4);
+		const {CharacterSheetRest} = await import("../../../js/charactersheet/charactersheet-rest.js");
+		const rest = Object.assign(Object.create(CharacterSheetRest.prototype), {_state: state, _page: page});
+		rest._restoreResources("short");
+		expect([pool.current, grant.uses.current, other.current]).toEqual([restored, restored, 4]);
+		rest._restoreResources("long");
+		expect([pool.current, grant.uses.current, other.current]).toEqual([max, max, 5]);
+	});
+
+	test.each(["resource", "grant"])("an armed use cannot move to a replacement %s on reload", async changed => {
+		const {state, feature, pool} = addTempest();
+		await page._combat._useCombatAction(feature);
+		const data = state.toJson();
+		const payment = data.resources.find(row => row.id === pool.id);
+		if (changed === "resource") payment.id = "replacement";
+		else {
+			data.features.find(row => row.id === payment.featureId).id = "new-owner";
+			payment.featureId = "new-owner";
+		}
+		state.loadFromJson(data);
+		const {CharacterSheetSpells} = await import("../../../js/charactersheet/charactersheet-spells.js");
+		const spells = Object.assign(Object.create(CharacterSheetSpells.prototype), {_state: state, _page: {rollDice: () => 1}});
+		expect(spells._rollSpellDamage({damageInflict: ["thunder"], entries: ["{@damage 2d8} thunder damage."]}, 1, 1))
+			.toMatchObject({total: 2, maximized: false});
+		expect(state.getResource(payment.id).current).toBe(1);
+	});
+
+	test("legacy intent waits on an exhausted pool and never guesses between duplicate links", async () => {
+		const {state, feature, pool} = addTempest();
+		await page._combat._useCombatAction(feature);
+		const data = state.toJson();
+		delete data.pendingDamageMaximization.resourceId;
+		delete data.pendingDamageMaximization.resourceFeatureId;
+		state.loadFromJson(data);
+		state.setResourceCurrent(pool.id, 0);
+		expect(state.consumePendingDamageMaximization("lightning")).toBe(false);
+		state.setResourceCurrent(pool.id, 1);
+		expect(state.canApplyPendingDamageMaximization("lightning")).toBe(true);
+		state.addResource({...pool, id: "duplicate"});
+		expect(state.consumePendingDamageMaximization("lightning")).toBe(false);
+		expect(state.getResource(pool.id).current).toBe(1);
+		expect(state.getResource("duplicate").current).toBe(1);
+	});
+
+	test("weapon damage publishes a single maximized roll and saves the debit and cleared intent together", async () => {
+		const {state, feature, pool} = addTempest();
+		state.addAttack({id: "storm", name: "Storm", damage: "2d8", damageType: "lightning", abilityMod: "str", isMelee: true});
+		page.showDiceResult = jest.fn();
+		page.pAnimateDamageDice = jest.fn();
+		page.rollDice = () => 1;
+		await page._combat._useCombatAction(feature);
+		expect(savedState().getPendingDamageMaximization()).toBeTruthy();
+		await page._combat._rollDamage("storm");
+		await page._pWithCharacterStorageLock(async () => {});
+		expect(page.showDiceResult).toHaveBeenCalledWith(expect.objectContaining({roll: 16, subtitle: expect.stringContaining("maximized")}));
+		expect(pool.current).toBe(0);
+		expect(current("charsheet-resources", pool.id)).toBe(0);
+		expect(current("charsheet-combat-resources", pool.id)).toBe(0);
+		expect(roots["charsheet-combat-actions"].querySelector(".charsheet__combat-action-use").disabled).toBe(true);
+		const saved = savedState();
+		expect(saved.getPendingDamageMaximization()).toBeNull();
+		expect(saved.getResource(pool.id).current).toBe(0);
+		expect(StorageUtil.pSet).toHaveBeenCalledTimes(2);
 	});
 
 	test("a feature and its favourite use their mirrored ID, never a namesake, and refresh every control without clearing a pending attack", async () => {

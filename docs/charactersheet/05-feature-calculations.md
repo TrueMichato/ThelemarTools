@@ -822,9 +822,13 @@ divineStrikeDamage: "1d8" | "2d8", // L8/L14 thunder weapon rider
 hasStormborn: true,               // L17; fly speed equals walking speed
 ```
 
-Destructive Wrath uses the shared deferred-damage path: activation arms the effect without
-spending Channel Divinity, and the next eligible lightning or thunder roll consumes the pool
-and maximizes every die. Lightning damage resolution also emits Thunderbolt Strike's optional
+Destructive Wrath arrives at Cleric level 2 for PHB and level 3 for TGTT's
+TGTT-2014 Tempest Domain. Arming it costs no Action or Channel Divinity.
+The next eligible lightning or thunder roll maximizes its dice and spends
+one use from the original class pool, even if another counter has the same
+name. A short rest restores all expended PHB uses but only one TGTT use;
+a long rest restores both editions to their own maximum.
+Lightning damage resolution also emits Thunderbolt Strike's optional
 target-facing forced-movement result. Wrath of the Storm's per-use lightning/thunder choice is
 parsed into the combat action rather than stored as a permanent character choice.
 

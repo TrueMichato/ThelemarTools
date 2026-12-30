@@ -4047,6 +4047,7 @@ class CharacterSheetCombat {
 			attack = stateAttacks.find(a => a.id === attackId);
 		}
 		if (!attack || !attack.damage) return;
+		const owner = this._page?._getResourceActionOwner?.();
 		if (attack.sourceItem?._summonedSpell) {
 			const pending = this._pendingSummonedWeaponThrow;
 			const canFinishThrow = pending?.attackId === attackId
@@ -4137,6 +4138,8 @@ class CharacterSheetCombat {
 			},
 			rollLabel: `${attack.name} damage`,
 		});
+		if (owner && !owner.isCurrent()) return this._page._warnResourceChange();
+		const pendingMaximization = this._state.getPendingDamageMaximization?.();
 		let destructiveWrathApplied = false;
 		const rollTypedDamage = (formula, damageType, crit = isCrit) => {
 			const maximize = !destructiveWrathApplied && this._state.canApplyPendingDamageMaximization?.(damageType);
@@ -4606,7 +4609,8 @@ class CharacterSheetCombat {
 			for (const receipt of committedItemRiderReceipts) this._state.rollbackTurnReceipt(receipt);
 			throw error;
 		}
-		if (committedItemRiderReceipts.length) this._page.saveCharacter?.();
+		const paidMaximization = destructiveWrathApplied || channelSpellMaximized;
+		if (committedItemRiderReceipts.length && !paidMaximization) this._page.saveCharacter?.();
 		if (channelSpell?.committedSpellCastReceipt && channelSpellDamage > 0) {
 			const spellController = this._page._spells;
 			const evidence = spellController?._getCommittedSpellDamageEvidence({
@@ -4659,7 +4663,7 @@ class CharacterSheetCombat {
 					this._state.getItems?.().find(i => i.id === ammoForDamage.id),
 				) ?? 0;
 				if (remaining <= 0) this._state.setSelectedAmmoId?.(weaponId, null);
-				this._page?.saveCharacter?.();
+				if (!paidMaximization) this._page?.saveCharacter?.();
 				this._page?._inventory?.render?.();
 				this.renderCombatQuiver?.();
 				// Re-render the attack rows so the per-weapon ammo selector reflects the
@@ -4667,6 +4671,10 @@ class CharacterSheetCombat {
 				// Without this the <select> keeps a stale count until a full page refresh.
 				this.renderAttacks?.();
 			}
+		}
+		if (paidMaximization) {
+			if (owner) await this._page._pFinishResourceAction(owner, `${pendingMaximization.sourceName} · ${pendingMaximization.resourceCost} ${pendingMaximization.resourceName} spent`);
+			else await this._page.saveCharacter?.();
 		}
 		await this._pOfferEfaLightningLauncherGlimmerAfterDamage(attack, {rollFollowup: damageRollFollowup});
 	}
