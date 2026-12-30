@@ -17,6 +17,8 @@ class CharacterSheetRespec {
 		this._legacyBadge = null;
 		this._container = null;
 		this._draftStatus = null;
+		this._draftSummary = "";
+		this._showingStaleDraft = false;
 		this._btnUndo = null;
 		this._btnCancel = null;
 		this._btnReview = null;
@@ -128,11 +130,12 @@ class CharacterSheetRespec {
 		const spellDetail = spellAttention > 1 ? ` (${spellAttention} spell choices grouped)` : "";
 		const remaining = validation.carriedForwardIssues.length;
 		const blockers = validation.blockingErrors.length;
-		this._draftStatus.textContent = attention
+		this._draftSummary = attention
 			? `${blockers ? `${blockers} blocking repair item${blockers === 1 ? "" : "s"}` : "Changes may be applied"}${remaining ? ` · ${remaining} unchanged issue${remaining === 1 ? "" : "s"} will remain` : ""}${spellDetail}${changeCount ? ` · ${changeCount} staged change${changeCount === 1 ? "" : "s"}` : ""}`
 			: `${changeCount} staged change${changeCount === 1 ? "" : "s"} · Ready to apply`;
+		this._showingStaleDraft = false;
+		this._draftStatus.textContent = this._draftSummary;
 		this._draftStatus.classList.toggle("charsheet__respec-draft-status--invalid", attention > 0);
-		if (this._engine.undoUnavailableReason) this._draftStatus.textContent += ` · ${this._engine.undoUnavailableReason}`;
 		if (this._container) this._renderChangeReview();
 		this._updateDraftButtons(validation);
 	}
@@ -158,15 +161,35 @@ class CharacterSheetRespec {
 	_updateDraftButtons (validation) {
 		this._container?.setAttribute("aria-busy", String(this._isSubmitting));
 		const blocked = this._isSubmitting || this._engine.isOtherCharacterDraft;
-		const stale = !blocked && this._engine.isDraftStale;
-		if (stale && this._draftStatus) {
-			this._draftStatus.classList.add("charsheet__respec-draft-status--invalid");
-			this._draftStatus.textContent = "The live character changed. Review your staged choices, then choose Cancel Draft to start again with the current character.";
-		}
-		if (this._btnApply) this._btnApply.disabled = blocked || stale || !!this._reviewError || !this._engine.isDirty || !validation?.canApply;
+		if (this._btnApply) this._btnApply.disabled = blocked || !!this._reviewError || !this._engine.isDirty || !validation?.canApply;
 		if (this._btnCancel) this._btnCancel.disabled = this._isSubmitting || !this._engine.isDirty;
 		if (this._btnReview) this._btnReview.disabled = blocked || (!this._engine.isDirty && !validation?.errors.length);
-		if (this._btnUndo) this._btnUndo.disabled = blocked || !this._engine.canUndo;
+		if (blocked) {
+			if (this._btnUndo) this._btnUndo.disabled = true;
+		} else this.refreshLiveStatus();
+	}
+
+	// HP edits and tab switches need the live guard, not a new candidate or timeline.
+	refreshLiveStatus () {
+		if (!this._engine || this._isSubmitting || this._engine.isOtherCharacterDraft) return;
+		const {canUndo, reason} = this._engine.getUndoStatus();
+		if (this._btnUndo) this._btnUndo.disabled = !canUndo;
+		if (this._engine.isDraftStale) {
+			if (this._btnApply) this._btnApply.disabled = true;
+			if (!this._draftStatus || this._showingStaleDraft) return;
+			this._showingStaleDraft = true;
+			this._draftStatus.classList.add("charsheet__respec-draft-status--invalid");
+			this._draftStatus.textContent = "The live character changed. Review your staged choices, then choose Cancel Draft to start again with the current character.";
+			return;
+		}
+		if (!this._draftStatus) return;
+		if (this._showingStaleDraft) {
+			// The live edit was reversed. Recheck the draft before enabling Apply again.
+			this._renderDraftStatus(this._engine.getValidation());
+			return;
+		}
+		const status = reason ? `${this._draftSummary} · ${reason}` : this._draftSummary;
+		if (this._draftStatus.textContent !== status) this._draftStatus.textContent = status;
 	}
 
 	async _onCancelDraft () {

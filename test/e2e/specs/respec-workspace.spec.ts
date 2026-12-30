@@ -567,6 +567,31 @@ test.describe("Respec workspace", () => {
 		await charSheet.expectRespecToolbarFitsViewport();
 	});
 
+	test("a live HP edit disables Undo Apply before returning to Respec and survives reload", async ({page}) => {
+		const charSheet = new CharacterSheetPage(page);
+		await charSheet.goto();
+		await charSheet.prepareLevelFeatSkillRespecFixture();
+		await charSheet.openRespec();
+		await charSheet.stageLevel4SkillExpert("Stealth", "Stealth");
+		await charSheet.closeRespecLevelEditor();
+		await charSheet.applyRespecDraft();
+		const applied = await charSheet.getRespecUndoStatus();
+		expect(applied).toMatchObject({canUndo: true, disabled: false, reason: null, savedHp: applied.hp});
+		expect(applied.hp).toBeGreaterThan(1);
+
+		const hp = applied.hp - 1;
+		await charSheet.setCurrentHp(hp);
+		const stale = await charSheet.getRespecUndoStatus();
+		expect(stale).toMatchObject({canUndo: false, disabled: true, hp});
+		expect(stale.reason).toContain("Undo would overwrite newer changes");
+		expect(stale.status).toBe(`${applied.status} · ${stale.reason}`);
+		await charSheet.openRespec();
+		await expect.poll(() => charSheet.getRespecUndoStatus()).toEqual({...stale, savedHp: hp});
+		await charSheet.reloadCharacterSheet();
+		expect(await charSheet.getCurrentHp()).toBe(hp);
+		expect((await charSheet.getLevelFeatSkillRespecSnapshot()).live.skills.stealth.level).toBe(2);
+	});
+
 	test("replaces a level-owned feat's dependent skill and expertise without leaking the old grant", async ({page}) => {
 		test.slow();
 		const charSheet = new CharacterSheetPage(page);

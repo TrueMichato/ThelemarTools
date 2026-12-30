@@ -781,6 +781,10 @@ pre-existing sparse-history array entry.
   Damage, spending, edits, switching or reloading invalidate it. A new draft
   hides Undo; discarding the draft can reveal the previous safe Undo again.
   A failed write does not consume it. There is no persisted Undo history.
+  The HP display and returning to Respec refresh the toolbar immediately:
+  an unsafe **Undo Apply** is disabled and its reason appears beside any
+  remaining issues. A stale staged draft stays available for Review or
+  Cancel, not Apply. These checks don't rebuild the timeline or rebase edits.
 
 If the sheet cannot verify the saved copy, or detects conflicting edits,
 export any unsaved live changes and reload before continuing. Autosave and

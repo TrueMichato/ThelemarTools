@@ -30,10 +30,16 @@ class CharacterSheetRespecEngine {
 	get isOtherCharacterDraft () { return this.isDraftActive && this._originalSnapshot.id !== this._liveState.getId(); }
 	get isDraftStale () { return this.isDirty && !this._draftContext.isCurrent(); }
 	get canUndo () { return !this._isDirty && !!this._undoSnapshot?.after.isCurrent(); }
-	get undoUnavailableReason () {
-		return this._undoSnapshot && !this._isDirty && !this.canUndo
-			? "The character changed after Respec. Undo would overwrite newer changes."
-			: null;
+	get undoUnavailableReason () { return this.getUndoStatus().reason; }
+
+	getUndoStatus () {
+		const canUndo = this.canUndo;
+		return {
+			canUndo,
+			reason: this._undoSnapshot && !this._isDirty && !canUndo
+				? "The character changed after Respec. Undo would overwrite newer changes."
+				: null,
+		};
 	}
 
 	getStartingAbilityDistribution () {
