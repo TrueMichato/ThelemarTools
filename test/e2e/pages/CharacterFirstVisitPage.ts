@@ -18,6 +18,9 @@ export class CharacterFirstVisitPage {
 	}
 
 	get start () { return this.page.locator(".charsheet-mobile__first-run"); }
+	get header () { return this.page.locator("#charsheet-header"); }
+	get headerMore () { return this.header.getByRole("button", {name: "More", exact: true}); }
+	get secondary () { return this.page.locator("#charsheet-header-secondary"); }
 	get create () { return this.start.getByRole("button", {name: "Create character", exact: true}); }
 	get file () { return this.start.getByRole("button", {name: "Import file"}); }
 	get blank () { return this.start.getByRole("button", {name: "Start with a blank sheet"}); }
@@ -43,7 +46,7 @@ export class CharacterFirstVisitPage {
 		return this.library.locator(`li[data-character-id="${id}"]`).getByRole("button", {name: new RegExp(`^${label} `)});
 	}
 
-	async seedLibrary (textSize = 100) {
+	async seedLibrary (textSize = 100, {openFirst = true} = {}) {
 		const name = `Rowan ${"Windwalker".repeat(12)}`;
 		const rows = ["Fighter", "Wizard"].map((cls, index) => ({
 			id: `hero-${index}`, name, classes: [{name: cls, source: "PHB", level: index + 1}],
@@ -54,8 +57,10 @@ export class CharacterFirstVisitPage {
 			await storage.pSet("charsheet-characters", rows);
 			localStorage.setItem("charsheet-text-size", String(textSize));
 		}, {rows, textSize});
-		await this.visit("?id=hero-0");
-		await expect(this.selector).toHaveValue("hero-0");
+		if (openFirst) {
+			await this.visit("?id=hero-0");
+			await expect(this.selector).toHaveValue("hero-0");
+		}
 		return rows;
 	}
 
@@ -113,11 +118,8 @@ export class CharacterFirstVisitPage {
 	}
 
 	async openSettings () {
-		const secondary = this.page.locator("#charsheet-header-secondary");
-		if (await secondary.evaluate(el => el.classList.contains("charsheet__header-row--collapsed"))) {
-			await this.page.locator("#charsheet-btn-more").click();
-		}
-		await expect(secondary).toHaveCSS("opacity", "1");
+		if (await this.headerMore.getAttribute("aria-expanded") === "false") await this.headerMore.click();
+		await expect(this.secondary).toHaveCSS("opacity", "1");
 		await this.page.locator("#charsheet-btn-settings").click();
 		await expect(this.settings).toBeVisible();
 	}
@@ -162,6 +164,46 @@ export class CharacterFirstVisitPage {
 			expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
 		}
 		expect(await this.page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(this.page.viewportSize()!.width);
+	}
+
+	// macOS WebKit uses Option+Tab for full keyboard access, including buttons.
+	get tabKey () {
+		return process.platform === "darwin" && this.page.context().browser()?.browserType().name() === "webkit" ? "Alt+Tab" : "Tab";
+	}
+
+	async expectDesktopStartOrder ({hasResume = false} = {}) {
+		await expect(this.start.getByRole("heading", {name: "Start your character"})).toBeVisible();
+		await expect(this.start.getByText(/guided builder/)).toBeVisible();
+		await expect(this.tabs).toBeVisible();
+		await expect(this.name).toBeVisible();
+
+		// Site navigation and optional notices can change the number of stops before the Sheet.
+		for (let i = 0; i < 50; i++) {
+			await this.page.keyboard.press(this.tabKey);
+			if (await this.header.locator(":focus").count()) break;
+		}
+		const stops = [
+			...(hasResume ? [this.resume] : []),
+			this.create, this.file, this.blank, this.reopen, this.selector, this.characters,
+			...["New character", "Duplicate character", "Delete character"].map(name => this.header.getByRole("button", {name, exact: true})),
+			this.header.locator(".charsheet__xp-edit-toggle"),
+			...["levelup", "multiclass", "quickbuild"].map(id => this.header.locator(`#charsheet-btn-${id}`)),
+		];
+		for (const stop of stops) {
+			await expect(stop).toBeFocused();
+			await this.page.keyboard.press(this.tabKey);
+		}
+	}
+
+	async expectStartFit () {
+		await expect.poll(() => this.start.evaluate(start => {
+			const bounds = start.getBoundingClientRect();
+			return [start, ...start.querySelectorAll("h2, p, button, small, label, a")].filter(el => {
+				const box = el.getBoundingClientRect();
+				return box.width && (box.left < Math.max(0, bounds.left) - 1 || box.right > Math.min(innerWidth, bounds.right) + 1
+					|| el.scrollWidth > el.clientWidth + 1);
+			}).map(el => el.outerHTML);
+		})).toEqual([]);
 	}
 
 	async editName (name: string) {

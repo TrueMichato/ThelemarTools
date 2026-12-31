@@ -124,6 +124,25 @@
 	<div class="ve-flex-col w-100">
 		<!-- Character Selection Bar -->
 		<div class="ve-flex-col w-100 charsheet__main-header" id="charsheet-header">
+			<section class="charsheet-mobile__first-run" id="charsheet-first-run" aria-labelledby="charsheet-start-title" hidden>
+				<h2 id="charsheet-start-title">Start your character</h2>
+				<p>Follow the guided builder or import a character JSON file.</p>
+				<div class="charsheet-mobile__first-run-actions">
+					<div class="charsheet__start-resume">
+						<button type="button" class="ve-btn ve-btn-primary" data-mobile-first-run-action="resume" aria-describedby="charsheet-resume-source" hidden></button>
+						<small id="charsheet-resume-source" hidden>This browser</small>
+					</div>
+					<button type="button" class="ve-btn ve-btn-primary" data-mobile-first-run-action="create" title="Open the guided builder">Create character</button>
+					<button type="button" class="ve-btn ve-btn-default" data-mobile-first-run-action="import">Import file</button>
+					<button type="button" class="ve-btn ve-btn-link" data-mobile-first-run-action="blank">Start with a blank sheet</button>
+					<label class="charsheet__reopen-last">
+						<input type="checkbox" id="charsheet-reopen-last">
+						Reopen my last character
+					</label>
+					<a class="ve-btn ve-btn-default" id="charsheet-retry-open" target="_blank" rel="noopener" hidden>Retry in new tab</a>
+				</div>
+			</section>
+
 			<div class="charsheet__header-row charsheet__header-row--primary">
 				<div class="charsheet__header-group charsheet__header-group--character">
 					<span class="charsheet__header-group-icon">👤</span>
@@ -132,9 +151,9 @@
 					</select>
 					<button type="button" class="ve-btn ve-btn-default charsheet__library-trigger" id="charsheet-btn-characters" aria-haspopup="dialog">Characters</button>
 					<div class="charsheet__header-btn-group">
-						<button class="charsheet__icon-btn charsheet__icon-btn--primary" id="charsheet-btn-new" title="Create New Character (right-click for random)">➕</button>
-						<button class="charsheet__icon-btn" id="charsheet-btn-duplicate" title="Duplicate Character">📋</button>
-						<button class="charsheet__icon-btn charsheet__icon-btn--danger" id="charsheet-btn-delete" title="Delete Character (right-click for bulk delete)">🗑️</button>
+						<button class="charsheet__icon-btn charsheet__icon-btn--primary" id="charsheet-btn-new" aria-label="New character" title="Create New Character (right-click for random)">➕</button>
+						<button class="charsheet__icon-btn" id="charsheet-btn-duplicate" aria-label="Duplicate character" title="Duplicate Character">📋</button>
+						<button class="charsheet__icon-btn charsheet__icon-btn--danger" id="charsheet-btn-delete" aria-label="Delete character" title="Delete Character (right-click for bulk delete)">🗑️</button>
 					</div>
 				</div>
 
@@ -174,23 +193,6 @@
 					</button>
 				</div>
 
-				<section class="charsheet-mobile__first-run" id="charsheet-first-run" aria-label="Start your character" hidden>
-					<h2>Start your character</h2>
-					<p>Follow the guided builder or import a character JSON file.</p>
-					<div class="charsheet-mobile__first-run-actions">
-						<button type="button" class="ve-btn ve-btn-primary" data-mobile-first-run-action="resume" aria-describedby="charsheet-resume-source" hidden></button>
-						<small id="charsheet-resume-source" hidden>This browser</small>
-						<button type="button" class="ve-btn ve-btn-primary" data-mobile-first-run-action="create" title="Open the guided builder">Create character</button>
-						<button type="button" class="ve-btn ve-btn-default" data-mobile-first-run-action="import">Import file</button>
-						<button type="button" class="ve-btn ve-btn-link" data-mobile-first-run-action="blank">Start with a blank sheet</button>
-						<label class="charsheet__reopen-last">
-							<input type="checkbox" id="charsheet-reopen-last">
-							Reopen my last character
-						</label>
-						<a class="ve-btn ve-btn-default" id="charsheet-retry-open" target="_blank" rel="noopener" hidden>Retry in new tab</a>
-					</div>
-				</section>
-
 				<div class="charsheet__header-group charsheet__header-group--tools">
 					<span class="charsheet__save-indicator charsheet__save-indicator--draft" id="charsheet-save-indicator" role="status">Not saved yet</span>
 					<span class="charsheet__tool-separator"></span>
@@ -205,7 +207,7 @@
 					</button>
 					<button class="charsheet__tool-btn charsheet__tool-btn--note" id="charsheet-add-sticky-note" title="Add a Sticky Note">📌 Note</button>
 					<span class="charsheet__tool-separator"></span>
-					<button class="charsheet__more-toggle" id="charsheet-btn-more" title="Toggle settings panel">
+					<button class="charsheet__more-toggle" id="charsheet-btn-more" aria-label="More" aria-controls="charsheet-header-secondary" aria-expanded="false" title="Toggle settings panel">
 						<span class="charsheet__more-toggle-icon">🔧</span>
 						<span class="charsheet__more-toggle-text">More</span>
 					</button>

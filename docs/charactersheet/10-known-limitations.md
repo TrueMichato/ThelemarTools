@@ -865,13 +865,15 @@ without maintaining a second character sheet or removing capabilities.
 - **First visit.** A plain visit [reopens the last character used in this
   browser](04-state-management.md#character-drafts-roster-persistence-and-deletion)
   by default. Turn off **Reopen my last character** in **Characters**, on the start screen or in
-  **More → Settings**. An untouched startup draft shows **Not saved yet** and
-  offers **Create character** (guided builder), **Import file**, and **Start
-  with a blank sheet** (Overview). **Resume** opens the most recently saved
-  character in this browser, even at level zero. Use the quick selector or
-  search by name or class in **Characters** for other saves. Phones hide the empty sheet until you choose; desktop keeps it
-  editable. Cancelling import leaves the draft and choices intact. A failed
-  save keeps the edited sheet open and shows **Save failed**.
+  **More → Settings**. On an untouched, editable draft, **Start your character**
+  comes before the management and level-up controls. **Resume** leads when
+  this browser has a save, even at level zero. **Create character** opens
+  the guided builder and leads when there are no saves. **Import file** accepts a character JSON file;
+  cancelling returns you to that button and the same draft. **Start with a
+  blank sheet** takes you to the name field. Use **Characters** to compare
+  same-named saves by class, time or ID. Phones hide the empty sheet until you
+  choose. On desktop you can type directly into the full sheet below instead.
+  A failed save keeps the edited sheet open and shows **Save failed**.
 - **The fifth primary destination is capability-aware.** Spells, Powers, or
   Abilities fills the capability slot according to live tab availability.
   Every other available authored destination remains in More, and More rebuilds

@@ -338,7 +338,7 @@ class CharacterSheetPage {
 		this._updateTabVisibility();
 		if (!hasManualIntent) {
 			this._restoreActiveTab();
-			if (this._draftCharacter) this._initFirstRun({retryId, rosterLoaded});
+			if (this._draftCharacter && this._editing.token()) this._initFirstRun({retryId, rosterLoaded});
 		}
 
 		// Apply background theme (will use default if no character loaded)
@@ -18096,43 +18096,22 @@ class CharacterSheetPage {
 		this._renderInspiration();
 	}
 
-	_toggleSecondaryHeader (opts = {}) {
-		const {force} = /** @type {*} */ (opts);
+	_toggleSecondaryHeader ({force = null, isRestore = false} = {}) {
 		const secondaryRow = document.getElementById("charsheet-header-secondary");
 		const btn = document.getElementById("charsheet-btn-more");
 		if (!secondaryRow || !btn) return;
 
-		const shouldCollapse = force != null ? force : !secondaryRow.classList.contains("charsheet__header-row--collapsed");
-
-		if (shouldCollapse) {
-			// Close any open dropdowns before collapsing
-			this._closeAllHeaderDropdowns();
-			secondaryRow.classList.add("charsheet__header-row--collapsed");
-			btn.classList.remove("active");
-		} else {
-			secondaryRow.classList.remove("charsheet__header-row--collapsed");
-			btn.classList.add("active");
-		}
-
-		StorageUtil.pSet("charsheet-secondary-header-collapsed", shouldCollapse);
+		const shouldCollapse = force ?? !secondaryRow.classList.contains("charsheet__header-row--collapsed");
+		if (shouldCollapse && !isRestore) this._closeAllHeaderDropdowns();
+		secondaryRow.classList.toggle("charsheet__header-row--collapsed", shouldCollapse);
+		btn.classList.toggle("active", !shouldCollapse);
+		btn.setAttribute("aria-expanded", String(!shouldCollapse));
+		if (!isRestore) StorageUtil.pSet("charsheet-secondary-header-collapsed", shouldCollapse);
 	}
 
-	_initSecondaryHeader () {
-		const secondaryRow = document.getElementById("charsheet-header-secondary");
-		const btn = document.getElementById("charsheet-btn-more");
-		if (!secondaryRow || !btn) return;
-
-		StorageUtil.pGet("charsheet-secondary-header-collapsed").then(isCollapsed => {
-			// Default to collapsed (settings/customization tools live behind "More")
-			// unless the user has explicitly expanded it before.
-			if (isCollapsed !== false) {
-				secondaryRow.classList.add("charsheet__header-row--collapsed");
-				btn.classList.remove("active");
-			} else {
-				secondaryRow.classList.remove("charsheet__header-row--collapsed");
-				btn.classList.add("active");
-			}
-		});
+	async _initSecondaryHeader () {
+		const isCollapsed = await StorageUtil.pGet("charsheet-secondary-header-collapsed");
+		this._toggleSecondaryHeader({force: isCollapsed !== false, isRestore: true});
 	}
 
 	_closeAllHeaderDropdowns () {
