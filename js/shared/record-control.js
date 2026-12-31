@@ -2,6 +2,7 @@
 // but never an editor of another character or journey. Neither lock contains game data.
 const RESTORE_GATE = "thelemar.recordEditors"; // VeCt.STORAGE_RECORD_EDITORS (classic script)
 const REQUEST_MS = 30000;
+const DISCOVERY_MS = 1000;
 const UNAVAILABLE = "Editing needs Web Locks and browser storage. Use HTTPS in a supported browser, enable storage, then retry.";
 const RESTORING = "A site restore is in progress. Retry after it finishes.";
 const UNFINISHED = "Finish or cancel pending edits and resolve any save errors in the editing tab first.";
@@ -174,6 +175,7 @@ export function createRecordControl ({kind, id, onChange, pLoad, pConfirm, hasPe
 		if (!request) return;
 		request.reason = reason;
 		request.controller.abort();
+		request.identify(null);
 		request.answer(null);
 		post("cancel", {requestId: request.id});
 	};
@@ -182,7 +184,8 @@ export function createRecordControl ({kind, id, onChange, pLoad, pConfirm, hasPe
 		seen.add(event.nonce);
 		if (seen.size > 32) seen.delete(seen.values().next().value);
 		if (event.type === "saved") return void refresh();
-		if (event.type === "request" && typeof event.requestId === "string" && Number.isFinite(event.expires)) return void consider(event);
+		if (event.type === "identify" && grant) return post("present", {to: event.from, requestId: event.requestId, owner: grant.id});
+		if (event.type === "request" && event.owner === grant?.id && typeof event.requestId === "string" && Number.isFinite(event.expires)) return void consider(event);
 		if (prompt && prompt.requestId === event.requestId && prompt.from === event.from) {
 			if (event.type === "cancel") {
 				const approved = prompt.approved;
@@ -196,6 +199,8 @@ export function createRecordControl ({kind, id, onChange, pLoad, pConfirm, hasPe
 			}
 		}
 		if (!request || event.requestId !== request.id) return;
+		if (event.type === "present") return request.identify(event);
+		if (request.owner !== event.from) return;
 		if (event.type === "approved") request.answer(event.from);
 		if (event.type === "busy") cancel(UNFINISHED);
 		if (event.type === "declined") cancel("The other tab kept editing.");
@@ -206,10 +211,23 @@ export function createRecordControl ({kind, id, onChange, pLoad, pConfirm, hasPe
 		try { notice = JSON.parse(event.newValue); } catch { return; }
 		receive(notice);
 	};
+	// A closed WebKit tab can briefly retain its lock. Discover the live holder first;
+	// an unanswered *consent request* must never be treated as permission to take over.
+	const askOwner = async pending => {
+		const timer = win.setTimeout(() => pending.identify(null), DISCOVERY_MS);
+		post("identify", {requestId: pending.id});
+		const editor = await pending.presence;
+		win.clearTimeout(timer);
+		if (!editor || pending.controller.signal.aborted) return null;
+		pending.owner = editor.from;
+		post("request", {to: editor.from, owner: editor.owner, requestId: pending.id, expires: Date.now() + REQUEST_MS});
+		return pending.response;
+	};
 	const claim = async takeover => {
 		reading?.controller.abort();
 		if (takeover) {
 			const pending = request = {id: `${tab}:${++sequence}`, controller: new AbortController()};
+			pending.presence = new Promise(resolve => pending.identify = resolve);
 			pending.response = new Promise(resolve => pending.answer = resolve);
 			pending.timer = win.setTimeout(() => cancel(NO_REPLY), REQUEST_MS);
 		}
@@ -231,12 +249,14 @@ export function createRecordControl ({kind, id, onChange, pLoad, pConfirm, hasPe
 					// A waiting viewer must not keep restore blocked if the editor closes.
 					gate();
 					gate = null;
-					post("request", {requestId: request.id, expires: Date.now() + REQUEST_MS});
-					const owner = await request.response;
-					if (owner && active && !request.controller.signal.aborted) {
+					const owner = await askOwner(request);
+					if (active && !request.controller.signal.aborted) {
 						gate = await hold(locks, RESTORE_GATE, {mode: "shared", ifAvailable: true});
 						if (!gate) cancel(RESTORING);
-						else if (active && !request.controller.signal.aborted) {
+						else if (!owner) {
+							unlock = await hold(locks, name, {mode: "exclusive", ifAvailable: true});
+							if (!unlock) cancel(NO_REPLY);
+						} else if (active && !request.controller.signal.aborted) {
 							unlock = await hold(locks, name, {mode: "exclusive", signal: request.controller.signal},
 								() => post("queued", {to: owner, requestId: request.id}));
 						}
@@ -252,7 +272,7 @@ export function createRecordControl ({kind, id, onChange, pLoad, pConfirm, hasPe
 			}
 		} finally {
 			if (request) win.clearTimeout(request.timer);
-			if (active && unlock && !request?.controller.signal.aborted) grant = {unlock, gate, controller: new AbortController()};
+			if (active && unlock && !request?.controller.signal.aborted) grant = {id: `${tab}:${++sequence}`, unlock, gate, controller: new AbortController()};
 			else { unlock?.(); gate?.(); }
 			request = null;
 		}

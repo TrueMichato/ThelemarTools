@@ -156,6 +156,26 @@ describe("per-record editing over the storage-event fallback", () => {
 		await locks.request("thelemar.recordEditors", {ifAvailable: true}, lock => expect(lock).toBeNull());
 	});
 
+	it("rechecks a closing tab's lock before asking an editor that is no longer there", async () => {
+		const ready = Promise.withResolvers();
+		const closing = Promise.withResolvers();
+		const closed = locks.request(getRecordLockName("sheet", "rowan"), () => {
+			ready.resolve();
+			return closing.promise;
+		});
+		await ready.promise;
+		const {control, win} = tabs.open();
+		await control.start();
+		expect(control.phase).toBe("viewer");
+		// WebKit can finish closing a page before it drops the old tab's grant.
+		win.localStorage.setItem = () => closing.resolve();
+		const claim = control.takeOver();
+		await closed;
+		await claim;
+		expect(control.phase).toBe("editor");
+		expect(control.getEditToken()).not.toBeNull();
+	});
+
 	it("coalesces overlapping refreshes and falls back to focus without ever refreshing an editor", async () => {
 		const started = Promise.withResolvers();
 		const finish = Promise.withResolvers();
