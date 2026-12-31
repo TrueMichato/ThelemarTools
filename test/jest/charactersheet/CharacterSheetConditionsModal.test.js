@@ -97,7 +97,7 @@ describe("real condition picker callbacks", () => {
 		if (id === "charsheet-combat-add-condition") page._combat = new CharacterSheetCombat(page);
 		else {
 			page._editing = {init: jest.fn()};
-			for (const method of ["_initThemePicker", "_initTextSizePicker", "_initFontPicker", "_initDicePicker", "_initPortraitHandlers"]) page[method] = jest.fn();
+			for (const method of ["_initThemePicker", "_initTextSizePicker", "_initFontPicker", "_initDicePicker", "_initSecondaryHeader", "_initPortraitHandlers"]) page[method] = jest.fn();
 			page._initEventListeners();
 		}
 		unrelatedListeners.mockRestore();
