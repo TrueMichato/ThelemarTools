@@ -304,7 +304,7 @@ class CharacterSheetSpawner {
 		prompts.install();
 		try {
 			if (!await this._page._pSaveBeforeLeavingCharacter()) throw new Error("The previous character could not be saved; spawning was stopped");
-			this._page._createNewCharacter({isTemporary: true});
+			if (!await this._page._pCreateNewCharacter({isTemporary: true})) throw new Error("Could not start a new editing session.");
 			const characterId = this._page._currentCharacterId;
 			const loadGeneration = this._page._characterLoadGeneration;
 			const isCurrent = () => this._page._isCharacterTransactionCurrent({characterId, loadGeneration});

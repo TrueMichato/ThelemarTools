@@ -109,6 +109,7 @@ class CharacterSheetSimulacrumCast {
 		this.spells = spells;
 		this.page = spells._page;
 		this.context = {
+			signal: this.page._editing?.token(),
 			state: spells._state,
 			data: spells._state._data,
 			generation: this.page._characterLoadGeneration,
@@ -121,7 +122,8 @@ class CharacterSheetSimulacrumCast {
 
 	assertCurrent () {
 		const {state, data, generation, characterId} = this.context;
-		if (this.spells._state !== state || this.page.getState() !== state || state._data !== data
+		if ((this.page._editing && (!this.context.signal || this.context.signal !== this.page._editing.token()))
+			|| this.spells._state !== state || this.page.getState() !== state || state._data !== data
 			|| this.page._characterLoadGeneration !== generation || this.page._currentCharacterId !== characterId) {
 			throw new Error("The selected character changed. Simulacrum was not completed; reopen the original character before retrying.");
 		}

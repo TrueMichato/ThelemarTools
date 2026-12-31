@@ -462,6 +462,40 @@ body.is-charsheet-page .ve-ui-modal__scroller > .ve-flex.ve-w-100.ve-mb-1 {
 	outline: none;
 }
 
+.charsheet__control-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	font-size: max(14px, var(--cs-text-sm));
+}
+
+#charsheet-control {
+	padding: 0.25rem 0.875rem;
+}
+
+#charsheet-control-status,
+.charsheet__control-request {
+	overflow-wrap: anywhere;
+}
+
+.charsheet__control-actions button {
+	min-height: 44px;
+	max-width: 100%;
+	white-space: normal;
+}
+
+.charsheet__control-actions button:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 2px;
+}
+
+.charsheet__control-actions button[hidden],
+.charsheet-page:not([data-cs-role="editor"]) #charsheet-save-indicator,
+body:has(.charsheet-page:not([data-cs-role="editor"])) .charsheet-mobile__fab {
+	display: none !important;
+}
+
 .charsheet__library-trigger {
 	flex: 0 0 auto;
 	border-radius: var(--cs-radius-sm);

@@ -1,5 +1,6 @@
 import {jest} from "@jest/globals";
 import "./setup.js";
+import {grantSheetEditor} from "./sheetControlFixture.js";
 import "../../../js/charactersheet/charactersheet-state.js";
 
 const CharacterSheetState = globalThis.CharacterSheetState;
@@ -63,6 +64,7 @@ function createMockController (characters = []) {
 	const controller = new CharacterSheetPage();
 	controller._state = new CharacterSheetState();
 	controller._currentCharacterId = characters[0]?.id || null;
+	grantSheetEditor(controller);
 	controller._selCharacter = {value: "", innerHTML: "", insertAdjacentHTML: jest.fn()};
 	controller._renderCharacter = jest.fn();
 	jest.spyOn(controller, "_createNewCharacter");
@@ -180,6 +182,7 @@ describe("CharacterSheetManageCharacters", () => {
 			];
 			const {controller, storedCharacters, device} = createMockController(chars);
 			controller._currentCharacterId = "c3"; // Not among deleted
+			grantSheetEditor(controller);
 			device.set("charsheet-last-character-id", "b2");
 
 			// Select 2 characters (under threshold for type-to-confirm)
@@ -218,6 +221,7 @@ describe("CharacterSheetManageCharacters", () => {
 			];
 			const {controller, storedCharacters} = createMockController(chars);
 			controller._currentCharacterId = "d4";
+			grantSheetEditor(controller);
 
 			// Select 3 characters (reaches type-to-confirm threshold)
 			globalThis.InputUiUtil.pGetUserMultipleChoice.mockResolvedValue([chars[0], chars[1], chars[2]]);
@@ -343,6 +347,7 @@ describe("CharacterSheetManageCharacters", () => {
 			];
 			const {controller, device} = createMockController(chars);
 			controller._currentCharacterId = "b2";
+			grantSheetEditor(controller);
 			device.set("charsheet-last-character-id", "a1");
 
 			globalThis.InputUiUtil.pGetUserMultipleChoice.mockResolvedValue([chars[0]]);
@@ -366,6 +371,7 @@ describe("CharacterSheetManageCharacters", () => {
 			];
 			const {controller, device} = createMockController(chars);
 			controller._currentCharacterId = "b2";
+			grantSheetEditor(controller);
 			device.set("charsheet-last-character-id", "b2");
 
 			globalThis.InputUiUtil.pGetUserMultipleChoice.mockResolvedValue([chars[0]]);

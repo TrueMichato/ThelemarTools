@@ -33,7 +33,7 @@ class CharacterSheetExport {
 	}
 
 	_getCharacterExportData () {
-		return this._state.toJSON();
+		return this._page.getCharacterExportData?.() ?? this._state.toJSON();
 	}
 
 	static _getCharacterImportData (rawData) {
@@ -69,6 +69,10 @@ class CharacterSheetExport {
 		const isRetryingImport = this._pendingImportedCharacterId
 			&& this._pendingImportedCharacterId === this._page._currentCharacterId;
 		if (replaceExisting || isRetryingImport) {
+			if (this._page._editing && !this._page._editing.token()) {
+				JqueryUtil.doToast({type: "warning", content: "Take over editing before replacing this character."});
+				return null;
+			}
 			this._page._beginCharacterNavigation?.();
 			if (this._state.fromJSON(data) === false) throw new Error("Unable to load character data");
 			if (this._page._currentCharacterId) this._state.setId(this._page._currentCharacterId);
@@ -253,7 +257,9 @@ class CharacterSheetExport {
 
 		const cbReplace = e_({tag: "input", clazz: "mr-2"});
 		cbReplace.type = "checkbox";
-		const hasCurrentCharacter = this._page.hasCurrentCharacter?.() !== false;
+		const hasCurrentCharacter = this._page.hasCurrentCharacter?.() !== false && (!this._page._editing || this._page._editing.token());
+		const session = this._page._editing?.active;
+		const signal = session?.getOwnerSignal();
 		cbReplace.disabled = !hasCurrentCharacter;
 
 		// File input handler
@@ -304,6 +310,10 @@ class CharacterSheetExport {
 			clazz: "ve-btn ve-btn-primary",
 			txt: "Import",
 			click: async () => {
+				if ((session !== this._page._editing?.active || signal !== session?.getOwnerSignal()) && !this._pendingImportedCharacterId) {
+					JqueryUtil.doToast({type: "warning", content: "The current character changed. Reopen Import."});
+					return;
+				}
 				const jsonStr = jsonTextarea.value.trim();
 				const replaceExisting = cbReplace.checked && this._page.hasCurrentCharacter?.() !== false;
 

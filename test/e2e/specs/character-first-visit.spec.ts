@@ -294,14 +294,17 @@ test("inactive recovery export and duplicate preserve unknown content and queued
 	expect(await sheet.readRecoveryAndQueue(wizard.id)).toEqual({rescue, queue: [transfer]});
 	await expect(sheet.selector).toHaveValue(active.id);
 
+	await sheet.search.press("Escape");
 	await sheet.rejectSaves();
-	await sheet.libraryAction("Open", wizard.id).click();
+	await sheet.editName("Unsaved edit");
+	await expect(sheet.indicator).toHaveText("Save failed");
+	await sheet.characters.click();
 	await expect(sheet.library.getByRole("alert")).toContainText("Save failed");
 	await expect(sheet.libraryAction("Open", wizard.id)).toBeDisabled();
 	await expect(sheet.libraryAction("Export", active.id)).toBeEnabled();
 	await expect(sheet.library.getByRole("button", {name: "Retry save"})).toBeEnabled();
 	await expect(sheet.selector).toHaveValue(active.id);
-	await expect(sheet.name).toHaveValue(active.name);
+	await expect(sheet.name).toHaveValue("Unsaved edit");
 	expect(await sheet.readRecoveryAndQueue(wizard.id)).toEqual({rescue, queue: [transfer]});
 	expect(await sheet.importer.roster()).toEqual(after);
 });

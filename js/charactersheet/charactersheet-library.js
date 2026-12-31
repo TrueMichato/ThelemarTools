@@ -56,7 +56,7 @@ function getRows ({active, savedCharacters, recoveryCharacters = [], saveStatus}
 	return rows;
 }
 
-function makeRow (row, {blocked, saving, readUnavailable, run}) {
+function makeRow (row, {blocked, saving, readUnavailable, run, isViewer}) {
 	const {id, name, classLabel, detail, source, expected} = row;
 	const current = source === "current";
 	const item = document.createElement("li");
@@ -82,9 +82,9 @@ function makeRow (row, {blocked, saving, readUnavailable, run}) {
 		controls.append(button);
 	};
 	if (!current) add("open", "Open", blocked);
-	add("duplicate", "Duplicate", blocked);
+	add("duplicate", "Duplicate", blocked || isViewer);
 	add("export", "Export", saving);
-	if (expected) add("delete", "Delete", blocked);
+	if (expected) add("delete", "Delete", blocked || isViewer);
 	return item;
 }
 
@@ -195,9 +195,9 @@ export class CharacterSheetLibrary {
 			reopen.checked = view.reopen === true;
 			reopen.disabled = view.reopen == null;
 			root.querySelector("[data-role=preference]").textContent = reopen.disabled ? "Reopen preference unavailable in this browser." : "";
-			create.disabled = blocked;
-			importButton.disabled = blocked;
-			bulk.disabled = blocked || view.savedCharacters.length < 2;
+			create.disabled = blocked || view.isUnavailable;
+			importButton.disabled = blocked || view.isUnavailable;
+			bulk.disabled = blocked || view.isViewer || view.savedCharacters.length < 2;
 			progress.textContent = [loading && "Loading saved characters…", saving && "Saving current sheet…", message].filter(Boolean).join(" ");
 			alert.textContent = [
 				view.isTemporary && "Storage is limited in this browser. Export your edits before leaving.",
@@ -215,7 +215,7 @@ export class CharacterSheetLibrary {
 			}
 
 			const shown = rows || getRows({active, savedCharacters: [], saveStatus});
-			list.replaceChildren(...shown.map(row => makeRow(row, {blocked, saving, readUnavailable: !rows, run})));
+			list.replaceChildren(...shown.map(row => makeRow(row, {blocked, saving, readUnavailable: !rows, run, isViewer: view.isViewer})));
 			if (!rows) summary = "";
 			else if (!rows.some(row => row.expected)) summary = `No saved characters in this browser.${blocked ? "" : " Choose New or Import."}`;
 			else summary = `${rows.length} local character${rows.length === 1 ? "" : "s"}`;

@@ -264,6 +264,7 @@ export class CharacterSheetPlayMode {
 	 * Toggle between play mode and full sheet mode.
 	 */
 	toggle () {
+		if (this._page._editing && !this._page._editing.token()) return;
 		const container = document.querySelector(".charsheet-page");
 		if (!container) return;
 
@@ -629,7 +630,13 @@ export class CharacterSheetPlayMode {
 			if (!file) return;
 			try {
 				if (!this._page._export) throw new Error("Character import is unavailable. Reload the sheet and try again.");
-				const imported = await this._page._export._importCharacterData(JSON.parse(await file.text()), {replaceExisting: true});
+				const token = this._page._editing?.token();
+				const generation = this._page._characterLoadGeneration;
+				const json = await file.text();
+				if (generation !== this._page._characterLoadGeneration || (this._page._editing && (!token || token !== this._page._editing.token()))) {
+					throw new Error("The current character changed. Reopen Import.");
+				}
+				const imported = await this._page._export._importCharacterData(JSON.parse(json), {replaceExisting: true});
 				if (!imported) return;
 				if (this._state.getViewMode() !== "play") this.render();
 				JqueryUtil?.doToast?.({type: "success", content: `Imported ${file.name}`});
@@ -3405,8 +3412,13 @@ export class CharacterSheetPlayMode {
 			savedIndicator.style.display = "none";
 
 			let saveTimer = null;
-			const doSave = () => {
+			const token = this._page._editing?.token();
+			const generation = this._page._characterLoadGeneration;
+			const doSave = async () => {
+				if (generation !== this._page._characterLoadGeneration || (this._page._editing && (!token || token !== this._page._editing.token()))) return;
+				if (textarea.value === this._state.getNote(e.field)) return;
 				this._state.setNote(e.field, textarea.value);
+				if (await this._page.saveCharacter() === false) return;
 				savedIndicator.style.display = "inline";
 				savedIndicator.classList.add("pm-notes__saved--visible");
 				clearTimeout(savedIndicator._hideTimer);

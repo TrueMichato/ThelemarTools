@@ -2,6 +2,7 @@
 import {jest} from "@jest/globals";
 import fs from "node:fs";
 import "./setup.js";
+import {grantSheetEditor} from "./sheetControlFixture.js";
 
 MiscUtil.debounce = fn => fn;
 globalThis.e_ = ({outer, tag = "div", clazz, txt} = {}) => {
@@ -90,6 +91,8 @@ function setup ({level = 1, legacy = false} = {}) {
 		getRaces: () => [{name: "Dwarf", source: "PHB"}],
 		getBackgrounds: () => [{name: "Outlander", source: "PHB"}],
 	});
+	grantSheetEditor(page);
+	page._activeCharacterRecord = page._savedCharacters[0];
 	page._spells = new CharacterSheetSpells(page, {isHeadless: true});
 	page._quickBuild = new CharacterSheetQuickBuild(page);
 	page._builder = new FixtureBuilder(page);
@@ -259,6 +262,7 @@ test("a spent Gnoll mark stays spent in Review, single and batched advancement a
 		expect(state.spendResourceUse(pool.id).ok).toBe(true);
 		roster[0] = state.toJson();
 		page._savedCharacters = MiscUtil.copyFast(roster);
+		page._activeCharacterRecord = page._savedCharacters[0];
 		if (batch) {
 			await review(fixture, 5, {hpMethod: "average"});
 			expect(reviewText()).toContain("Thrill of the Hunt stays 0/1");
@@ -576,6 +580,7 @@ test("a refused Fighter 1 → 2 write leaves Review, live state and storage inta
 test("ordinary Builder persists its own first level; stale delayed handoffs cannot attach to another activation", async () => {
 	const {page, state, fighter, roster, qb} = setup({level: 0});
 	page._createNewCharacter();
+	grantSheetEditor(page);
 	const builder = page._builder;
 	builder._selectedClass = fighter;
 	builder._currentStep = 3;

@@ -2425,23 +2425,34 @@ class CharacterSheetInventory {
 	}
 
 	async _pSaveCustomItem (name, quantity, weight, options, editItemId, {baseItem, baseline}) {
+		const token = this._page._editing?.token();
+		const generation = this._page._characterLoadGeneration;
+		if (this._page._editing && !token) throw new Error("Take over editing before saving an item.");
 		const state = this._state;
 		const snapshot = MiscUtil.copyFast(state._data);
 		const characterId = this._page._currentCharacterId;
 		const previousMirror = characterId && this._page._readActiveCharacterMirror?.(characterId);
 		const feedback = [];
 		let id;
+		let staged;
+		let attempted;
 		try {
 			id = this._saveCustomItem(name, quantity, weight, options, editItemId, {
 				baseItem, baseline, deferPersistence: true, feedback,
 			});
-			if (await this._page.saveCharacter() === false) throw new Error("The item could not be saved. Try again.");
+			const save = this._page.saveCharacter();
+			staged = this._page._readActiveCharacterMirror?.(characterId);
+			attempted = JSON.stringify(state._data);
+			if (await save === false) throw new Error("The item could not be saved. Try again.");
 		} catch (error) {
-			if (this._page.getState?.() === state && this._page._currentCharacterId === characterId) {
+			if (this._page.getState?.() === state && this._page._currentCharacterId === characterId
+				&& this._page._characterLoadGeneration === generation && token === this._page._editing?.token()
+				&& (!attempted || attempted === JSON.stringify(state._data))) {
 				state._data = snapshot;
-				if (characterId) {
+				if (characterId && staged && JSON.stringify(staged) === JSON.stringify(this._page._readActiveCharacterMirror?.(characterId))) {
 					if (previousMirror) this._page._writeActiveCharacterMirror?.(previousMirror);
-					else this._page._clearActiveCharacterMirror?.(characterId);
+					else this._page._clearActiveCharacterMirror?.(characterId, {expectedSnapshot: staged});
+					this._page._acceptedMirror = previousMirror;
 				}
 				this._page.renderCharacter?.();
 			}

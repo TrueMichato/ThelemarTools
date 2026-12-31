@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import {jest} from "@jest/globals";
 import "./setup.js";
+import {grantSheetEditor} from "./sheetControlFixture.js";
 
 globalThis.e_ = ({outer, tag = "div", clazz, txt, val} = {}) => {
 	if (outer) {
@@ -75,6 +76,7 @@ function setup ({source = "XPHB", current = 1, level = 3, name = "Fighter"} = {}
 		showDiceResult: jest.fn(),
 		pAnimateDamageDice: jest.fn(async () => {}),
 	});
+	grantSheetEditor(page);
 	page._spells = new CharacterSheetSpells(page, {isHeadless: true});
 	page._spells._renderSpellList = jest.fn();
 	StorageUtil.pGet = jest.fn(async () => MiscUtil.copyFast(roster));

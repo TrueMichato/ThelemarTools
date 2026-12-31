@@ -3283,6 +3283,7 @@ class CharacterSheetRest {
 	// Never use toJson() to inspect it: serialization reconciles grants and drops pending effects.
 	_getRestContext () {
 		return {
+			token: this._page?._editing?.token(),
 			state: this._state,
 			data: this._state._data,
 			ownerId: this._state.getId?.(),
@@ -3293,7 +3294,7 @@ class CharacterSheetRest {
 	}
 
 	_isRestOwnerCurrent (context, {allowNestedRollback = false} = {}) {
-		return !!context && this._state === context.state
+		return !!context && (!this._page._editing || this._page._editing.owns(context.token, context.selectedId)) && this._state === context.state
 			&& (!this._page.getState || this._page.getState() === context.state)
 			&& (allowNestedRollback || this._state._data === context.data)
 			&& this._state.getId?.() === context.ownerId
@@ -3343,6 +3344,7 @@ class CharacterSheetRest {
 		const page = this._page;
 		return page._pWithCharacterStorageLock(async () => {
 			const roster = await page._pReadCharacterRoster();
+			if (!this._isRestOwnerCurrent(context)) return false;
 			const canonical = roster.find(row => row.id === context.selectedId) || null;
 			const {mirror} = page._getCharacterSnapshot(context.selectedId, canonical);
 			if (mirror && JSON.stringify(mirror) !== JSON.stringify(attemptedMirror)) return false;
@@ -3373,6 +3375,7 @@ class CharacterSheetRest {
 
 	async _pSaveRestRollback (write, record) {
 		const restored = this._getRestContext();
+		restored.token = write.context.token;
 		try {
 			if (this._page._pReadCharacterRoster && !await this._pCheckRestStorage(restored, record, write.mirror)) return false;
 			if (!this._matchesRestContext(restored)) return false;
@@ -3400,7 +3403,7 @@ class CharacterSheetRest {
 		let result;
 		try {
 			record = this._getSavedRestRecord();
-			if (!this._matchesRestContext(context)
+			if ((this._page._editing && !this._page._editing.token()) || !this._matchesRestContext(context)
 				|| (this._page._pReadCharacterRoster && !await this._pCheckRestStorage(context, record))
 				|| !this._matchesRestContext(context) || dialog?.isClosed) {
 				JqueryUtil.doToast({type: "warning", content: "The character changed or the dialog closed. Check the current sheet and reopen the rest. Nothing was applied."});

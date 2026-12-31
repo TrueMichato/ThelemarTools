@@ -1,4 +1,5 @@
 import "./setup.js";
+import {grantSheetEditor} from "./sheetControlFixture.js";
 import {jest} from "@jest/globals";
 
 const REPO_ROOT = new URL("../../../", import.meta.url).pathname;
@@ -48,7 +49,7 @@ describe("CharacterSheetPage transfer controller", () => {
 			? [{id: "char-a", name: "A"}]
 			: null);
 
-		const page = Object.create(CharacterSheetPage.prototype);
+		const page = grantSheetEditor(Object.create(CharacterSheetPage.prototype));
 		page._state = new CharacterSheetState();
 		page._readActiveCharacterMirror = jest.fn(() => null);
 		page._pApplyPendingCharacterTransfers = jest.fn(async () => [{
@@ -79,7 +80,7 @@ describe("CharacterSheetPage transfer controller", () => {
 		const originalPGet = globalThis.StorageUtil.pGet;
 		globalThis.StorageUtil.pGet = jest.fn(async key => key === "charsheet-characters" ? [] : null);
 
-		const page = Object.create(CharacterSheetPage.prototype);
+		const page = grantSheetEditor(Object.create(CharacterSheetPage.prototype));
 		page._state = new CharacterSheetState();
 		page._selCharacter = {options: [{value: ""}], value: ""};
 		page._updateCharacterDropdown = jest.fn(chars => {
@@ -115,7 +116,7 @@ describe("CharacterSheetPage transfer controller", () => {
 			? [{id: "char-a", name: "A"}, {id: "char-b", name: "B"}]
 			: null);
 
-		const page = Object.create(CharacterSheetPage.prototype);
+		const page = grantSheetEditor(Object.create(CharacterSheetPage.prototype));
 		page._state = new CharacterSheetState();
 		page._readActiveCharacterMirror = jest.fn(() => null);
 		page._reconcileClassFeatures = jest.fn(() => ({added: 0, backfilled: 0}));
@@ -191,6 +192,7 @@ describe("CharacterSheetPage transfer controller", () => {
 	it("keeps the notified character ID while waiting for serialized live processing", async () => {
 		const page = Object.create(CharacterSheetPage.prototype);
 		page._currentCharacterId = "char-a";
+		grantSheetEditor(page);
 		page._state = new CharacterSheetState();
 		page._pApplyPendingCharacterTransfers = jest.fn();
 
@@ -209,6 +211,7 @@ describe("CharacterSheetPage transfer controller", () => {
 	it("does not mutate, render, save, or acknowledge after a character switch during transfer application", async () => {
 		const page = Object.create(CharacterSheetPage.prototype);
 		page._currentCharacterId = "char-a";
+		grantSheetEditor(page);
 		page._state = new CharacterSheetState();
 		page._state.loadFromJson({id: "char-a", name: "A"});
 		page._renderCharacter = jest.fn();
@@ -259,6 +262,7 @@ describe("CharacterSheetPage transfer controller", () => {
 	it("rebases a delayed live transfer onto same-character edits and acknowledges it once", async () => {
 		const page = Object.create(CharacterSheetPage.prototype);
 		page._currentCharacterId = "char-a";
+		grantSheetEditor(page);
 		page._characterLoadGeneration = 4;
 		page._state = new CharacterSheetState();
 		page._state.loadFromJson({id: "char-a", name: "A"});
@@ -319,6 +323,7 @@ describe("CharacterSheetPage transfer controller", () => {
 
 		const page = Object.create(CharacterSheetPage.prototype);
 		page._currentCharacterId = "char-a";
+		grantSheetEditor(page);
 		page._characterLoadGeneration = 2;
 		page._state = new CharacterSheetState();
 		page._state.loadFromJson({id: "char-a", name: "A"});
@@ -381,6 +386,7 @@ describe("CharacterSheetPage transfer controller", () => {
 
 		const page = Object.create(CharacterSheetPage.prototype);
 		page._currentCharacterId = "char-a";
+		grantSheetEditor(page);
 		page._state = new CharacterSheetState();
 		page._state.loadFromJson({id: "char-a", name: "A"});
 		page._renderCharacter = jest.fn();
