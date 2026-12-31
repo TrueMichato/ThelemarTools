@@ -228,11 +228,18 @@ export function createRecordControl ({kind, id, onChange, pLoad, pConfirm, hasPe
 				if (!gate) reason = RESTORING;
 				else unlock = await hold(locks, name, {mode: "exclusive", ifAvailable: true});
 				if (takeover && active && gate && !unlock && !request.controller.signal.aborted) {
+					// A waiting viewer must not keep restore blocked if the editor closes.
+					gate();
+					gate = null;
 					post("request", {requestId: request.id, expires: Date.now() + REQUEST_MS});
 					const owner = await request.response;
 					if (owner && active && !request.controller.signal.aborted) {
-						unlock = await hold(locks, name, {mode: "exclusive", signal: request.controller.signal},
-							() => post("queued", {to: owner, requestId: request.id}));
+						gate = await hold(locks, RESTORE_GATE, {mode: "shared", ifAvailable: true});
+						if (!gate) cancel(RESTORING);
+						else if (active && !request.controller.signal.aborted) {
+							unlock = await hold(locks, name, {mode: "exclusive", signal: request.controller.signal},
+								() => post("queued", {to: owner, requestId: request.id}));
+						}
 					}
 					reason = request.reason;
 				}
@@ -264,6 +271,7 @@ export function createRecordControl ({kind, id, onChange, pLoad, pConfirm, hasPe
 	const suspend = async () => {
 		active = false;
 		cancel();
+		if (prompt) post("declined", {to: prompt.from, requestId: prompt.requestId});
 		closePrompt();
 		if (!grant) reading?.controller.abort();
 		await starting;
