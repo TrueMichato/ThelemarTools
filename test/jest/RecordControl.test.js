@@ -144,6 +144,7 @@ describe("per-record editing over the storage-event fallback", () => {
 		const {control} = tabs.open({pLoad: async ({isEditor}) => {
 			reads.push([isEditor, record]);
 			expect(control.getEditToken()).toBeNull();
+			if (isEditor) expect(control.phase).toBe("loading");
 		}});
 		await locks.request("thelemar.recordEditors", async () => {
 			await control.start();
@@ -174,6 +175,23 @@ describe("per-record editing over the storage-event fallback", () => {
 		await claim;
 		expect(control.phase).toBe("editor");
 		expect(control.getEditToken()).not.toBeNull();
+	});
+
+	it("never queues or steals from a silent editor when neither notification route reaches it", async () => {
+		const a = tabs.open();
+		const b = tabs.open();
+		await a.control.start();
+		const token = a.control.getEditToken();
+		await b.control.start();
+		b.win.localStorage.setItem = () => { throw new Error("Storage blocked"); };
+		await b.control.takeOver();
+		expect(a.control.getEditToken()).toBe(token);
+		expect(b.control.phase).toBe("viewer");
+		expect(b.changes.at(-1).message).toMatch(/try again/);
+		await a.control.stop();
+		expect(b.control.getOwnerSignal()).toBeNull();
+		await b.control.takeOver();
+		expect(b.control.getEditToken()).not.toBeNull();
 	});
 
 	it("coalesces overlapping refreshes and falls back to focus without ever refreshing an editor", async () => {

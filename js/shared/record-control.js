@@ -277,6 +277,7 @@ export function createRecordControl ({kind, id, onChange, pLoad, pConfirm, hasPe
 			request = null;
 		}
 		if (!active) return false;
+		if (takeover) setPhase("loading");
 		refreshAgain = false;
 		if (!await load()) return false;
 		setPhase(grant ? "editor" : unavailable ? "unavailable" : "viewer", reason);
