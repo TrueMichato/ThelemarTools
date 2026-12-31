@@ -10,11 +10,12 @@ class CharacterSheetSimulacrum {
 
 	static _captureOwner (page) {
 		const state = page.getState();
-		return {state, data: state._data, generation: page._characterLoadGeneration, characterId: page._currentCharacterId};
+		return {state, data: state._data, generation: page._characterLoadGeneration, characterId: page._currentCharacterId, signal: page._editing?.token()};
 	}
 
 	static _isOwnerCurrent (page, context) {
-		return page.getState() === context.state
+		return (!page._editing || (context.signal && context.signal === page._editing.token()))
+			&& page.getState() === context.state
 			&& context.state._data === context.data
 			&& page._characterLoadGeneration === context.generation;
 	}

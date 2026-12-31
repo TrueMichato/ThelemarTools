@@ -504,6 +504,9 @@ class CharacterSheetMobile {
 	}
 
 	_onLongPressStart (e) {
+		const editing = window.charSheet?._editing;
+		const token = editing?.token();
+		if (editing && !token) return;
 		const target = e.target.closest(CharacterSheetMobile.LONG_PRESS_SELECTOR);
 		if (!target) return;
 
@@ -519,6 +522,7 @@ class CharacterSheetMobile {
 		target.classList.add("charsheet-mobile--pressing");
 
 		this._longPressTimer = setTimeout(() => {
+			if (editing && token !== editing.token()) return;
 			this._longPressFired = true;
 			this._clearPressFeedback();
 			this._haptic("medium");

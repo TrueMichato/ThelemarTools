@@ -1,4 +1,5 @@
 import "./setup.js";
+import {grantSheetEditor} from "./sheetControlFixture.js";
 import {readFileSync} from "node:fs";
 import {jest} from "@jest/globals";
 import {CharacterSheetItemTransfer} from "../../../js/charactersheet/charactersheet-item-transfer.js";
@@ -43,7 +44,12 @@ function makeSelect () {
 }
 
 function makePage () {
-	const page = new CharacterSheetPage();
+	const page = grantSheetEditor(new CharacterSheetPage());
+	const reset = page._createNewCharacter.bind(page);
+	page._createNewCharacter = opts => {
+		reset(opts);
+		if (!opts?.id) grantSheetEditor(page);
+	};
 	page._selCharacter = makeSelect();
 	page._renderCharacter = jest.fn();
 	page._updateSaveIndicator = jest.fn();
@@ -746,12 +752,15 @@ describe("device-local character reopening", () => {
 		if (failure === "temporary") StorageUtil.pIsAsyncFake.mockResolvedValue(true);
 		if (failure === "blocked") window.localStorage.getItem.mockImplementation(() => { throw new Error("Disabled"); });
 		await page.pInit();
-		expect(page._elFirstRun).toBe(start);
+		if (failure === "roster") {
+			expect(page._currentCharacterId).toBeNull();
+			expect(page._characterRosterStatus).toBe("error");
+		} else expect(page._elFirstRun).toBe(start);
 		expect(backend.device.get(lastIdKey)).toBe("a");
 		expect(backend.sync.get(page._getActiveMirrorKey("a")).name).toBe("Recovery");
 		expect(StorageUtil.pSet).not.toHaveBeenCalled();
 		if (failure === "blocked") expect(toggle.disabled).toBe(true);
-		if (failure === "roster" || failure === "mirror") expect(retry).toMatchObject({hidden: false, href: "?id=a"});
+		if (failure === "mirror") expect(retry).toMatchObject({hidden: false, href: "?id=a"});
 	});
 
 	test("a newer rescue with missing subclass rules stays intact, then wins on a healthy revisit", async () => {
@@ -760,13 +769,13 @@ describe("device-local character reopening", () => {
 		const cls = {name: "Fighter", source: "PHB"};
 		const subclass = {name: "Champion", source: "TEST"};
 		const rescue = {...original, name: "Latest", classes: [{...cls, level: 3, subclass}], levelHistory: [{level: 3, class: cls, choices: {subclass}}], _savedAt: 10};
-		page._writeActiveCharacterMirror(rescue);
+		page._writeActiveCharacterMirror({...rescue, _recoveryBases: [original]});
 		page._classes = [cls];
 		jest.spyOn(page, "pShowMissingClassRules").mockResolvedValue();
 		await page.pInit();
 		expect(page.pShowMissingClassRules).toHaveBeenCalledWith(rescue, ["Fighter: Champion (TEST)"], {charId: "a"});
 		expect(page._elFirstRun).toBe(start);
-		expect(page._readActiveCharacterMirror("a")).toEqual(rescue);
+		expect(page._readActiveCharacterMirror("a")).toEqual({...rescue, _recoveryBases: [original]});
 		expect(backend.roster).toEqual([original]);
 		const next = makeStartupPage();
 		next._classes = [{...cls, subclasses: [subclass]}];
@@ -817,10 +826,10 @@ describe("device-local character reopening", () => {
 		if (intent === "new") await page._onNewCharacter();
 		if (intent === "input") {
 			page._renderCharacter.mockImplementation(() => { field.value = page._state.getName(); });
-			sheet._handlers.input({target: field, type: "input"});
+			await sheet._handlers.input({target: field, type: "input"});
 		}
-		if (intent === "import") sheet._handlers.click({target: field, type: "click"});
-		if (intent === "library") sheet._handlers.click({target: {closest: selector => selector.includes("#charsheet-btn-characters")}, type: "click"});
+		if (intent === "import") await sheet._handlers.click({target: field, type: "click"});
+		if (intent === "library") await sheet._handlers.click({target: {closest: selector => selector.includes("#charsheet-btn-characters")}, type: "click"});
 		if (intent === "other tab") backend.device.set(lastIdKey, "b");
 		const manualId = page._currentCharacterId;
 		release.resolve();
@@ -975,7 +984,7 @@ describe("CharacterSheetPage real character lifecycle", () => {
 		const original = {id: "b", name: "Other", classes: [{name: "Fighter", source: "TGTT", level: 3}], _savedAt: 1};
 		const rescue = {...original, _savedAt: 2, name: "Rescued", levelHistory: [{level: 1, choices: {raceUserChoices: {skill: "Arcana"}}}]};
 		backend.roster.push(clone(original));
-		page._writeActiveCharacterMirror(rescue);
+		page._writeActiveCharacterMirror({...rescue, _recoveryBases: [original]});
 		const transfer = await CharacterSheetItemTransfer.pQueue({characterId: "b", item: {name: "Rope", source: "PHB", type: "G"}});
 		await page._pLoadCharacters();
 		const status = {processing: "failed", loaded: [{sources: ["TGTT"]}], failed: []};
@@ -1002,7 +1011,7 @@ describe("CharacterSheetPage real character lifecycle", () => {
 		expect(backend.async.get(CharacterSheetItemTransfer.STORAGE_KEY)).toEqual([transfer]);
 		expect(page._reconcileClassFeatures).not.toHaveBeenCalled();
 		expect(backend.roster[1]).toEqual(original);
-		expect(page._readActiveCharacterMirror("b")).toEqual(rescue);
+		expect(page._readActiveCharacterMirror("b")).toEqual({...rescue, _recoveryBases: [original]});
 
 		page._classes.push({name: "Fighter", source: "TGTT"});
 		await page._onCharacterSelect("b");
@@ -1386,16 +1395,16 @@ describe("CharacterSheetPage real character lifecycle", () => {
 		expect(partial).toMatchObject({name: "", classes: [], abilities: {str: 13}});
 	});
 
-	test("normal confirmation targets the original character, not a newly selected survivor", async () => {
+	test("a confirmation from a previous editing session cannot delete either character", async () => {
 		const page = makePage();
 		const survivor = await seed(page, {id: "b", name: "B", hp: 8});
-		await seed(page);
+		const original = await seed(page);
 		InputUiUtil.pGetUserBoolean.mockImplementation(async () => {
 			await page._pLoadCharacter("b");
 			return true;
 		});
 		await page._onDeleteCharacter();
-		expect(backend.roster).toEqual([survivor]);
+		expect(backend.roster).toEqual([survivor, original]);
 		expect(page._currentCharacterId).toBe("b");
 		expect(page._state.getCurrentHp()).toBe(8);
 		expect(page._selCharacter.value).toBe("b");
@@ -1652,6 +1661,7 @@ describe("CharacterSheetPage real character lifecycle", () => {
 	test("a last edit arriving during save-before-New is included before leaving", async () => {
 		const page = makePage();
 		await seed(page);
+		page._state.setNote("backstory", "First unsaved edit");
 		const originalSet = StorageUtil.pSet;
 		let first = true;
 		StorageUtil.pSet = jest.fn(async (key, value) => {
@@ -1716,7 +1726,7 @@ describe("CharacterSheetPage real character lifecycle", () => {
 		const originalSet = StorageUtil.pSet;
 		let writes = 0;
 		StorageUtil.pSet = jest.fn(async (key, value) => {
-			if (key === "charsheet-characters" && ++writes === 2) throw new Error("Copy save unavailable");
+			if (key === "charsheet-characters" && ++writes === 1) throw new Error("Copy save unavailable");
 			return originalSet(key, value);
 		});
 		jest.spyOn(console, "error").mockImplementation(() => {});
@@ -1835,7 +1845,6 @@ describe("CharacterSheetPage real character lifecycle", () => {
 	])("pasted wrapped JSON preserves canonical persistence with replacement %s (case %#)", async (replaceExisting, wrap) => {
 		const page = makePage();
 		const original = await seed(page);
-		const loadedOriginal = page._state.toJSON();
 		const exporter = new CharacterSheetExport(page);
 		const close = jest.fn();
 		jest.spyOn(CharacterSheetModal, "pGetShow").mockResolvedValue({eleModalInner: e_({}), eleModalFooter: e_({}), doClose: close});
@@ -1852,7 +1861,7 @@ describe("CharacterSheetPage real character lifecycle", () => {
 		reloaded.fromJSON(imported);
 		expect(reloaded.getName()).toBe("Pasted import");
 		expect(reloaded.getNote("backstory")).toBe("Imported note");
-		if (!replaceExisting) expect(backend.roster.find(record => record.id === original.id)).toMatchObject(loadedOriginal);
+		if (!replaceExisting) expect(backend.roster.find(record => record.id === original.id)).toEqual(original);
 	});
 
 	test("empty confirmation and cancelling a filled import leave the original roster untouched", async () => {

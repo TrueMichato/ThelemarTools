@@ -11,6 +11,7 @@
 // controllable dual-backend fake StorageUtil, plus a state-layer roundtrip guard.
 
 import "./setup.js";
+import {grantSheetEditor} from "./sheetControlFixture.js";
 import {jest} from "@jest/globals";
 
 const REPO_ROOT = new URL("../../../", import.meta.url).pathname;
@@ -78,7 +79,7 @@ function makeHost ({state} = {}) {
 		_saveCurrentCharacter: proto._saveCurrentCharacter,
 		_pAcknowledgeItemTransfers: proto._pAcknowledgeItemTransfers,
 	});
-	return host;
+	return grantSheetEditor(host);
 }
 
 let restoreBackend = () => {};
@@ -119,6 +120,8 @@ describe("Persistence backend — Fix 1 rescue mirror", () => {
 		});
 		const spells = Object.assign(Object.create(CharacterSheetSpells.prototype), {_page: host, _state: state, _allSpells: [bolt], renderSlots: jest.fn()});
 		await backend.pSet("charsheet-characters", [state.toJson()]);
+		host._activeCharacterRecord = state.toJson();
+		grantSheetEditor(host);
 		StorageUtil.pSet = jest.fn(backend.pSet.bind(backend)).mockRejectedValueOnce(new Error("Full"));
 		await spells._castSpell(state.getSpells()[0].id, {withMetamagic: false, decision: {autoSlot: true, skipComponentPrompt: true}});
 		expect(host._rollHistory.addRoll.mock.calls[0][0].resultNote).toMatch(/Level 1 slots 2 → 1.*not saved.*do not cast again/i);
@@ -192,19 +195,21 @@ describe("Persistence backend — Fix 1 rescue mirror", () => {
 		});
 	});
 
-	// (2) A value written ONLY through the sync mirror (as the unload handler does) with a
-	// newer _savedAt must win reconciliation over a stale canonical record.
-	it("loader prefers the newer sync mirror over a stale canonical copy", () => {
+	it("accepts only an exact recovery base, never a newer timestamp alone", () => {
 		const host = makeHost();
 
 		const canonical = {id: "abc", name: "Stale", hp: {current: 30, max: 30}, _savedAt: 1000};
 		const mirror = {id: "abc", name: "Fresh", hp: {current: 12, max: 30}, _savedAt: 2000};
-		backend.syncSet(host._getActiveMirrorKey("abc"), mirror);
+		expect(host._reconcilePersistedCharacter(canonical, mirror)).toMatchObject({chosen: canonical, ambiguous: true});
+		backend.syncSet(host._getActiveMirrorKey("abc"), {...mirror, _recoveryBases: [canonical]});
 
 		const readMirror = host._readActiveCharacterMirror("abc");
 		const {chosen, mirrorWon} = host._reconcilePersistedCharacter(canonical, readMirror);
 		expect(mirrorWon).toBe(true);
 		expect(chosen.hp.current).toBe(12);
+		expect(chosen).toEqual(mirror);
+		const replaced = {...canonical, name: "Restored"};
+		expect(host._reconcilePersistedCharacter(replaced, readMirror)).toMatchObject({chosen: replaced, ambiguous: true});
 	});
 
 	// (3) In-flight async write race: the mutation was mirrored but its IndexedDB write never
@@ -245,6 +250,7 @@ describe("Persistence backend — Fix 1 rescue mirror", () => {
 		s.addClass({name: "Fighter", level: 3});
 		const host = makeHost({state: s});
 		host._currentCharacterId = "quota-id";
+		grantSheetEditor(host);
 
 		// Must not throw despite the mirror failing.
 		await expect(host._saveCurrentCharacter()).resolves.toBeUndefined();
@@ -265,6 +271,7 @@ describe("Persistence backend — Fix 1 rescue mirror", () => {
 		s.addClass({name: "Cleric", level: 2, casterProgression: "full"});
 		const host = makeHost({state: s});
 		host._currentCharacterId = "clean-id";
+		grantSheetEditor(host);
 
 		await host._saveCurrentCharacter();
 

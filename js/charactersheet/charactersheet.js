@@ -19,6 +19,7 @@ import {CharacterSheetNotes} from "./charactersheet-notes.js";
 import {CharacterSheetRollHistory} from "./charactersheet-rollhistory.js";
 import {CharacterSheetModal} from "./charactersheet-modal.js";
 import {CharacterSheetLibrary} from "./charactersheet-library.js";
+import {CharacterSheetControl} from "./charactersheet-control.js";
 import {CharacterSheetSimulacrum} from "./charactersheet-simulacrum.js";
 import {CharacterSheetCustomAbilities} from "./charactersheet-customabilities.js";
 import * as FilterPickerHelpers from "./charactersheet-filter-picker-helpers.js";
@@ -112,6 +113,7 @@ class CharacterSheetPage {
 		this._selCharacter = /** @type {*} */ (null);
 		this._currentCharacterId = null;
 		this._characterLoadGeneration = 0;
+		this._editing = new CharacterSheetControl(this);
 		this._isCharacterStorageTemporary = false;
 		this._hasReportedReopenError = false;
 		this._savedCharacters = [];
@@ -288,7 +290,7 @@ class CharacterSheetPage {
 		this._installHoverNormalizationHook();
 		this._initUi();
 		this._initEventListeners();
-		startupGuard?.ready();
+		await startupGuard?.ready();
 		const rosterLoaded = await this._pLoadCharacters();
 		this._initModules();
 
@@ -311,7 +313,7 @@ class CharacterSheetPage {
 		this._state.setClassCatalog(this._classes || []);
 		this._initItemTransferListener();
 
-		const canLoad = rosterLoaded && !this._isCharacterStorageTemporary;
+		const canLoad = rosterLoaded && (!this._isCharacterStorageTemporary || !!charId);
 		let retryId = canLoad ? null : charId || reopenId;
 		if (canLoad && this._characterLoadGeneration === startupGeneration && !this._currentCharacterId) {
 			if (charId) {
@@ -324,8 +326,9 @@ class CharacterSheetPage {
 		startupGuard?.abort();
 		const hasManualIntent = !charId && this._characterLoadGeneration !== startupGeneration;
 		if (!hasManualIntent && !this._currentCharacterId) {
-			this._createNewCharacter();
-			if (isSpawn) await this._pHandleSpawnUrl(urlParams);
+			if (rosterLoaded) await this._pCreateNewCharacter();
+			else this._editing.render();
+			if (isSpawn && this._editing.token()) await this._pHandleSpawnUrl(urlParams);
 			else if (charId === "") JqueryUtil.doToast({type: "warning", content: "The link has no character ID. Choose a character or start a new one."});
 		}
 
@@ -348,10 +351,7 @@ class CharacterSheetPage {
 			setTimeout(() => elOverlay.remove(), 300);
 		}
 
-		// Add page unload protection. The canonical store is IndexedDB (async), which cannot be
-		// written reliably during unload, so we SYNCHRONOUSLY mirror ONLY the active character to
-		// localStorage. The loader (`_pLoadCharacter`) reconciles this mirror against the canonical
-		// copy by `_savedAt`, so an in-flight async write that never settled is recovered here.
+		// Never rely on an asynchronous IndexedDB write completing during navigation.
 		window.addEventListener("beforeunload", () => this._mirrorCurrentCharacterOnUnload());
 
 		// Also add pagehide as fallback (more reliable on mobile)
@@ -1476,6 +1476,7 @@ class CharacterSheetPage {
 	}
 
 	_initEventListeners () {
+		this._editing.init();
 		const bind = (elementOrId, eventName, handler) => {
 			const element = typeof elementOrId === "string"
 				? document.getElementById(elementOrId)
@@ -1821,9 +1822,9 @@ class CharacterSheetPage {
 		let isReady = false;
 		let hasIntent = false;
 		const edits = new Map();
-		const startDraft = () => {
+		const startDraft = async () => {
 			guard.abort();
-			this._createNewCharacter();
+			if (!await this._pCreateNewCharacter()) return;
 			for (const [field, {value, checked, committed}] of edits) {
 				if (value != null && field.type !== "file") field.value = value;
 				if (checked != null) field.checked = checked;
@@ -1842,7 +1843,7 @@ class CharacterSheetPage {
 				edits.set(field, {value: field.value, checked: field.checked, committed: !isReady && event.type === "change"});
 			}
 			hasIntent = true;
-			if (isReady) startDraft();
+			if (isReady) return startDraft();
 		};
 		for (const type of ["beforeinput", "input", "change", "click"]) {
 			sheet?.addEventListener(type, onIntent, {capture: true, signal: guard.signal});
@@ -1850,7 +1851,7 @@ class CharacterSheetPage {
 		return {
 			ready: () => {
 				isReady = true;
-				if (hasIntent && !this._currentCharacterId && this._characterLoadGeneration === loadGeneration) startDraft();
+				if (hasIntent && !this._currentCharacterId && this._characterLoadGeneration === loadGeneration) return startDraft();
 			},
 			abort: () => guard.abort(),
 		};
@@ -1940,6 +1941,21 @@ class CharacterSheetPage {
 		return characters;
 	}
 
+	async _pWriteCharacterRoster (characters, check) {
+		check();
+		const expected = JSON.stringify(characters);
+		let writeError;
+		try {
+			await StorageUtil.pSet("charsheet-characters", characters);
+		} catch (error) {
+			writeError = error;
+		}
+		const latest = await this._pReadCharacterRoster();
+		if (JSON.stringify(latest) !== expected) throw writeError || new Error("Could not verify the saved characters.");
+		if (writeError) this._reportCharacterStorageError("The character list was saved, but browser storage reported an error. Export a backup.", writeError);
+		return latest;
+	}
+
 	async _pLoadCharacters () {
 		this._characterRosterStatus = "loading";
 		this._characterLibrary?.render();
@@ -1985,10 +2001,13 @@ class CharacterSheetPage {
 		this._selCharacter.value = characters.some(c => c.id === this._currentCharacterId) ? this._currentCharacterId : "";
 	}
 
-	_getCharacterSnapshot (id, canonical) {
+	_getCharacterSnapshot (id, canonical, {forLibrary = false} = {}) {
 		const deleted = !canonical && this._readCharacterDeletionMarker(id);
 		const mirror = deleted ? null : this._readActiveCharacterMirror(id, {isStrict: true});
-		return {canonical, mirror, ...this._reconcilePersistedCharacter(canonical, mirror)};
+		const result = this._reconcilePersistedCharacter(canonical, mirror);
+		// The library can explicitly export or duplicate even a legacy rescue.
+		if (forLibrary && result.ambiguous) return {canonical, mirror, chosen: this._getRecoveryData(mirror), mirrorWon: true};
+		return {canonical, mirror, ...result};
 	}
 
 	_getCharacterLibraryView () {
@@ -2001,6 +2020,8 @@ class CharacterSheetPage {
 			saveStatus: this._characterSaveStatus,
 			reopen: preference?.enabled ?? null,
 			isTemporary: this._isCharacterStorageTemporary,
+			isViewer: !this._editing.token(),
+			isUnavailable: ["error", "unavailable"].includes(this._editing.active?.phase) || !this._editing.active,
 			recoveryCharacters: [],
 		};
 		if (view.rosterStatus !== "ready") return view;
@@ -2016,7 +2037,7 @@ class CharacterSheetPage {
 			}
 			for (const key of ids) {
 				if (!key) continue;
-				const {chosen, mirrorWon} = this._getCharacterSnapshot(key, records.get(key) || null);
+				const {chosen, mirrorWon} = this._getCharacterSnapshot(key, records.get(key) || null, {forLibrary: true});
 				if (mirrorWon) view.recoveryCharacters.push(chosen);
 			}
 		} catch (error) {
@@ -2052,6 +2073,9 @@ class CharacterSheetPage {
 
 	async _pRunCharacterLibraryCommand (command) {
 		const {action, id, source} = command;
+		if (!this._editing.token() && !["open", "export", "retry", "reopen", "new", "import"].includes(action)) {
+			return {error: "Take over editing before changing saved characters."};
+		}
 		switch (action) {
 			case "reopen": return this._setReopenPreference(command.enabled) ? null : {error: "Could not save the reopen preference."};
 			case "retry": await this._pLoadCharacters(); return;
@@ -2087,11 +2111,12 @@ class CharacterSheetPage {
 
 	async _pCopyOrExportCharacter (command) {
 		const {id, source, action} = command;
+		const newId = action === "duplicate" ? CryptUtil.uid() : null;
 		// Do not load the target into State: that runs migrations and consumes
 		// transfers. A copy is a new saved row, not an activation.
-		return this._pWithCharacterStorageLock(async () => {
+		const run = async check => {
 			const characters = await this._pReadCharacterRoster();
-			const snapshot = this._getCharacterSnapshot(id, characters.find(c => c.id === id) || null);
+			const snapshot = this._getCharacterSnapshot(id, characters.find(c => c.id === id) || null, {forLibrary: true});
 			if (!this._matchesLibraryTarget(command, snapshot) || (source !== "current" && !snapshot.chosen)) {
 				this._updateCharacterDropdown(characters);
 				return {error: "This character changed or was deleted. Check the refreshed list and choose again."};
@@ -2105,16 +2130,18 @@ class CharacterSheetPage {
 				return {message: `Exported ${name} from the ${origin}.`};
 			}
 
-			const newId = CryptUtil.uid();
+			check();
 			if (newId === this._currentCharacterId || characters.some(c => c.id === newId) || this._readCharacterDeletionMarker(newId) || this._readActiveCharacterMirror(newId, {isStrict: true})) {
 				return {error: "Could not assign a new character ID. Try duplicating again."};
 			}
 			const copy = this._stampCharacterSnapshot({...record, id: newId, name: `${name} (Copy)`});
 			const next = [...characters, copy];
-			await StorageUtil.pSet("charsheet-characters", next);
-			this._updateCharacterDropdown(next);
+			const verified = await this._pWriteCharacterRoster(next, check);
+			this._updateCharacterDropdown(verified);
 			return {message: `Created ${copy.name} from the ${origin}.`};
-		});
+		};
+		if (action === "export") return this._pWithCharacterStorageLock(run);
+		return this._editing.withTargets([id, newId], run);
 	}
 
 	_beginCharacterNavigation () {
@@ -2132,7 +2159,13 @@ class CharacterSheetPage {
 
 	async _pSaveBeforeLeavingCharacter () {
 		const characterId = this._currentCharacterId;
+		if (this._characterCommitConflict || this._writingCharacterCandidate) return false;
+		if (this._recoveryConflict) return true;
+		if (!this._editing.active?.getOwnerSignal()) return true;
+		if (!this._editing.token()) return false;
+		if (this._editing.pending.size && !await this._editing.drain()) return false;
 		if (!characterId || this._isTemporaryCharacter() || this._isPristineCharacterDraft()) return true;
+		if (!this._hasUnsavedCharacterChanges() && this._characterSaveStatus !== "error") return true;
 		for (let attempt = 0; attempt < 3; ++attempt) {
 			const signature = JSON.stringify(this._state.toJson());
 			if (!await this._saveCurrentCharacter({isReturnStatus: true})) return false;
@@ -2164,7 +2197,7 @@ class CharacterSheetPage {
 			const result = await this._pLoadCharacter(charId, {loadGeneration, libraryTarget});
 			return result !== false && this._isCharacterTransactionCurrent({characterId: charId, loadGeneration});
 		} else {
-			this._createNewCharacter();
+			return this._pCreateNewCharacter();
 		}
 	}
 
@@ -2172,7 +2205,16 @@ class CharacterSheetPage {
 		const isCurrentLoad = () => this._characterLoadGeneration === loadGeneration
 			&& (!isAutomatic || this._getReopenPreference()?.id === charId);
 		try {
-			return await this._pLoadCharacter_({charId, loadGeneration, isCurrentLoad, isAutomatic, libraryTarget});
+			const loaded = await this._editing.open(charId, {
+				isCurrent: isCurrentLoad,
+				pLoad: ({isEditor, signal, activate, isCurrent}) => this._pLoadCharacter_({
+					charId, loadGeneration, isCurrentLoad: isCurrent, isAutomatic, libraryTarget, isEditor, signal, activate,
+				}),
+			});
+			if (!loaded) {
+				this._updateCharacterDropdown();
+				return false;
+			}
 		} catch (error) {
 			if (isCurrentLoad()) {
 				this._updateCharacterDropdown();
@@ -2262,15 +2304,19 @@ class CharacterSheetPage {
 		if (isWaitForClose) await pGetResolved();
 	}
 
-	async _pLoadCharacter_ ({charId, loadGeneration, isCurrentLoad, isAutomatic, libraryTarget, attempt = 0}) {
-		const {characters, canonical, mirror, chosen: character, mirrorWon} = await this._pWithCharacterStorageLock(async () => {
+	async _pLoadCharacter_ (options) {
+		const {charId, loadGeneration, isCurrentLoad, isAutomatic, libraryTarget, isEditor, signal, activate, isRefresh, attempt = 0} = options;
+		const {characters, canonical, mirror, chosen, mirrorWon, ambiguous} = await this._pWithCharacterStorageLock(async () => {
 			const characters = await this._pReadCharacterRoster();
 			const canonical = characters.find(c => c.id === charId) || null;
 			return {characters, ...this._getCharacterSnapshot(charId, canonical)};
 		});
-		if (!isCurrentLoad()) return;
+		if (!isCurrentLoad()) return false;
+		const character = isEditor ? chosen : canonical || chosen;
 
-		if (character && libraryTarget && !this._matchesLibraryTarget(libraryTarget, {chosen: character, mirrorWon})) {
+		if (character && libraryTarget && !this._matchesLibraryTarget(libraryTarget, ambiguous
+			? {chosen: this._getRecoveryData(mirror), mirrorWon: true}
+			: {chosen, mirrorWon})) {
 			this._updateCharacterDropdown(characters);
 			return false;
 		}
@@ -2284,11 +2330,11 @@ class CharacterSheetPage {
 				return false;
 			}
 			const loadState = this._getIsolatedCharacterTransferState({snapshot: character});
-			const transferResults = await this._pApplyPendingCharacterTransfers({
+			const transferResults = isEditor && !ambiguous ? await this._pApplyPendingCharacterTransfers({
 				characterId: charId,
 				state: loadState,
-			});
-			if (!isCurrentLoad()) return;
+			}) : [];
+			if (!isCurrentLoad()) return false;
 
 			const activated = await this._pWithCharacterStorageLock(async () => {
 				const latest = await this._pReadCharacterRoster();
@@ -2297,19 +2343,23 @@ class CharacterSheetPage {
 				if (this._readCharacterDeletionMarker(charId) && !latestCanonical) return "retry";
 				if (JSON.stringify(latestCanonical) !== JSON.stringify(canonical)
 					|| JSON.stringify(this._readActiveCharacterMirror(charId, {isStrict: true})) !== JSON.stringify(mirror)) return "retry";
+				activate?.();
+				this._resetCharacterSession();
 				this._currentCharacterId = charId;
 				this._draftCharacter = null;
 				this._activeCharacterRecord = canonical;
-				this._characterCommitConflict = null;
+				this._readableRecord = character;
+				this._acceptedMirror = mirror;
+				this._recoveryConflict = ambiguous ? mirror : null;
 				this._isLevelUpBannerDismissed = false;
 				this._state.loadFromJson(loadState.toJson());
 				this._updateCharacterDropdown(latest.some(c => c.id === charId) ? latest : [...latest, character]);
-				this._updateSaveIndicator(mirrorWon ? "saving" : "saved");
+				this._updateSaveIndicator(isEditor && mirrorWon ? "saving" : "saved");
 				return true;
 			});
 			if (activated === "retry") {
 				if (attempt >= 2) throw new Error("This character kept changing while loading. Retry after the other save finishes.");
-				return this._pLoadCharacter_({charId, loadGeneration, isCurrentLoad, isAutomatic, libraryTarget, attempt: attempt + 1});
+				return this._pLoadCharacter_({...options, attempt: attempt + 1});
 			}
 			if (!activated) return false;
 
@@ -2338,8 +2388,9 @@ class CharacterSheetPage {
 					|| reconcileResult.featureCompanionChanged
 				));
 			let isSaved = !needsSave;
-			if (needsSave && this._isCharacterTransactionCurrent({characterId: charId, loadGeneration})) {
+			if (isEditor && !ambiguous && needsSave && this._isCharacterTransactionCurrent({characterId: charId, loadGeneration})) {
 				isSaved = await this._saveCurrentCharacter({
+					ownerSignal: signal,
 					isReturnStatus: true,
 					expectedCharacterId: charId,
 					expectedLoadGeneration: loadGeneration,
@@ -2350,15 +2401,17 @@ class CharacterSheetPage {
 						loadGeneration,
 					});
 				}
-			} else if (this._isCharacterTransactionCurrent({characterId: charId, loadGeneration})) {
+			} else if (isEditor && !ambiguous && this._isCharacterTransactionCurrent({characterId: charId, loadGeneration})) {
 				await this._pAcknowledgeCharacterTransfers(transferResults, {
 					characterId: charId,
 					loadGeneration,
 				});
-				// Nothing to persist, but the mirror (if any) now agrees with canonical — clear it.
-				this._clearActiveCharacterMirror(charId, {expectedSnapshot: mirror});
+				if (mirror && this._editing.owns(signal, charId) && JSON.stringify(this._getRecoveryData(mirror)) === JSON.stringify(canonical)) {
+					this._clearActiveCharacterMirror(charId, {expectedSnapshot: mirror});
+					this._acceptedMirror = null;
+				}
 			}
-			if (!this._isCharacterTransactionCurrent({characterId: charId, loadGeneration})) return;
+			if (!isCurrentLoad() || !this._isCharacterTransactionCurrent({characterId: charId, loadGeneration})) return false;
 
 			// Apply saved section layout
 			if (this._layout) {
@@ -2371,7 +2424,7 @@ class CharacterSheetPage {
 			this._updateThemePickerSelection(currentTheme);
 
 			// Restore Play Mode if it was active
-			if (this._playMode && this._state.getViewMode() === "play") {
+			if (isEditor && this._playMode && this._state.getViewMode() === "play") {
 				this._playMode.activate();
 			} else if (this._playMode) {
 				this._playMode.deactivate();
@@ -2388,35 +2441,92 @@ class CharacterSheetPage {
 
 			// Update URL
 			this._setCharacterUrl(charId);
-			if (isSaved && !isAutomatic) this._rememberCharacter(charId);
-			return;
+			if (isSaved && isEditor && !isAutomatic && !isRefresh) this._rememberCharacter(charId);
+			if (isSaved) this._acceptedSignature = JSON.stringify(this._state.toJson());
+			return true;
 		}
 		if (isCurrentLoad()) {
 			this._forgetDeletedCharacters(new Set([charId]));
 			this._updateCharacterDropdown(characters);
 			JqueryUtil.doToast({type: "warning", content: "This character is no longer saved. Choose another character or start a new one."});
-			if (!this._currentCharacterId && !isAutomatic) this._createNewCharacter();
+			if (!this._currentCharacterId && !isAutomatic) await this._pCreateNewCharacter();
 		}
 		return false;
 	}
 
-	_createNewCharacter ({isTemporary = false} = {}) {
-		this._beginCharacterNavigation();
+	_resetCharacterSession () {
 		this._clearLastHpChange();
-		this._currentCharacterId = CryptUtil.uid();
+		this._lastRestSnapshot = null;
+		this._rest?._removeUndoRestAffordance?.();
+		this._damageIntakeAmount = 0;
+		this._lastDamageType = null;
+		this._lastHpOutcome = null;
+		this._activeCharacterRecord = this._acceptedSignature = this._acceptedMirror = this._readableRecord = null;
+		this._characterCommitConflict = this._recoveryConflict = null;
+		this._inFlightRecord = null;
+		this._pendingSave = null;
+		if (this._export) this._export._pendingImportedCharacterId = null;
+	}
+
+	async _pCreateNewCharacter ({isTemporary = false, snapshot = null, isImport = false} = {}) {
+		const id = CryptUtil.uid();
+		const generation = this._beginCharacterNavigation();
+		let admitted = false;
+		const opened = await this._editing.open(id, {
+			isCurrent: () => this._characterLoadGeneration === generation,
+			pLoad: async ({isEditor, signal, activate, isCurrent}) => {
+				if (!isEditor && (this._currentCharacterId || isImport || isTemporary)) return false;
+				const record = isImport ? this._stampCharacterSnapshot({...snapshot, id}) : null;
+				await this._pWithCharacterStorageLock(async () => {
+					const characters = await this._pReadCharacterRoster();
+					if (!isCurrent()) return;
+					if (characters.some(row => row.id === id) || this._readCharacterDeletionMarker(id) || this._readActiveCharacterMirror(id, {isStrict: true})) {
+						throw new Error("Could not assign a new character ID.");
+					}
+					if (record) {
+						const verified = await this._pWriteCharacterRoster([...characters, record], () => {
+							if (!isEditor || signal.aborted || !isCurrent()) throw new Error("The active character changed.");
+						});
+						admitted = true;
+						this._updateCharacterDropdown(verified);
+					}
+				});
+				if (!isCurrent()) return false;
+				activate();
+				this._createNewCharacter({id, isTemporary, snapshot: record || snapshot, isImport});
+				return true;
+			},
+		});
+		if (!opened && !admitted) return false;
+		return id;
+	}
+
+	_createNewCharacter ({id = CryptUtil.uid(), isTemporary = false, snapshot = null, isImport = false} = {}) {
+		this._beginCharacterNavigation();
+		this._resetCharacterSession();
+		this._currentCharacterId = id;
 		this._isLevelUpBannerDismissed = false;
 		this._state.reset();
 		this._state.setClassFeatureCatalog(this._classFeatures || [], this._subclassFeatures || [], this._optionalFeaturesData || []);
+		if (snapshot) {
+			this._state.loadFromJson(snapshot);
+			this._reconcileClassFeatures();
+		}
 		this._state.setId(this._currentCharacterId);
 		this._draftCharacter = {id: this._currentCharacterId, signature: null};
 		if (isTemporary) this._draftCharacter.isTemporary = true;
 		this._builder?.resetSelections();
 		this._builder?._goToStep(0);
 		this._renderCharacter();
-		this._draftCharacter.signature = JSON.stringify(this._state.toJson());
-		this._updateSaveIndicator("draft");
+		if (isImport) {
+			this._draftCharacter = null;
+			this._activeCharacterRecord = this._readableRecord = snapshot;
+			this._acceptedSignature = JSON.stringify(this._state.toJson());
+			this._rememberCharacter(id);
+		} else if (!snapshot) this._draftCharacter.signature = JSON.stringify(this._state.toJson());
+		this._updateSaveIndicator(isImport ? "saved" : "draft");
 		this._updateCharacterDropdown();
-		this._setCharacterUrl(null);
+		this._setCharacterUrl(snapshot ? id : null);
 	}
 
 	// #region Spawn (fast test characters)
@@ -2511,7 +2621,7 @@ class CharacterSheetPage {
 		if (!await this._pSaveBeforeLeavingCharacter()) return;
 		if (this._characterLoadGeneration !== loadGeneration) return;
 
-		this._createNewCharacter();
+		if (!await this._pCreateNewCharacter()) return false;
 		this._selCharacter.value = "";
 
 		// Show builder tab (may be hidden after previous character)
@@ -2680,25 +2790,15 @@ class CharacterSheetPage {
 	}
 
 	async _onDuplicateCharacter () {
-		if (!this._currentCharacterId) return;
+		if (!this._editing.token() || !this._currentCharacterId) return;
 		const loadGeneration = this._beginCharacterNavigation();
 		if (!await this._pSaveBeforeLeavingCharacter()) return;
 		if (this._characterLoadGeneration !== loadGeneration) return;
 
-		const newId = CryptUtil.uid();
 		const charData = this._state.toJson();
-		charData.id = newId;
 		charData.name = `${charData.name || "Character"} (Copy)`;
-
-		this._clearLastHpChange();
-		this._currentCharacterId = newId;
-		this._draftCharacter = {id: newId, signature: null};
-		this._isLevelUpBannerDismissed = false;
-		this._state.loadFromJson(charData);
-		this._reconcileClassFeatures();
-		this._renderCharacter();
-		this._updateCharacterDropdown();
-		this._setCharacterUrl(newId);
+		const newId = await this._pCreateNewCharacter({snapshot: charData});
+		if (!newId) return;
 		if (!await this._saveCurrentCharacter({isReturnStatus: true})) return;
 		if (this._currentCharacterId !== newId) return;
 		this._selCharacter.value = newId;
@@ -2718,37 +2818,15 @@ class CharacterSheetPage {
 		const loadGeneration = this._beginCharacterNavigation();
 		if (!await this._pSaveBeforeLeavingCharacter()) return false;
 		if (this._characterLoadGeneration !== loadGeneration) return false;
-		const newId = CryptUtil.uid();
-		const charData = this._stampCharacterSnapshot({...snapshot, id: newId});
-		this._writeActiveCharacterMirror(charData);
+		let newId;
 		try {
-			await this._pWithCharacterStorageLock(async () => {
-				const characters = await this._pReadCharacterRoster();
-				characters.push(charData);
-				await StorageUtil.pSet("charsheet-characters", characters);
-				this._clearActiveCharacterMirror(newId, {expectedSnapshot: charData});
-				this._updateCharacterDropdown(characters);
-			});
+			newId = await this._pCreateNewCharacter({snapshot, isImport: true});
+			if (!newId) throw new Error("Could not open the imported character.");
 		} catch (error) {
 			this._reportCharacterStorageError("Could not import this character. Your current sheet has been kept; retry the import.", error);
 			return false;
 		}
 		if (state !== this._state) state.setId(newId);
-		if (this._characterLoadGeneration !== loadGeneration) return true;
-
-		// Load the new character
-		this._clearLastHpChange();
-		this._currentCharacterId = newId;
-		this._draftCharacter = null;
-		this._activeCharacterRecord = charData;
-		this._isLevelUpBannerDismissed = false;
-		this._state.loadFromJson(charData);
-		this._reconcileClassFeatures();
-		this._renderCharacter();
-		this._updateSaveIndicator("saved");
-		this._selCharacter.value = newId;
-		this._setCharacterUrl(newId);
-		this._rememberCharacter(newId);
 		return true;
 	}
 
@@ -2795,6 +2873,8 @@ class CharacterSheetPage {
 	}
 
 	async _pConfirmCharacterDeletion (id, libraryTarget = null) {
+		const token = this._editing.token();
+		if (!token) return {error: "Take over editing before deleting characters."};
 		let target;
 		try {
 			target = await this._pWithCharacterStorageLock(async () => {
@@ -2827,10 +2907,12 @@ class CharacterSheetPage {
 		});
 
 		if (!confirm) return;
-		return this._pDeleteCharacters(new Map([[id, target]]));
+		return this._pDeleteCharacters(new Map([[id, target]]), token);
 	}
 
 	async _onManageCharacters () {
+		const token = this._editing.token();
+		if (!token) return {error: "Take over editing before deleting characters."};
 		let targets;
 		try {
 			targets = await this._pWithCharacterStorageLock(async () => {
@@ -2908,7 +2990,7 @@ class CharacterSheetPage {
 		}
 
 		// Execute deletion
-		const result = await this._pDeleteCharacters(new Map(selected.map(({id}) => [id, targets.get(id)])));
+		const result = await this._pDeleteCharacters(new Map(selected.map(({id}) => [id, targets.get(id)])), token);
 		if (result.message) JqueryUtil.doToast({type: "success", content: result.message});
 		return result;
 	}
@@ -2925,12 +3007,15 @@ class CharacterSheetPage {
 		JqueryUtil.doToast({type: "danger", content});
 	}
 
-	async _pDeleteCharacters (targets) {
+	async _pDeleteCharacters (targets, token = this._editing.token()) {
 		const ids = new Set(targets.keys());
 		let isCommitted = false;
+		let removedActive = false;
 		try {
-			await this._pWithCharacterStorageLock(async () => {
+			await this._editing.withTargets(ids, async check => {
 				const characters = await this._pReadCharacterRoster();
+				check();
+				if (token !== this._editing.token()) throw new Error("The editing session changed during confirmation.");
 				const byId = new Map(characters.map(c => [c.id, c]));
 				// No lock spans a prompt. Compare both copies before staging even one
 				// marker, including legacy data without timestamps or revision IDs.
@@ -2952,12 +3037,14 @@ class CharacterSheetPage {
 						StorageUtil.syncSet(key, {version: 1});
 					}
 					const remaining = characters.filter(c => !ids.has(c.id));
-					await StorageUtil.pSet("charsheet-characters", remaining);
+					await this._pWriteCharacterRoster(remaining, check);
 					isCommitted = true;
-					this._beginCharacterNavigation();
 					this._forgetDeletedCharacters(ids);
-					for (const id of ids) this._clearActiveCharacterMirror(id);
-					if (ids.has(this._currentCharacterId)) this._createNewCharacter();
+					for (const id of ids) this._clearActiveCharacterMirror(id, {expectedSnapshot: targets.get(id).mirror});
+					if (ids.has(this._currentCharacterId)) {
+						removedActive = true;
+						this._editing.active.notifySaved();
+					}
 					this._updateCharacterDropdown(remaining);
 				} catch (error) {
 					if (isCommitted) throw error;
@@ -2972,6 +3059,7 @@ class CharacterSheetPage {
 					throw error;
 				}
 			});
+			if (removedActive && !await this._pCreateNewCharacter()) throw new Error("Could not open a new draft.");
 		} catch (error) {
 			const message = isCommitted
 				? "The characters were deleted, but the sheet could not refresh. Reload to refresh the list."
@@ -5100,13 +5188,36 @@ class CharacterSheetPage {
 	}
 
 	_mirrorCurrentCharacterOnUnload () {
-		if (!this._currentCharacterId || this._isTemporaryCharacter() || this._isCharacterCommitProtected() || this._isPristineCharacterDraft()) return;
+		if (!this._editing.token() || !this._hasUnsavedCharacterChanges()) return;
 		const snapshot = this._state.toJson();
 		if (this.getMissingClassRules(snapshot).length) return;
-		this._writeActiveCharacterMirror(this._stampCharacterSnapshot({
-			...snapshot,
-			id: this._currentCharacterId,
-		}));
+		if (this._pendingSave?.signature === JSON.stringify(snapshot)) return;
+		const existing = this._readActiveCharacterMirror(this._currentCharacterId);
+		if (existing && JSON.stringify(existing) !== JSON.stringify(this._acceptedMirror)) return;
+		if (existing && this._characterSaveStatus === "error") return;
+		this._stageRecovery(this._stampCharacterSnapshot({...snapshot, id: this._currentCharacterId}));
+	}
+
+	_hasUnsavedCharacterChanges () {
+		if (!this._currentCharacterId || this._isTemporaryCharacter() || this._isCharacterCommitProtected() || this._recoveryConflict) return false;
+		const signature = this._draftCharacter ? this._draftCharacter.signature : this._acceptedSignature;
+		return signature !== JSON.stringify(this._state.toJson());
+	}
+
+	_getRecoveryData (mirror) {
+		if (!mirror?._recoveryBases) return mirror;
+		const record = {...mirror};
+		delete record._recoveryBases;
+		return record;
+	}
+
+	_stageRecovery (record, base = this._activeCharacterRecord) {
+		const bases = [base ?? null];
+		// An interruption may land on either side of an already submitted write.
+		if (this._inFlightRecord && this._inFlightRecord !== record) bases.push(this._inFlightRecord);
+		const mirror = {...record, _recoveryBases: bases};
+		if (this._writeActiveCharacterMirror(mirror)) this._acceptedMirror = mirror;
+		return mirror;
 	}
 
 	/**
@@ -5129,6 +5240,7 @@ class CharacterSheetPage {
 		try {
 			if (this._readCharacterDeletionMarker(charData.id)) return;
 			StorageUtil.syncSet(this._getActiveMirrorKey(charData.id), charData);
+			return true;
 		} catch (err) {
 			// eslint-disable-next-line no-console
 			console.warn("[CharSheet] Sync rescue-mirror write failed (canonical IndexedDB store is unaffected):", err);
@@ -5172,19 +5284,16 @@ class CharacterSheetPage {
 		}
 	}
 
-	/**
-	 * Pick the newer of two persisted character records by `_savedAt`. Records without a
-	 * timestamp are treated as oldest, so the canonical (async) copy is preferred on a tie or
-	 * when neither is stamped — the mirror only ever wins when it is STRICTLY newer.
-	 * @param {object|null} canonical
-	 * @param {object|null} mirror
-	 * @returns {{chosen: object|null, mirrorWon: boolean}}
-	 */
 	_reconcilePersistedCharacter (canonical, mirror) {
 		if (!mirror) return {chosen: canonical || null, mirrorWon: false};
-		if (!canonical) return {chosen: mirror, mirrorWon: true};
-		const mirrorWon = (Number(mirror._savedAt) || 0) > (Number(canonical._savedAt) || 0);
-		return {chosen: mirrorWon ? mirror : canonical, mirrorWon};
+		const record = this._getRecoveryData(mirror);
+		const saved = JSON.stringify(canonical ?? null);
+		if (JSON.stringify(record) === saved) return {chosen: canonical, mirrorWon: false};
+		const matches = Array.isArray(mirror._recoveryBases)
+			? mirror._recoveryBases.some(base => JSON.stringify(base) === saved)
+			: !canonical;
+		if (matches) return {chosen: record, mirrorWon: true};
+		return {chosen: canonical, mirrorWon: false, ambiguous: true};
 	}
 
 	_canPersistCharacter (snapshot) {
@@ -5204,6 +5313,7 @@ class CharacterSheetPage {
 		const data = state._data;
 		const characterId = this._currentCharacterId;
 		const loadGeneration = this._characterLoadGeneration;
+		const signal = this._editing.active?.getOwnerSignal();
 		const isFirstSave = !!characterId && this._draftCharacter?.id === characterId;
 		const record = isFirstSave ? null : this._activeCharacterRecord?.id === characterId
 			? this._activeCharacterRecord
@@ -5211,13 +5321,14 @@ class CharacterSheetPage {
 		const fingerprint = JSON.stringify(data);
 		return {
 			characterId,
+			signal,
 			loadGeneration,
 			state,
 			data,
 			fingerprint,
 			recordJson: JSON.stringify(record ?? null),
 			isFirstSave,
-			isCurrent: () => this._state === state && state._data === data && state.getId() === characterId
+			isCurrent: () => this._editing.owns(signal, characterId) && this._state === state && state._data === data && state.getId() === characterId
 				&& (!characterId || this._characterCommitConflict !== characterId)
 				&& this._isCharacterTransactionCurrent({characterId, loadGeneration})
 				&& JSON.stringify(data) === fingerprint,
@@ -5238,6 +5349,7 @@ class CharacterSheetPage {
 	async pCommitCharacterCandidate ({context, candidate, isCurrent}) {
 		const {characterId, state, recordJson, isFirstSave} = context;
 		const recovery = "Export any unsaved edits and reload the character before continuing.";
+		if (!context.signal || context.signal !== this._editing.token()) throw new Error("Editing control changed. Reopen the editor before applying changes.");
 		if (!characterId || state !== this._state || !candidate?._isDetached || candidate.getId() !== characterId || candidate._data === state._data) {
 			throw new Error("The candidate does not belong to the selected character. Reopen the editor.");
 		}
@@ -5256,7 +5368,8 @@ class CharacterSheetPage {
 			}
 			return new Error(`${message} ${recovery}`);
 		};
-		return this._pWithCharacterStorageLock(async () => {
+		return this._editing.track(this._pWithCharacterStorageLock(async () => {
+			await this._editing.requireStorage();
 			const characters = await this._pReadCharacterRoster();
 			if (!current()) throw new Error("The live character or draft changed before saving. Review the changes again.");
 			const index = characters.findIndex(row => row.id === characterId);
@@ -5304,7 +5417,9 @@ class CharacterSheetPage {
 				}
 
 				state.publishCharacterCandidate(candidate);
-				this._activeCharacterRecord = record;
+				this._activeCharacterRecord = this._readableRecord = record;
+				this._acceptedSignature = JSON.stringify(state.toJson());
+				this._editing.active.notifySaved();
 				this._savedCharacters = latest;
 				if (isFirstSave) this._draftCharacter = null;
 				const result = {
@@ -5325,11 +5440,16 @@ class CharacterSheetPage {
 			} finally {
 				this._writingCharacterCandidate = null;
 			}
-		});
+		}));
 	}
 
-	async _saveCurrentCharacter ({
+	_saveCurrentCharacter (options = {}) {
+		return this._editing.track(this._pSaveCharacterSnapshot(options));
+	}
+
+	async _pSaveCharacterSnapshot ({
 		isReturnStatus = false,
+		ownerSignal = this._editing.token(),
 		expectedCharacterId = null,
 		expectedLoadGeneration = null,
 		expectedRecordJson = null,
@@ -5339,7 +5459,7 @@ class CharacterSheetPage {
 		const loadGeneration = this._characterLoadGeneration;
 		// Nested Builder pickers can request autosaves during spawn. Only the
 		// finished candidate, including spawn metadata, may enter the roster.
-		if (!characterId || this._isTemporaryCharacter()
+		if (!this._editing.owns(ownerSignal, characterId) || !characterId || this._isTemporaryCharacter()
 			|| (expectedCharacterId && characterId !== expectedCharacterId)
 			|| (expectedLoadGeneration != null && (this._characterLoadGeneration || 0) !== expectedLoadGeneration)) {
 			return isReturnStatus ? false : undefined;
@@ -5364,6 +5484,7 @@ class CharacterSheetPage {
 		};
 		this._updateSaveIndicator("saving");
 
+		const signature = JSON.stringify(snapshot);
 		const charData = this._stampCharacterSnapshot({...snapshot, id: characterId});
 		// An attempted save makes even a defaults-only draft non-pristine. Keep
 		// its identity for a retry until the roster actually accepts it.
@@ -5373,18 +5494,26 @@ class CharacterSheetPage {
 		// call followed by a refresh/switch still leaves the newest state recoverable by the
 		// loader even if the async IndexedDB write below never settles.
 		// Rest Undo and compensation must check both copies before staging a rescue.
-		if (!guard) this._writeActiveCharacterMirror(charData);
-
+		const pending = this._pendingSave = {signature, charData, rescue: null};
+		const owns = () => this._editing.owns(ownerSignal, characterId) && !this._characterCommitConflict;
+		const conflict = message => {
+			if (owns()) this._characterCommitConflict = characterId;
+			throw new Error(message);
+		};
 		try {
+			if (!guard) {
+				const previous = this._readActiveCharacterMirror(characterId, {isStrict: true});
+				if (previous && JSON.stringify(previous) !== JSON.stringify(this._acceptedMirror)) conflict("The recovery copy changed.");
+				pending.rescue = this._stageRecovery(charData);
+			}
 			const isSaved = await this._pWithCharacterStorageLock(async () => {
+				await this._editing.requireStorage();
 				const characters = await this._pReadCharacterRoster();
-				const isExpectedTransaction = () => (!expectedCharacterId || this._currentCharacterId === expectedCharacterId)
+				const isExpectedTransaction = () => owns() && this._currentCharacterId === characterId
 					&& (expectedLoadGeneration == null || (this._characterLoadGeneration || 0) === expectedLoadGeneration);
-				if (!isExpectedTransaction()) {
-					if (!guard) this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
-					return false;
-				}
+				if (!isExpectedTransaction()) return false;
 				const existingIndex = characters.findIndex(c => c.id === characterId);
+				const base = JSON.stringify(characters[existingIndex] ?? null);
 				if (guard) {
 					if (this._state !== guard.state || this._state._data !== guard.data
 						|| JSON.stringify(guard.data) !== guard.fingerprint) return false;
@@ -5395,32 +5524,60 @@ class CharacterSheetPage {
 						if (mirror) this._clearActiveCharacterMirror(characterId, {expectedSnapshot: mirror});
 						return false;
 					}
-				}
+				} else if (base !== JSON.stringify(this._activeCharacterRecord ?? null)) conflict("The saved character changed. Export your edits before reloading.");
 				if (this._readCharacterDeletionMarker(characterId)) {
 					if (existingIndex < 0) {
-						this._clearActiveCharacterMirror(characterId);
-						throw new Error("This character was deleted. Export unsaved edits before opening another character.");
+						conflict("This character was deleted. Export unsaved edits before opening another character.");
 					}
 					// A prepared marker with a surviving canonical row is an aborted delete.
 					// Clear it before restoring normal rescue behavior.
 					StorageUtil.syncRemove(this._getCharacterDeletionKey(characterId));
-					if (!guard) this._writeActiveCharacterMirror(charData);
+					if (!guard) pending.rescue = this._stageRecovery(charData);
 				}
-				if (existingIndex >= 0) {
-					// A later same-ID save from another tab may have acquired the lock first.
-					if ((Number(characters[existingIndex]._savedAt) || 0) > charData._savedAt) {
-						this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
-						throw new Error("A newer copy of this character was saved in another tab. Export your edits or reload before retrying.");
-					}
-					characters[existingIndex] = charData;
-				} else characters.push(charData);
-
-				if (guard) this._writeActiveCharacterMirror(charData);
-				await StorageUtil.pSet("charsheet-characters", characters);
-				this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
-				if (this._isCharacterTransactionCurrent({characterId, loadGeneration})) this._activeCharacterRecord = charData;
-				this._updateCharacterDropdown(characters);
-				if (this._currentCharacterId === characterId) this._setCharacterUrl(characterId);
+				characters[existingIndex < 0 ? characters.length : existingIndex] = charData;
+				const mirror = this._readActiveCharacterMirror(characterId, {isStrict: true});
+				if (guard) pending.rescue = this._stageRecovery(charData);
+				else if (mirror && JSON.stringify(mirror) !== JSON.stringify(this._acceptedMirror)) conflict("The recovery copy changed.");
+				this._inFlightRecord = charData;
+				// Rapid edits may have queued before this writer first acquired the lock.
+				// Keep the newest rescue valid even if just this earlier write lands.
+				if (this._pendingSave && this._pendingSave !== pending && this._pendingSave.rescue) {
+					this._pendingSave.rescue = this._stageRecovery(this._pendingSave.charData);
+				}
+				let latest;
+				let writeError;
+				try {
+					await StorageUtil.pSet("charsheet-characters", characters);
+				} catch (error) {
+					writeError = error;
+				}
+				try {
+					latest = await this._pReadCharacterRoster();
+				} catch (error) {
+					conflict(`Could not verify this save: ${error.message}`);
+				} finally {
+					this._inFlightRecord = null;
+				}
+				if (!owns()) return false;
+				const actual = JSON.stringify(latest.find(row => row.id === characterId) ?? null);
+				if (actual !== JSON.stringify(charData)) {
+					if (actual !== base) conflict("The saved character changed while saving.");
+					throw writeError || new Error("The browser did not save this character.");
+				}
+				if (this._currentCharacterId !== characterId) {
+					// A guarded transaction can still compensate this exact accepted
+					// payload while its original grant is draining.
+					this._editing.displaced = {signal: ownerSignal, record: charData};
+					return false;
+				}
+				if (writeError) this._reportCharacterStorageError("The character was saved, but browser storage reported an error. Export a backup.", writeError);
+				this._clearActiveCharacterMirror(characterId, {expectedSnapshot: pending.rescue});
+				if (this._acceptedMirror === pending.rescue) this._acceptedMirror = null;
+				this._activeCharacterRecord = this._readableRecord = charData;
+				this._acceptedSignature = signature;
+				this._editing.active.notifySaved();
+				this._updateCharacterDropdown(latest);
+				this._setCharacterUrl(characterId);
 				// Admission of a new draft/copy is its first saved activation. All
 				// subsequent autosaves (including from other tabs) are not navigation.
 				if (this._draftCharacter?.id === characterId) {
@@ -5429,16 +5586,18 @@ class CharacterSheetPage {
 				}
 				return isExpectedTransaction();
 			});
-			if (this._currentCharacterId === characterId && !this._readActiveCharacterMirror(characterId)) {
+			if (owns() && this._currentCharacterId === characterId && this._pendingSave === pending) {
 				this._updateSaveIndicator(isSaved ? "saved" : "error");
 			}
 			return isReturnStatus ? isSaved : undefined;
 		} catch (err) {
 			// Ordinary saves and compensation retain their rescue. A failed Undo must not win on reload.
-			if (guard && restRollbackMirror === undefined) this._clearActiveCharacterMirror(characterId, {expectedSnapshot: charData});
-			if (this._currentCharacterId === characterId) this._updateSaveIndicator("error");
+			if (guard && pending.rescue && restRollbackMirror === undefined && owns()) this._clearActiveCharacterMirror(characterId, {expectedSnapshot: pending.rescue});
+			if (this._editing.owns(ownerSignal, characterId)) this._updateSaveIndicator("error");
 			this._reportCharacterStorageError("Could not save this character. Your sheet has been kept; retry or export a backup before leaving.", err);
 			return isReturnStatus ? false : undefined;
+		} finally {
+			if (this._pendingSave === pending) this._pendingSave = null;
 		}
 	}
 
@@ -5448,33 +5607,48 @@ class CharacterSheetPage {
 		const wasApplied = transaction.wasApplied
 			? snapshot => transaction.wasApplied(snapshot)
 			: snapshot => snapshot?.companions?.some(row => row.id === companionId);
-		// A switch during IndexedDB's in-flight write can make the guarded save
-		// return false after writing. Validate both stores before publishing recovery.
-		await this._pWithCharacterStorageLock(async () => {
+		const check = () => {
+			if (!this._editing.owns(context.signal, context.characterId)
+				|| (this._currentCharacterId === context.characterId && this._characterLoadGeneration !== context.generation)) {
+				throw new Error("Editing control changed. Check the original character before retrying.");
+			}
+		};
+		check();
+		await this._editing.track(this._pWithCharacterStorageLock(async () => {
+			await this._editing.requireStorage();
 			const characters = await this._pReadCharacterRoster();
+			check();
 			const index = characters.findIndex(row => row.id === context.characterId);
 			const canonicalApplied = index >= 0 && wasApplied(characters[index]);
-			const mirror = this._readActiveCharacterMirror(context.characterId);
+			const mirror = this._readActiveCharacterMirror(context.characterId, {isStrict: true});
 			const mirrorApplied = mirror && wasApplied(mirror);
+			if (!canonicalApplied && !mirrorApplied) return;
+			const accepted = this._editing.displaced?.signal === context.signal ? this._editing.displaced.record : this._activeCharacterRecord;
+			if (JSON.stringify(characters[index] ?? null) !== JSON.stringify(accepted ?? null)) {
+				throw new Error("The saved character changed. Check the original character before retrying.");
+			}
 			const isCurrent = this.getState() === context.state && context.state._data === context.data
 				&& this._currentCharacterId === context.characterId && this._characterLoadGeneration === context.generation;
-			if ((isCurrent && !mirror) || mirrorApplied) {
+			const ownsMirror = mirror && JSON.stringify(mirror) === JSON.stringify(this._acceptedMirror);
+			if (mirrorApplied && ownsMirror) {
 				const correctedMirror = isCurrent
 					? {...MiscUtil.copyFast(context.data), id: context.characterId}
-					: transaction.undoData(MiscUtil.copyFast(mirror));
-				// Compensation is not a newer user edit: keep its original precedence.
-				if (mirror) correctedMirror._savedAt = mirror._savedAt;
+					: transaction.undoData(MiscUtil.copyFast(this._getRecoveryData(mirror)));
+				correctedMirror._savedAt = mirror._savedAt;
 				correctedMirror._saveRevision = CryptUtil.uid();
-				this._writeActiveCharacterMirror(correctedMirror);
+				this._stageRecovery(correctedMirror, accepted);
 			}
 			if (!canonicalApplied) return;
 			const correctedCanonical = transaction.undoData(MiscUtil.copyFast(characters[index]));
-			const corrected = this._reconcilePersistedCharacter(correctedCanonical, this._readActiveCharacterMirror(context.characterId)).chosen;
-			characters[index] = this._stampCharacterSnapshot(corrected);
-			this._writeActiveCharacterMirror(characters[index]);
-			await StorageUtil.pSet("charsheet-characters", characters);
-			this._clearActiveCharacterMirror(context.characterId, {expectedSnapshot: characters[index]});
-		});
+			characters[index] = this._stampCharacterSnapshot(correctedCanonical);
+			const staged = !mirror || ownsMirror ? this._stageRecovery(characters[index], accepted) : null;
+			const latest = await this._pWriteCharacterRoster(characters, check);
+			check();
+			if (staged) this._clearActiveCharacterMirror(context.characterId, {expectedSnapshot: staged});
+			if (isCurrent) this._activeCharacterRecord = this._readableRecord = characters[index];
+			this._editing.active.notifySaved();
+			this._updateCharacterDropdown(latest);
+		}));
 	}
 
 	_initItemTransferListener () {
@@ -5545,21 +5719,23 @@ class CharacterSheetPage {
 	}
 
 	async _pAcknowledgeCharacterTransfers (transferResults, {characterId = null, loadGeneration = null} = {}) {
-		if (characterId && !this._isCharacterTransactionCurrent({characterId, loadGeneration})) return;
+		const signal = this._editing.active?.getOwnerSignal();
+		if (!this._editing.owns(signal, characterId) || !this._isCharacterTransactionCurrent({characterId, loadGeneration})) return;
 		await Promise.all(transferResults.map(({config, result}) =>
 			this._pAcknowledgeTransfers({
 				Transfer: config.Transfer,
 				transferIds: result.acknowledgeIds,
 				kind: config.kind,
+				signal,
 				characterId,
 				loadGeneration,
 			}),
 		));
 	}
 
-	async _pAcknowledgeTransfers ({Transfer, transferIds, kind, characterId = null, loadGeneration = null}) {
+	async _pAcknowledgeTransfers ({Transfer, transferIds, kind, characterId = null, loadGeneration = null, signal}) {
 		const fnIsValid = characterId
-			? () => this._isCharacterTransactionCurrent({characterId, loadGeneration})
+			? () => this._editing.owns(signal, characterId) && this._isCharacterTransactionCurrent({characterId, loadGeneration})
 			: null;
 		if (fnIsValid && !fnIsValid()) return false;
 		try {
@@ -5587,17 +5763,16 @@ class CharacterSheetPage {
 	}
 
 	async _pApplyLiveCharacterTransfers ({characterId = this._currentCharacterId} = {}) {
-		if (!characterId) return;
+		const token = this._editing.token();
+		const loadGeneration = this._characterLoadGeneration || 0;
+		if (!characterId || !token || this._characterSaveStatus === "error") return;
 		const previous = this._pLiveCharacterTransferLock || Promise.resolve();
 		let unlock;
 		this._pLiveCharacterTransferLock = new Promise(resolve => { unlock = resolve; });
 		await previous;
 		try {
-			if (this._currentCharacterId !== characterId) return;
-			return await this._pApplyLiveCharacterTransfers_({
-				characterId,
-				loadGeneration: this._characterLoadGeneration || 0,
-			});
+			if (this._editing.token() !== token || !this._isCharacterTransactionCurrent({characterId, loadGeneration})) return;
+			return await this._pApplyLiveCharacterTransfers_({characterId, loadGeneration, token});
 		} finally {
 			unlock();
 		}
@@ -5612,9 +5787,9 @@ class CharacterSheetPage {
 		return state;
 	}
 
-	async _pApplyLiveCharacterTransfers_ ({characterId, loadGeneration}) {
+	async _pApplyLiveCharacterTransfers_ ({characterId, loadGeneration, token}) {
 		for (let conflictCount = 0; ; conflictCount++) {
-			if (!this._isCharacterTransactionCurrent({characterId, loadGeneration})) return;
+			if (token !== this._editing.token() || !this._isCharacterTransactionCurrent({characterId, loadGeneration})) return;
 
 			const baseSnapshot = this._state.toJson();
 			if (!this._canPersistCharacter(baseSnapshot)) return;
@@ -5624,7 +5799,7 @@ class CharacterSheetPage {
 				characterId,
 				state: transferState,
 			});
-			if (!this._isCharacterTransactionCurrent({characterId, loadGeneration})) return;
+			if (token !== this._editing.token() || !this._isCharacterTransactionCurrent({characterId, loadGeneration}) || this._characterSaveStatus === "error") return;
 
 			if (JSON.stringify(this._state.toJson()) !== baseSignature) {
 				if (conflictCount < CharacterSheetPage._LIVE_TRANSFER_MAX_CONFLICT_RETRIES) continue;
@@ -5674,6 +5849,7 @@ class CharacterSheetPage {
 	 */
 	_updateSaveIndicator (status) {
 		this._characterSaveStatus = status;
+		this._editing.render();
 		this._characterLibrary?.render();
 		this._dismissFirstRun();
 		const indicator = document.getElementById("charsheet-save-indicator");
@@ -5689,7 +5865,10 @@ class CharacterSheetPage {
 	}
 
 	async _onImportCharacter () {
+		const token = this._editing.token();
+		const generation = this._characterLoadGeneration;
 		const {jsons, errors} = await InputUiUtil.pGetUserUploadJson({expectedFileTypes: ["character"]});
+		if (!token || token !== this._editing.token() || generation !== this._characterLoadGeneration) return;
 
 		if (errors?.length) {
 			JqueryUtil.doToast({type: "danger", content: `Error importing file: ${errors.join(", ")}`});
@@ -5713,13 +5892,18 @@ class CharacterSheetPage {
 		}
 	}
 
+	getCharacterExportData () {
+		if (!this._editing.token() && this._characterSaveStatus !== "error" && this._readableRecord) return MiscUtil.copyFast(this._readableRecord);
+		return this._state.toJson();
+	}
+
 	_onExportCharacter () {
 		if (!this._currentCharacterId) {
 			JqueryUtil.doToast({type: "warning", content: "No character to export."});
 			return;
 		}
 
-		const charData = this._state.toJson();
+		const charData = this.getCharacterExportData();
 		// Note: DataUtil.userDownload appends ".json" itself — pass bare basename.
 		const filename = `${(charData.name || "character").toLowerCase().replace(/\s+/g, "-")}`;
 		DataUtil.userDownload(filename, charData, {fileType: "character"});
@@ -8043,6 +8227,9 @@ class CharacterSheetPage {
 	 * @param {File} file - The image file to use as portrait
 	 */
 	_handlePortraitFile (file) {
+		const token = this._editing.token();
+		const generation = this._characterLoadGeneration;
+		if (!token) return;
 		if (!file.type.startsWith("image/")) {
 			JqueryUtil.doToast({type: "warning", content: "Please select an image file"});
 			return;
@@ -8056,6 +8243,7 @@ class CharacterSheetPage {
 
 		const reader = new FileReader();
 		reader.onload = (e) => {
+			if (token !== this._editing.token() || generation !== this._characterLoadGeneration) return;
 			const dataUrl = e.target.result;
 			this._state.setAppearance("portraitUrl", dataUrl);
 			this._saveCurrentCharacter();
@@ -15637,15 +15825,18 @@ class CharacterSheetPage {
 		const stateId = state.getId?.();
 		const characterId = this._currentCharacterId;
 		const loadGeneration = this._characterLoadGeneration || 0;
+		const signal = this._editing?.token();
 		return {
 			characterId,
 			loadGeneration,
-			isCurrent: () => this._state === state && state._data === data && state.getId?.() === stateId
+			isCurrent: () => (!this._editing || (signal && signal === this._editing.token()))
+				&& this._state === state && state._data === data && state.getId?.() === stateId
 				&& this._isCharacterTransactionCurrent({characterId, loadGeneration}),
 		};
 	}
 
 	async _pRunResourceAction (key, perform, blocked = false) {
+		if (this._editing && !this._editing.token()) return blocked;
 		this._pendingResourceActions ||= new Map();
 		if (this._pendingResourceActions.get(key)?.isCurrent()) return blocked;
 		const owner = this._getResourceActionOwner();

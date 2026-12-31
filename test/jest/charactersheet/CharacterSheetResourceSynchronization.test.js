@@ -1,4 +1,5 @@
 import "./setup.js";
+import {grantSheetEditor} from "./sheetControlFixture.js";
 import {jest} from "@jest/globals";
 import fs from "node:fs";
 import "../../../js/charactersheet/charactersheet-class-utils.js";
@@ -202,6 +203,7 @@ beforeEach(() => {
 	page._state = new State();
 	page._state.setId("resource-character");
 	page._currentCharacterId = "resource-character";
+	grantSheetEditor(page);
 	page._updateSaveIndicator = jest.fn();
 	page._updateCharacterDropdown = jest.fn();
 	page._setCharacterUrl = jest.fn();

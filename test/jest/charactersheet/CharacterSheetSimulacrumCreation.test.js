@@ -1,6 +1,7 @@
 import {jest} from "@jest/globals";
 import fs from "node:fs";
 import "./setup.js";
+import {grantSheetEditor} from "./sheetControlFixture.js";
 import "../../../js/charactersheet/charactersheet-class-utils.js";
 import "../../../js/charactersheet/charactersheet-state.js";
 import {CharacterSheetNpcExporter} from "../../../js/charactersheet/charactersheet-npc-exporter.js";
@@ -605,6 +606,8 @@ describe("Real Page persistence and Simulacrum compensation", () => {
 		hydrated.actor.setHp(hydrated.actor.getHp().current - 3);
 		expect(state.commitCompanionActor(id, hydrated).ok).toBe(true);
 		roster.push(state.toJson());
+		grantSheetEditor(page);
+		page._activeCharacterRecord = copy(roster[0]);
 		const context = CharacterSheetSimulacrum._captureOwner(page);
 		const before = CharacterSheetSimulacrum._captureRepairFields(state, id);
 		const receipt = state.repairSimulacrum(id, {amount: 3, laboratoryConfirmed: true});
@@ -671,6 +674,7 @@ describe("Real Page persistence and Simulacrum compensation", () => {
 		state.setCurrency("gp", state.getCurrency().gp - 7);
 		state.setNote("backstory", "Keep newer note");
 		roster[0] = state.toJson();
+		page._activeCharacterRecord = copy(roster[0]);
 		page._writeActiveCharacterMirror(page._stampCharacterSnapshot(state.toJson()));
 		page._state = new State();
 		page._currentCharacterId = "other";
@@ -739,6 +743,7 @@ describe("Real Page persistence and Simulacrum compensation", () => {
 		canonical.setCurrency("gp", canonical.getCurrency().gp - 7);
 		canonical.setNote("backstory", "Newer canonical note");
 		roster[0] = {...canonical.toJson(), _savedAt: 20};
+		page._activeCharacterRecord = copy(roster[0]);
 		CharacterSheetSimulacrum._restoreRepairFields(context, before, after, receipt);
 		await CharacterSheetSimulacrum._pPersistRepairRollback(page, context, before, after, receipt);
 		expect(roster[0].companions[0].hp.current).toBe(before.companion.hp.current - 2);
@@ -766,6 +771,8 @@ describe("Real Page persistence and Simulacrum compensation", () => {
 		const {state, page, cast} = makeHarness();
 		const old = addCopy(state);
 		roster.push(state.toJson());
+		grantSheetEditor(page);
+		page._activeCharacterRecord = copy(roster[0]);
 		page._saveCurrentCharacter = Page.prototype._saveCurrentCharacter;
 		const result = await cast();
 		expect(result).toMatchObject({ok: true, committed: true});
@@ -782,6 +789,8 @@ describe("Real Page persistence and Simulacrum compensation", () => {
 		const {state, page, cast} = makeHarness();
 		const oldId = addCopy(state);
 		roster.push(state.toJson());
+		grantSheetEditor(page);
+		page._activeCharacterRecord = copy(roster[0]);
 		page._saveCurrentCharacter = Page.prototype._saveCurrentCharacter;
 		jest.spyOn(StorageUtil, "pSet").mockRejectedValue(new Error("Disk unavailable"));
 		expect(await cast()).toMatchObject({ok: false, committed: false});
@@ -799,6 +808,8 @@ describe("Real Page persistence and Simulacrum compensation", () => {
 		const {state, page, cast} = makeHarness();
 		const oldId = addCopy(state);
 		roster.push(state.toJson());
+		grantSheetEditor(page);
+		page._activeCharacterRecord = copy(roster[0]);
 		page._saveCurrentCharacter = Page.prototype._saveCurrentCharacter;
 		const normalWrite = StorageUtil.pSet.getMockImplementation();
 		let other;
@@ -827,6 +838,8 @@ describe("Real Page persistence and Simulacrum compensation", () => {
 		installStorage();
 		const {state, page, cast} = makeHarness();
 		roster.push(state.toJson());
+		grantSheetEditor(page);
+		page._activeCharacterRecord = copy(roster[0]);
 		page._saveCurrentCharacter = Page.prototype._saveCurrentCharacter;
 		jest.spyOn(StorageUtil, "pSet").mockImplementation(async () => {
 			state.setNote("backstory", "Newer save-time note");
@@ -846,8 +859,11 @@ describe("Real Page persistence and Simulacrum compensation", () => {
 		installStorage();
 		const {state, page, cast} = makeHarness();
 		roster.push(state.toJson());
+		grantSheetEditor(page);
+		page._activeCharacterRecord = copy(roster[0]);
 		page._saveCurrentCharacter = Page.prototype._saveCurrentCharacter;
 		const normalWrite = StorageUtil.pSet.getMockImplementation();
+		let replacement;
 		jest.spyOn(StorageUtil, "pSet").mockImplementationOnce(async (...args) => {
 			await normalWrite(...args);
 			const fresh = new State();
@@ -857,9 +873,11 @@ describe("Real Page persistence and Simulacrum compensation", () => {
 			fresh.setCurrency("gp", 55);
 			state.loadFromJson(fresh.toJson());
 			page._characterLoadGeneration++;
-			page._writeActiveCharacterMirror(page._stampCharacterSnapshot(state.toJson()));
+			replacement = page._saveCurrentCharacter({isReturnStatus: true});
+			expect(page._readActiveCharacterMirror("creator").name).toBe("New imported version");
 		});
 		expect(await cast()).toMatchObject({ok: false, committed: false});
+		expect(await replacement).toBe(true);
 		expect(state.getName()).toBe("New imported version");
 		expect(state.getTotalGold()).toBe(55);
 		expect(state.getNote("backstory")).toBe("New imported note");
