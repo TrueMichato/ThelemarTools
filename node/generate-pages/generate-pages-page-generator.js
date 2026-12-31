@@ -55,6 +55,7 @@ export class PageGeneratorBase {
 	 */
 	_getData () {
 		return {
+			siteQuery: STANDALONE_ASSET_QUERY,
 			pageTitle: this._pageTitle,
 			pageDescription: this._pageDescription,
 			navbarTitle: this._navbarTitle ?? this._pageTitle,
@@ -116,7 +117,7 @@ export class PageGeneratorGeneric extends PageGeneratorBase {
 
 	_getAssetModules () {
 		return [
-			"omnisearch/omnisearch-backing.js", "utils-brew/utils-brew-base.js",
+			"omnisearch/omnisearch-backing.js", "omnisearch/omnisearch-utils-ui.js", "utils-brew/utils-brew-base.js",
 			...this._isItemBuilder ? ["itembuilder/itembuilder-core.js", "charactersheet/charactersheet-materials.js", "itembuilder/itembuilder-composition-rules.js"] : [],
 			...this._assetModules,
 		];
@@ -129,7 +130,6 @@ export class PageGeneratorGeneric extends PageGeneratorBase {
 		return {
 			...super._getData(),
 
-			siteQuery: STANDALONE_ASSET_QUERY,
 			isItemBuilder: this._isItemBuilder,
 			importMap: JSON.stringify({imports}, null, "\t"),
 			scriptsLibAdditional: this._scriptsLibAdditional,

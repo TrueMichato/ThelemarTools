@@ -55,16 +55,16 @@ The Sheet's resource and rest controls, history and spell-material readers must 
 
 Keep the Sheet's Level Up, Quick Build (direct and imported), progression and review modules together with the guarded Page writer. Include the inspection module in the Item Pack map without eagerly importing the converter. The hand-written [Crafting page and Sheet](../crafting/03-generator.md) also pin the renderer, hover loader and catalog together. Keep the shared brew loader, public book cache, load notice and font helper on the same revision, including explicit font script tags. Only the Sheet opts into saving public books. A warm application shell is not proof that the books have been saved.
 
-The common page generator also versions the search scripts, backing module, `utils.js`, brew loader, list script and Items entry. Update `charactersheet.html`, `crafting.html`, `combatmethods.html` and `itemupgrades.html` by hand. Keep the Sheet's picker helper in its import map. Only the Items, Makebrew and DM Screen pages need Item Builder's core mapping. The loader requests the bundled Thelemar book with its own revision but keeps the unversioned book identity. New local book content invalidates the Sheet's previous public-book set; retry missing sources online before reopening affected characters.
+The common page generator uses `siteQuery` for `css/main.css`, `js/navigation.js` and the search scripts, including on the reference and SEO pages. Its import map versions the search backing and UI helpers. Update `charactersheet.html`, `crafting.html`, `combatmethods.html` and `itemupgrades.html` by hand. Keep the Sheet's picker helper in its import map and the retired Journey signpost in the DM Screen map. Only the Items, Makebrew and DM Screen pages need Item Builder's core mapping. The loader requests the bundled Thelemar book with its own revision but keeps the unversioned book identity. New local book content invalidates the Sheet's previous public-book set; retry missing sources online before reopening affected characters.
 
 Version `shared/record-control.js` on the Sheet and Journey pages together with their respective controller/store, `utils.js` and `navigation.js`. The restore gate must agree with both editors. Keep both Simulacrum modules in the Sheet import map: the cast and any recovery must carry the same editing grant as the Page writer. Older tabs do not know about the new locks. Save, export important work and close old tabs before upgrading.
 
-To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-13`). The check compares the Sheet, Items, material projection, bundled Thelemar book and Item Pack responses against the files under `new/`, not just their revision strings. For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
+To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-14`). The check compares the Sheet, Items, material projection, bundled Thelemar book and Item Pack responses against the files under `new/`, not just their revision strings. For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
 
 ```sh
 trees=$(mktemp -d)
 mkdir "$trees/old"
-git archive eaa301412835b7da1b514524a3fa73919eef1d5c -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
+git archive 15c81b36cdf040d122f658c6701af58a732c54e4 -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
 ln -s "$PWD" "$trees/new"
 node test/test-tracker-upgrade.js "$trees"
 ```

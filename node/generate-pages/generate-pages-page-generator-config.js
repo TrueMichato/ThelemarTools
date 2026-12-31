@@ -89,6 +89,7 @@ class _PageGeneratorDmscreen extends _PageGeneratorStandalone {
 	_isItemBuilder = true;
 	_assetModules = [
 		...ENCOUNTER_SHARED_MODULES,
+		"dmscreen/dmscreen-journeytracker-signpost.js",
 		"dmscreen/dmscreen-panel.js",
 		"dmscreen/dmscreen-migrator.js",
 		"dmscreen/panels/initiativetracker/dmscreen-initiativetracker.js",
