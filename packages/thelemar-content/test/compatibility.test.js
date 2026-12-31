@@ -155,20 +155,27 @@ test("external copy dependencies remain unverified, and a local copy only matche
 	expect(report(book).findings).toContainEqual(expect.objectContaining({path: "/item/1/_copy", code: "matched-reference", matchedPath: "/item/0"}));
 });
 
-async function checkReferenceParity (path, spells, subclasses = []) {
-	const paths = [path, ...spells, ...subclasses];
-	const files = paths.map(name => new File([readFileSync(name)], basename(name)));
-	const [file] = files;
+async function checkReferenceParity (path, references) {
+	const files = [];
+	const load = name => {
+		const file = new File([readFileSync(name)], basename(name));
+		files.push({name, file});
+		return file;
+	};
+	const file = load(path);
 	const book = await readJsonFile(file);
+	const args = [fileURLToPath(new URL("../cli.js", import.meta.url)), path];
+	const selections = {};
+	for (const [kind, paths] of Object.entries(references)) {
+		selections[`${kind}ReferenceFiles`] = paths.map(load);
+		for (const name of paths) args.push(`--${kind}-reference`, name);
+	}
 	const browser = await createBrowserCompatibilityReporter({
 		brewFiles,
 		scenesFile: scenesPath && new File([readFileSync(scenesPath)], "shared.json"),
-		spellReferenceFiles: files.slice(1, 1 + spells.length),
-		subclassReferenceFiles: files.slice(1 + spells.length),
+		...selections,
 	});
 	const result = browser(book);
-	const args = [fileURLToPath(new URL("../cli.js", import.meta.url)), path,
-		...spells.flatMap(name => ["--spell-reference", name]), ...subclasses.flatMap(name => ["--subclass-reference", name])];
 	if (scenesPath) args.push("--scenes", scenesPath);
 	const cli = spawnSync(process.execPath, args, {encoding: "utf8", maxBuffer: 8 * 1024 * 1024});
 	expect(cli.stderr).toBe("");
@@ -177,14 +184,14 @@ async function checkReferenceParity (path, spells, subclasses = []) {
 	const original = report(book);
 	expect(result.schemaStatus).toBe(original.schemaStatus);
 	expect(book).toEqual(await readJsonFile(file));
-	for (const [i, name] of paths.entries()) expect(readFileSync(name).equals(Buffer.from(await files[i].arrayBuffer()))).toBe(true);
+	for (const {name, file} of files) expect(readFileSync(name).equals(Buffer.from(await file.arrayBuffer()))).toBe(true);
 	return {original, result};
 }
 
 test("the CLI and browser find only the 24 TGTT direct spell parents in the six selected sources", async () => {
 	const path = "homebrew/TravelersGuidetoThelemar.json";
 	const paths = ["phb", "xphb", "ai", "xge", "tce", "llk"].map(id => `data/spells/spells-${id}.json`);
-	const {original, result} = await checkReferenceParity(path, paths);
+	const {original, result} = await checkReferenceParity(path, {spell: paths});
 	expect(original.summary.findingsByCode["unverified-copy"]).toBe(209);
 	expect(original.summary.spellReferenceFiles).toBeUndefined();
 	expect(result.summary.findingsByCode).toEqual({...original.summary.findingsByCode, "unverified-copy": 185, "matched-spell-parent": 24});
@@ -220,7 +227,7 @@ test("supplied, absent, duplicate, self and incomplete identities stay distinct;
 	writeFileSync(first, JSON.stringify({spell: [parent, {name: "Spark", source: "XPHB", _copy: {name: "Unknown", source: "Other"}}]}));
 	writeFileSync(second, JSON.stringify({_meta: {sources: [{json: "Empty"}]}, item: [parent], spell: [{name: "SPARK ", source: " phb "}]}));
 	try {
-		const {result} = await checkReferenceParity(path, [first, second]);
+		const {result} = await checkReferenceParity(path, {spell: [first, second]});
 		const copies = result.findings.filter(it => it.target === "book:spell" && it.path.endsWith("/_copy"));
 		expect(copies).toMatchObject([
 			{code: "matched-spell-parent", matchedFile: "one.json", matchedPath: "/spell/1", disposition: "unknown"},
@@ -240,13 +247,114 @@ test("supplied, absent, duplicate, self and incomplete identities stay distinct;
 	}
 }, 30000);
 
+test("TGTT's 18 other direct copies match in both reports without resolving dependencies or changing the book", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "local-class-"));
+	const sample = join(dir, "sample.json");
+	writeFileSync(sample, JSON.stringify({class: [{name: " Illrigger ", source: "illriggerrevised", _copy: {name: "Not followed"}}]}));
+	try {
+		const {original, result} = await checkReferenceParity("homebrew/TravelersGuidetoThelemar.json", {
+			race: ["data/races.json"], item: ["data/items.json"], class: ["data/class/class-sidekick.json", sample],
+		});
+		expect(result.summary.findingsByCode).toEqual({
+			...original.summary.findingsByCode,
+			"unverified-copy": 191,
+			"unverified-dependency": 38,
+			"matched-race-parent": 15,
+			"matched-item-parent": 2,
+			"matched-class-parent": 1,
+		});
+		const copies = result.findings.filter(it => it.code.startsWith("matched-"));
+		expect(copies).toContainEqual(expect.objectContaining({path: "/class/13/_copy", matchedFileNumber: 2, matchedFile: "sample.json", matchedPath: "/class/0"}));
+		for (const kind of ["race", "item"]) {
+			const file = `${kind}s.json`;
+			const rows = JSON.parse(readFileSync(`data/${file}`))[kind];
+			for (const match of copies.filter(it => it.target === `book:${kind}`)) {
+				expect(match).toMatchObject({matchedFileNumber: 1, matchedFile: file, matchedPath: expect.stringMatching(`^/${kind}/\\d+$`), disposition: "unknown"});
+				expect(rows[match.matchedPath.split("/")[2]]).toMatchObject(match.reference);
+			}
+		}
+		expect(result.findings.filter(it => !it.path.endsWith("/_copy"))).toEqual(original.findings.filter(it => !it.path.endsWith("/_copy")));
+		expect(JSON.stringify(result.entities)).toBe(JSON.stringify(original.entities));
+	} finally {
+		unlinkSync(sample);
+		rmdirSync(dir);
+	}
+}, 60000);
+
+test.each([["race", "subrace"], ["item", "baseitem"], ["class", "subclass"]])("%s parents never use a nearby collection, edition, inherited name or first duplicate", async (kind, other) => {
+	const target = {name: "Beacon", source: "PHB"};
+	const duplicate = {name: "Twin", source: "XPHB"};
+	const file = new File([JSON.stringify({
+		_meta: {sources: [{json: "Empty"}]},
+		[kind]: [{...target, source: "XPHB"}, duplicate],
+		[other]: [target, {...target, source: "Empty"}],
+	})], "sample.json");
+	const inspect = await createBrowserCompatibilityReporter({[`${kind}ReferenceFiles`]: [file, file, file]});
+	const copy = _copy => ({name: "Child", source: "Local", _copy});
+	const book = {[kind]: [
+		copy(target), copy({...target, source: "Empty"}), copy(duplicate),
+		{name: "Self", source: "Home", _copy: {name: " self ", source: "HOME"}},
+		copy({source: "XPHB"}), {source: "Local", _copy: duplicate},
+	]};
+	const copies = inspect(book).findings.filter(it => it.path.endsWith("/_copy"));
+	expect(copies).toMatchObject([
+		{code: `unverified-${kind}-source`, disposition: "unknown"},
+		{code: `missing-${kind}-parent`, disposition: "blocked"},
+		{code: `ambiguous-${kind}-parent`, disposition: "blocked", candidateCount: 3, examples: [{fileNumber: 1, path: `/${kind}/1`}, {fileNumber: 2, path: `/${kind}/1`}]},
+		{code: kind === "item" ? "unresolved-reference" : `self-${kind}-parent`, disposition: "blocked"},
+		{code: kind === "item" ? "unresolved-reference" : `incomplete-${kind}-parent`, disposition: "blocked"},
+		{code: `incomplete-${kind}-parent`, disposition: "blocked"},
+	]);
+	expect(copies.every(it => !it.matchedPath)).toBe(true);
+});
+
+test("item references cannot replace same-book verdicts, base items or composition links", async () => {
+	const local = name => ({name, source: "DemoSample"});
+	const copy = name => ({...local(`Copy of ${name}`), _copy: local(name)});
+	const book = ordinary();
+	book.item.push(copy("Road Token"), local("Twin"), local("TWIN"), copy("Twin"), copy("Missing"));
+	book.item[0].material = local("Iron");
+	book.baseitem = [{...local("New"), _copy: {name: "Other", source: "DMG"}}];
+	const reference = {item: [local("Road Token"), local("Twin"), local("Missing")], itemMaterial: [local("Iron")], baseitem: [book.baseitem[0]._copy]};
+	const before = (await createBrowserCompatibilityReporter())(book);
+	const after = (await createBrowserCompatibilityReporter({itemReferenceFiles: [new File([JSON.stringify(reference)], "items.json")]}))(book);
+	expect(after.findings).toEqual(before.findings);
+	expect(after.findings).toEqual(expect.arrayContaining([
+		expect.objectContaining({path: "/item/1/_copy", code: "matched-reference", matchedPath: "/item/0"}),
+		expect.objectContaining({path: "/item/4/_copy", code: "unresolved-reference", reason: expect.stringMatching(/ambiguous/i)}),
+		expect.objectContaining({path: "/item/5/_copy", code: "unresolved-reference"}),
+		expect.objectContaining({path: "/item/0/material", code: "unresolved-reference"}),
+		expect.objectContaining({path: "/baseitem/0/_copy", code: "unverified-copy"}),
+	]));
+});
+
+test("preflight every kind before reading any reference; keep the ordinary budgets independent", async () => {
+	const unreadable = new File(["{"], "must-not-read.json");
+	const full = {};
+	for (const kind of ["race", "item", "class"]) {
+		const key = `${kind}ReferenceFiles`;
+		const file = value => new File([JSON.stringify({[kind]: [], ...value})], "reference.json");
+		const empty = file({});
+		const padded = new File([empty, " ".repeat(5 * 1024 * 1024 - 16 * empty.size)], "large.json");
+		full[key] = [padded, ...Array(15).fill(empty)];
+		const check = files => createBrowserCompatibilityReporter({spellReferenceFiles: [unreadable], [key]: files});
+		await expect(check([...full[key], empty])).rejects.toThrow(`16 ${kind} reference files`);
+		await expect(check([padded, padded])).rejects.toThrow(/5 MiB/);
+		const many = file({other: Array(2501).fill({})});
+		await expect(createBrowserCompatibilityReporter({[key]: [many, many]})).rejects.toThrow(/5,000 records/);
+		await expect(createBrowserCompatibilityReporter({[key]: [empty, file({[kind]: [{name: "Missing source"}]})]})).rejects.toThrow(`/${kind}/0`);
+	}
+	const report = (await createBrowserCompatibilityReporter(full))(ordinary());
+	for (const key of Object.keys(full)) expect(report.summary[key]).toHaveLength(16);
+});
+
 const subclass = {name: "Beacon Order", shortName: "Beacon", source: "Lamp", className: "Fighter", classSource: "PHB"};
 const subclassFile = book => new File([JSON.stringify(book)], "classes.json");
 const checkSubclasses = (...subclassReferenceFiles) => createBrowserCompatibilityReporter({subclassReferenceFiles});
 
 test("the bundled class files identify direct TGTT parents without inferring another edition or source", async () => {
 	const classes = Object.values(JSON.parse(readFileSync("data/class/index.json"))).map(file => `data/class/${file}`);
-	const {original, result} = await checkReferenceParity("homebrew/TravelersGuidetoThelemar.json", [], classes);
+	const {original, result} = await checkReferenceParity("homebrew/TravelersGuidetoThelemar.json", {subclass: classes});
 	expect(original.summary.subclassReferenceFiles).toBeUndefined();
 	expect(result.summary.subclassReferenceFiles).toHaveLength(15);
 	expect(result.summary.subclassReferenceFiles).toContainEqual({file: "class-sidekick.json", records: 0, sources: []});
@@ -297,7 +405,7 @@ test("subclass comparisons use the target, not inherited child names, aliases, o
 	writeFileSync(files[1], JSON.stringify({subclass: [{...subclass, _copy: {name: "Not followed"}}, twin]}));
 	writeFileSync(files[2], JSON.stringify({_meta: {sources: [{json: "Empty"}]}, subclass: [twin, twin]}));
 	try {
-		const {result} = await checkReferenceParity(files[0], [], files.slice(1));
+		const {result} = await checkReferenceParity(files[0], {subclass: files.slice(1)});
 		const copies = result.findings.filter(it => it.target === "book:subclass" && it.path.endsWith("/_copy"));
 		expect(copies).toMatchObject([
 			{code: "matched-subclass-parent", matchedFile: "one.json", matchedFileNumber: 1, matchedPath: "/subclass/0", disposition: "unknown"},

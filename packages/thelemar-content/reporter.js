@@ -12,9 +12,9 @@ const CAVEATS = [
 ];
 const LOCAL_SCOPE = "Only same-book item composition and item/baseitem copy identities are matched. No external books, inline tags, inheritance expansion or gameplay legality were checked.";
 function scope (indexes) {
-	const kinds = ["spell", "subclass"].filter(kind => indexes[kind]);
+	const kinds = Object.keys(indexes);
 	if (!kinds.length) return LOCAL_SCOPE;
-	return `Only same-book item links and direct ${kinds.join(" and ")} _copy identities in selected files were checked. No nested copies, _mod, dependency loading, inline tags or gameplay checks. A unique parent does not validate inheritance or change the schema verdict.`;
+	return `Only same-book item links and direct ${kinds.join(kinds.length > 2 ? ", " : " and ")} _copy identities in selected files were checked. No nested copies, _mod, dependency loading, inline tags or gameplay checks. A unique parent does not validate inheritance or change the schema verdict.`;
 }
 
 export function child (path, key) {
@@ -127,7 +127,7 @@ function checkParent (index, kind, path, record) {
 	const base = {path, target: `book:${kind}`, reference: identity(record._copy), disposition: "blocked"};
 	// Subclass copies can inherit both names; never fill target fields from the child.
 	if (!key || (!isSubclass && !own)) {
-		const remedy = isSubclass ? `Check the parent’s ${fields}.` : "Give both the spell and its _copy a name and source.";
+		const remedy = isSubclass ? `Check the parent’s ${fields}.` : `Give both the ${kind} and its _copy a name and source.`;
 		return {...base, code: `incomplete-${kind}-parent`, reason: `Incomplete ${key ? "record" : "parent"} identity.`, remedy};
 	}
 	if (key === own) {
@@ -206,6 +206,16 @@ function checkReference (book, path, kind, ref, isCopy) {
 	};
 }
 
+function checkCopy (book, path, kind, record, indexes) {
+	if (!Object.hasOwn(indexes, kind)) return checkReference(book, path, kind, record._copy, true);
+	if (kind === "item") {
+		// Only external item copies can go to the selected files. Never override a local verdict.
+		const local = checkReference(book, path, kind, record._copy, true);
+		if (local.code !== "unverified-copy") return local;
+	}
+	return checkParent(indexes[kind], kind, path, record);
+}
+
 function inspectLinks (book, composition, findings, indexes = {}) {
 	for (const [kind, sources] of Object.entries(book._meta?.dependencies ?? {})) {
 		rows(sources).forEach((source, index) => findings.push({
@@ -222,11 +232,7 @@ function inspectLinks (book, composition, findings, indexes = {}) {
 		rows(collection).forEach((record, index) => {
 			if (!record || typeof record !== "object") return;
 			const path = child(child("", kind), index);
-			if (Object.hasOwn(record, "_copy")) {
-				findings.push(Object.hasOwn(indexes, kind) && indexes[kind]
-					? checkParent(indexes[kind], kind, `${path}/_copy`, record)
-					: checkReference(book, `${path}/_copy`, kind, record._copy, true));
-			}
+			if (Object.hasOwn(record, "_copy")) findings.push(checkCopy(book, `${path}/_copy`, kind, record, indexes));
 			if (!["item", "baseitem"].includes(kind) || composition.problem) return;
 			const value = getItemComposition(record);
 			if (!Object.keys(value).length) return;
@@ -283,8 +289,7 @@ export function compatibilityReporter (profile, composition, indexes = {}) {
 		const {status, errors} = profile.check?.(book) ?? {status: "unverified", errors: []};
 		const findings = [];
 		const caveats = [...CAVEATS, scope(indexes)];
-		if (indexes.spell) summary.spellReferenceFiles = structuredClone(indexes.spell.files);
-		if (indexes.subclass) summary.subclassReferenceFiles = structuredClone(indexes.subclass.files);
+		for (const [kind, index] of Object.entries(indexes)) summary[`${kind}ReferenceFiles`] = structuredClone(index.files);
 		if (profile.problem) {
 			const reason = profile.check
 				? `${profile.problem} Diagnostics only: missing scene wall/light definitions fail closed and may cause extra branch errors.`

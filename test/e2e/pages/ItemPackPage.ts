@@ -30,6 +30,9 @@ export class ItemPackPage {
 	get bookFile () { return this.field("Book JSON"); }
 	get spellFiles () { return this.field("Spell reference files (optional)"); }
 	get subclassFiles () { return this.field("Subclass reference files (optional)"); }
+	get speciesFiles () { return this.field("Species reference files (optional)"); }
+	get itemFiles () { return this.field("Item reference files (optional)"); }
+	get classFiles () { return this.field("Class reference files (optional)"); }
 	get subclassSelection () { return this.page.locator("#subclass-selection"); }
 	get searchFindings () { return this.field("Search findings"); }
 

@@ -1,6 +1,7 @@
 export const MAX_BOOK_BYTES = 5 * 1024 * 1024;
+export const PARENT_KINDS = ["spell", "subclass", "race", "item", "class"];
 export const SUBCLASS_FIELDS = ["name", "shortName", "source", "className", "classSource"];
-const SPELL_FIELDS = ["name", "source"];
+const NAME_SOURCE_FIELDS = ["name", "source"];
 const BOOK_LIMITS = {collections: 100, fields: 125000};
 const SUBCLASS_LIMITS = {collections: 200, fields: 160000};
 
@@ -60,7 +61,7 @@ export function normalized (value) {
 }
 
 export function parentKey (record, kind) {
-	const parts = (kind === "subclass" ? SUBCLASS_FIELDS : SPELL_FIELDS).map(key => normalized(record?.[key]));
+	const parts = (kind === "subclass" ? SUBCLASS_FIELDS : NAME_SOURCE_FIELDS).map(key => normalized(record?.[key]));
 	return parts.every(Boolean) ? JSON.stringify(parts) : null;
 }
 
@@ -90,9 +91,8 @@ async function readReference (file, kind, totals, signal) {
 }
 
 async function loadIndex (files, kind, signal) {
-	if (!files.length) return null;
 	const isSubclass = kind === "subclass";
-	const label = isSubclass ? "Subclass" : "Spell";
+	const label = kind === "race" ? "Species" : kind[0].toUpperCase() + kind.slice(1);
 	const totals = {collections: 0, records: 0, fields: 0};
 	const index = {files: [], sources: new Set(), byIdentity: new Map(), bySource: new Map()};
 	for (const [i, file] of files.entries()) {
@@ -127,10 +127,19 @@ async function loadIndex (files, kind, signal) {
 	return index;
 }
 
-export async function loadParentIndexes (spells, subclasses, signal) {
-	preflight(spells, "spell", 16, 5);
-	preflight(subclasses, "subclass", 24, 8);
-	const spell = await loadIndex(spells, "spell", signal);
-	const subclass = await loadIndex(subclasses, "subclass", signal);
-	return {spell, subclass};
+export async function loadParentIndexes (references, signal) {
+	const selections = PARENT_KINDS.map(kind => {
+		const files = references[`${kind}ReferenceFiles`];
+		return [kind, files === undefined ? [] : Array.from(files)];
+	});
+	// Check every selection's file and byte budget before reading the first reference.
+	for (const [kind, files] of selections) {
+		if (kind === "subclass") preflight(files, kind, 24, 8);
+		else preflight(files, kind, 16, 5);
+	}
+	const indexes = {};
+	for (const [kind, files] of selections) {
+		if (files.length) indexes[kind] = await loadIndex(files, kind, signal);
+	}
+	return indexes;
 }

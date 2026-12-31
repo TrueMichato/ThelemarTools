@@ -40,8 +40,9 @@ async function loadProfile (brewFiles, scenesFile) {
 	}
 }
 
-export async function createBrowserCompatibilityReporter ({brewFiles, scenesFile, spellReferenceFiles = [], subclassReferenceFiles = [], signal} = {}) {
-	const indexes = await loadParentIndexes(Array.from(spellReferenceFiles), Array.from(subclassReferenceFiles), signal);
+export async function createBrowserCompatibilityReporter (options = {}) {
+	const {brewFiles, scenesFile, signal} = options;
+	const indexes = await loadParentIndexes(options, signal);
 	signal?.throwIfAborted();
 	const profile = await loadProfile(brewFiles, scenesFile);
 	signal?.throwIfAborted();

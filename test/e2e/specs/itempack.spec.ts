@@ -26,6 +26,7 @@ const beacon = (): Book & {itemUpgrade: (Ref & {upgradeType: string[]; prerequis
 const scenes = process.env.THELEMAR_SCENES_SCHEMA;
 const spellPaths = ["phb", "xphb", "ai", "xge", "tce", "llk"].map(id => `data/spells/spells-${id}.json`);
 const classPaths = Object.values<string>(JSON.parse(readFileSync("data/class/index.json", "utf8"))).map(name => `data/class/${name}`);
+const reference = (name: string, value: unknown) => ({name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(value))});
 
 function checkRequests (requests: string[], url: string) {
 	const {origin} = new URL(url);
@@ -77,7 +78,7 @@ test.describe("read-only book inspection", () => {
 		await expect(editor.bookReport).toContainText("137 direct subclass parents matched. 30 to review.");
 		await expect(editor.bookReport).toContainText("Subclass sources not supplied (29)");
 		await expect(editor.bookReport).toContainText("Copies not verified (42)");
-		await expect(editor.bookReport).toContainText("1,602 records: 1 blocked, 1,601 unknown");
+		await expect(editor.bookReport).toContainText("1,658 records: 1 blocked, 1,657 unknown");
 		await expect(await editor.bookGroup("Subclass reference files (15)")).toContainText("class-sidekick.json · 0 subclasses");
 		await editor.choice("Collection").selectOption({label: "subclass"});
 		await editor.choice("Finding category").selectOption({label: "Matched subclass parents"});
@@ -123,10 +124,9 @@ test.describe("read-only book inspection", () => {
 		await editor.showInspection();
 		const parent = {name: "Beacon", shortName: "Light", source: "Lamp", className: "Fighter", classSource: "XPHB"};
 		await editor.chooseBook({subclass: [{source: "Home", _copy: parent}]});
-		const input = (name: string, value: unknown) => ({name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(value))});
-		const first = input("one.json", {subclass: [parent]});
-		const second = input("<img>.json", {subclass: [{...parent, classSource: "<img onerror=alert(1)>"}]});
-		await editor.subclassFiles.setInputFiles([first, input("two.json", {subclass: [parent]})]);
+		const first = reference("one.json", {subclass: [parent]});
+		const second = reference("<img>.json", {subclass: [{...parent, classSource: "<img onerror=alert(1)>"}]});
+		await editor.subclassFiles.setInputFiles([first, reference("two.json", {subclass: [parent]})]);
 		await editor.inspect();
 		await expect(editor.bookReport).toContainText("0 direct subclass parents matched. 1 to review.");
 		await editor.bookGroup("Ambiguous subclass parents (1)");
@@ -151,9 +151,9 @@ test.describe("read-only book inspection", () => {
 		await expect(editor.bookReport).not.toContainText("one.json");
 		for (const [bad, message] of [
 			[{...first, buffer: Buffer.from("{")}, "Invalid JSON"],
-			[input("backup.json", {sync: {}, subclass: []}), "site backup"],
-			[input("wrong.json", {spell: []}), "/subclass"],
-			[input("large.json", {subclass: [], extra: "x".repeat(5 * 1024 * 1024)}), "exceeds 5 MiB"],
+			[reference("backup.json", {sync: {}, subclass: []}), "site backup"],
+			[reference("wrong.json", {spell: []}), "/subclass"],
+			[reference("large.json", {subclass: [], extra: "x".repeat(5 * 1024 * 1024)}), "exceeds 5 MiB"],
 		] as const) {
 			await editor.subclassFiles.setInputFiles([second, bad]);
 			await expect(editor.bookReport).toBeEmpty();
@@ -205,7 +205,7 @@ test.describe("read-only book inspection", () => {
 		await editor.choice("Disposition").selectOption("blocked");
 		await expect(editor.bookReport).toContainText("No findings match");
 		await expect(editor.bookReport).toContainText("Whole-book schema: unverified");
-		await expect(editor.bookReport).toContainText("1,602 records: 0 blocked, 1,602 unknown");
+		await expect(editor.bookReport).toContainText("1,658 records: 0 blocked, 1,658 unknown");
 		await editor.button("Reset filters").press("Enter");
 		await expect(editor.searchFindings).toBeFocused();
 		await expect(editor.bookReport).toContainText("248 of 248 findings");
@@ -247,11 +247,11 @@ test.describe("read-only book inspection", () => {
 		await expect(editor.bookError).toBeEmpty();
 		await expect(editor.bookReport.getByRole("heading", {name: /TravelersGuidetoThelemar/})).toBeFocused();
 		await expect(editor.bookReport).toContainText("Whole-book schema: invalid");
-		await expect(editor.bookReport).toContainText("1,602 records: 516 blocked, 1,086 unknown");
+		await expect(editor.bookReport).toContainText("1,658 records: 572 blocked, 1,086 unknown");
 		const totals = await editor.bookGroup("Collections (22)");
 		await expect(totals).toContainText("combatMethod (outside schema)321");
 		await expect(totals).toContainText("classFeature353");
-		await expect(totals).toContainText("473 records in collections outside");
+		await expect(totals).toContainText("529 records in collections outside");
 		await expect(editor.bookReport).toContainText("Findings (359)");
 		const diagnostics = await editor.bookGroup("Brew schema diagnostics (112)");
 		await expect(diagnostics).toContainText("1–15 of 112");
@@ -277,11 +277,31 @@ test.describe("read-only book inspection", () => {
 		await editor.spellFiles.setInputFiles(spellPaths);
 		await editor.inspect();
 		await expect(editor.bookReport).toContainText("Whole-book schema: invalid");
-		await expect(editor.bookReport).toContainText("1,602 records: 517 blocked, 1,085 unknown");
+		await expect(editor.bookReport).toContainText("1,658 records: 573 blocked, 1,085 unknown");
 		await expect(editor.bookReport).toContainText("Brew schema diagnostics (112)");
 		await expect(editor.bookReport).toContainText("137 direct subclass parents matched");
 		await expect(editor.bookReport).toContainText("24 direct spell parents matched");
 		await expect(editor.bookReport).toContainText("Copies not verified (18)");
+		await editor.speciesFiles.setInputFiles("data/races.json");
+		await editor.itemFiles.setInputFiles("data/items.json");
+		await editor.classFiles.setInputFiles(reference("class-sample.json", {class: [{name: "Illrigger", source: "IllriggerRevised"}]}));
+		await editor.inspect();
+		await expect(editor.bookReport).toContainText("15 direct species parents matched. 0 to review.");
+		await expect(editor.bookReport).toContainText("2 direct item parents matched. 0 to review.");
+		await expect(editor.bookReport).toContainText("1 direct class parent matched. 0 to review.");
+		await expect(editor.bookReport).not.toContainText("Copies not verified");
+		await expect(editor.bookReport).toContainText("Dependencies not loaded (38)");
+		await expect(editor.bookReport).toContainText("Whole-book schema: invalid");
+		await expect(editor.bookReport).toContainText("1,658 records: 573 blocked, 1,085 unknown");
+		for (const [category, path, match] of [
+			["Matched species parents", "/race/12/_copy", "races.json /race/2"],
+			["Matched item parents", "/item/18/_copy", "items.json /item/218"],
+			["Matched class parents", "/class/13/_copy", "class-sample.json /class/0"],
+		]) {
+			await editor.choice("Finding category").selectOption({label: category});
+			await expect(await editor.bookFinding(path)).toContainText(`File 1: ${match}`);
+		}
+		await editor.checkWidth();
 		await expect(editor.bookReport).toContainText("Findings (359)");
 		await expect(editor.button("Download master")).toHaveCount(0);
 		await expect(editor.button("Download portable")).toHaveCount(0);
@@ -290,6 +310,75 @@ test.describe("read-only book inspection", () => {
 		expect(await editor.storage()).toEqual(storage);
 		expect(readFileSync(path).equals(bytes)).toBe(true);
 		checkRequests(requests, page.url());
+	});
+
+	test("changing one reference kind cancels pending reads and preserves the other selections and draft", async ({page}) => {
+		const editor = new ItemPackPage(page);
+		await page.setViewportSize({width: 390, height: 844});
+		await page.emulateMedia({colorScheme: "dark"});
+		await editor.goto();
+		await editor.open(example());
+		await editor.entries.fill("[");
+		await editor.showInspection();
+		const parent = {name: "Beacon", source: "PHB"};
+		const copy = {name: "New", source: "Home", _copy: parent};
+		await editor.chooseBook({race: [copy], item: [copy], class: [copy]});
+		await editor.speciesFiles.setInputFiles(reference("species.json", {race: [parent]}));
+		await editor.itemFiles.setInputFiles([reference("a.json", {item: [parent]}), reference("b.json", {item: [parent]})]);
+		await editor.classFiles.setInputFiles(reference("class.json", {class: [parent]}));
+		await editor.holdBookRead("class.json");
+		await editor.classFiles.dispatchEvent("cancel");
+		await editor.releaseBookRead();
+		await expect(editor.bookStatus).toContainText("cancelled");
+		await expect(editor.bookReport).toBeEmpty();
+		await editor.holdBookRead("species.json");
+		await editor.classFiles.setInputFiles(reference("other.json", {class: [{...parent, source: "XPHB"}]}));
+		await editor.inspect();
+		await editor.releaseBookRead();
+		await expect(editor.bookReport).toContainText("Class sources not supplied (1)");
+		await expect(editor.bookReport).toContainText("Matched species parents (1)");
+		await editor.bookGroup("Ambiguous item parents (1)");
+		const issue = await editor.bookFinding("/item/0/_copy");
+		await expect(issue).toContainText("File 1: a.json /item/0");
+		await expect(issue).toContainText("File 2: b.json /item/0");
+		await editor.button("Remove item references").press("Enter");
+		await expect(editor.itemFiles).toBeFocused();
+		await expect(editor.bookReport).toBeEmpty();
+		await editor.inspect();
+		await expect(editor.bookReport).toContainText("Copies not verified (1)");
+		await expect(editor.bookReport).toContainText("Matched species parents (1)");
+		await expect(editor.bookReport).toContainText("Class sources not supplied (1)");
+		await editor.itemFiles.setInputFiles(Array.from({length: 17}, (_, i) => reference(`${i}.json`, {item: []})));
+		await editor.inspect();
+		await expect(editor.bookError).toContainText("16 item reference files");
+		await expect(editor.bookReport).toBeEmpty();
+		await editor.button("Clear inspection").tap();
+		for (const field of [editor.speciesFiles, editor.itemFiles, editor.classFiles]) await expect(field).toHaveValue("");
+		await expect(editor.entries).toHaveValue("[");
+		await expect(editor.button("Download master")).toBeDisabled();
+		await expect(editor.button("Download portable")).toHaveCount(0);
+		await editor.checkWidth();
+	});
+
+	test("a cached spell/subclass-only engine cannot display a partial report", async ({page}) => {
+		const editor = new ItemPackPage(page);
+		await page.route("**/itempack-engine.js*", route => route.fulfill({
+			contentType: "text/javascript",
+			body: `export * from "./itempack-engine.js?fixture";
+				import {createBrowserCompatibilityReporter as inspect} from "./itempack-engine.js?fixture";
+				export const createBrowserCompatibilityReporter = ({spellReferenceFiles, subclassReferenceFiles}) => inspect({spellReferenceFiles, subclassReferenceFiles});`,
+		}), {times: 1});
+		await editor.goto();
+		await editor.showInspection();
+		await editor.chooseBook(example());
+		await editor.spellFiles.setInputFiles(spellPaths[0]);
+		for (const [input, kind] of [[editor.speciesFiles, "race"], [editor.itemFiles, "item"], [editor.classFiles, "class"]] as const) {
+			await input.setInputFiles(reference("selected.json", {[kind]: []}));
+			await editor.inspect();
+			await expect(editor.bookError).toContainText("cached engine");
+			await expect(editor.bookReport).toBeEmpty();
+			await input.setInputFiles([]);
+		}
 	});
 
 	test("ambiguous and failed inspections leave an invalid draft and the original master intact", async ({page}) => {
@@ -404,6 +493,9 @@ test.describe("read-only book inspection", () => {
 		await editor.bookSchemas(scenes);
 		await editor.spellFiles.setInputFiles(spellPaths);
 		await editor.subclassFiles.setInputFiles(classPaths);
+		await editor.speciesFiles.setInputFiles("data/races.json");
+		await editor.itemFiles.setInputFiles("data/items.json");
+		await editor.classFiles.setInputFiles("data/class/class-sidekick.json");
 		await editor.inspect();
 		await expect(editor.bookReport).toContainText("Whole-book schema: valid");
 		await expect(editor.approvals.first()).toBeChecked();

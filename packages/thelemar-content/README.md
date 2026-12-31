@@ -45,7 +45,7 @@ For the browser, import `createBrowserCompatibilityReporter` and `readJsonFile` 
 - `findings` give the owning `entity` pointer (`""` for the book), field `path`, `target`, `code`, `disposition`, `reason` and `remedy`. `blocked` means do not send that structure or link as-is. `unknown` means no fidelity claim, including for fields without diagnostics. A failed schema alternative does not by itself prove a field is forbidden in every alternative.
 - Native composition is checked separately with `getItemComposition` and `schema/site/item-composition.json`, **without stripping it from brew validation**. Material, resonance, upgrade, gemstone and item/baseitem `_copy` links require a unique case-insensitive name and source in the corresponding collection. `matched-reference` proves only that identity match. Missing or ambiguous component links block; by default external copy bases, non-item copies and declared book dependencies remain unverified. No tag resolution, inheritance expansion, effect mapping or conversion is performed.
 
-At source revision `5e0b63338`, TGTT has 1,602 records. The closed root excludes `combatMethod` (321), `itemMaterial` (72), `itemUpgrade` (58), `draconicResonance` (18) and `divineFavor` (4): **473 records to classify, not 473 losses**. The pinned whole document is invalid independently of those collections: see `/_meta/itemUpgradeTypes`, `/_meta/sources/0/json` (`TGTT` fails the minimum-length and legacy alternatives), 15 `/item/*/variantComponent` paths, and `/race/1/traitTags/0`.
+At source revision `eaa301412`, TGTT has 1,658 records. The closed root excludes `combatMethod` (321), `itemMaterial` (128), `itemUpgrade` (58), `draconicResonance` (18) and `divineFavor` (4): **529 records to classify, not 529 losses**. The pinned whole document is invalid independently of those collections: see `/_meta/itemUpgradeTypes`, `/_meta/sources/0/json` (`TGTT` fails the minimum-length and legacy alternatives), 15 `/item/*/variantComponent` paths, and `/race/1/traitTags/0`. Without reference files, 572 records are blocked. Counting all blocked `entities` gives 573 because `/_meta` is not a record.
 
 Run the focused tests offline with `npm run test:unit -- --runInBand packages/thelemar-content/test/compatibility.test.js`. Set `THELEMAR_SCENES_SCHEMA=/path/to/shared.json` for the pinned run, including the ordinary item and positive/negative scene controls. This variable is **test-only**; the CLI requires `--scenes`.
 
@@ -100,7 +100,31 @@ Only `/subclass/<index>/_copy` is checked. The five fields come from the **targe
 
 The last four rows block the link, not the schema verdict. Ambiguous and near findings give `candidateCount` and at most two example locations (`fileNumber`, `file`, `path`), not a winner. No parent expansion, `_mod`, runtime hash lookup, source repair, export or installed content is involved.
 
-At `88731222b`, selecting all 15 files listed in `data/class/index.json` for TGTT yields 137 unique matches, one name difference and 29 links to eight sources not supplied. An additional local sample of eight public books gives 161 matches and six differences: one `name` (XPHB), four `classSource` (Tal'Dorei) and one `classSource` (Ar5). These are observations about these inputs, not runtime failures. With the six spell files as well, 24 spell parents match separately; 18 other copies and 38 dependency declarations remain unverified. The pinned book remains invalid with 112 schema findings. The six additional blocked links change the blocked record count from 516 to 522, not the schema results.
+At `eaa301412`, selecting all 15 files listed in `data/class/index.json` for TGTT yields 137 unique matches, one name difference and 29 links to eight sources not supplied. An additional local sample of eight public books gives 161 matches and six differences: one `name` (XPHB), four `classSource` (Tal'Dorei) and one `classSource` (Ar5). These are observations about these inputs, not runtime failures. With the six spell files as well, 24 spell parents match separately; 18 other copies and 38 dependency declarations remain unverified. The pinned book remains invalid with 112 schema findings. The six additional blocked links change the blocked record count from 572 to 578, not the schema results.
+
+### Direct species, item and class parents
+
+Select each kind independently. Repeat its CLI flag for additional files, or supply an array of paths in Node or a `FileList` in the browser. The browser option name is also the field in `summary` listing files, record counts and sources in selection order.
+
+| Picker | Required array | CLI | Node | Browser |
+|---|---|---|---|---|
+| Species | `race` | `--race-reference` | `raceReferencePaths` | `raceReferenceFiles` |
+| Item | `item` | `--item-reference` | `itemReferencePaths` | `itemReferenceFiles` |
+| Class | `class` | `--class-reference` | `classReferencePaths` | `classReferenceFiles` |
+
+```sh
+node packages/thelemar-content/cli.js homebrew/TravelersGuidetoThelemar.json \
+  --race-reference data/races.json --item-reference data/items.json \
+  --class-reference /path/to/IllriggerRevised.json
+```
+
+Each kind has its **own** spell-sized allowance: 16 files sharing 5 MiB, 100 root arrays, 5,000 records and 125,000 fields, maximum depth 50 per file. All collections count, but only the requested array supplies definitions. Both `name` and `source` must be nonblank strings. A malformed or oversized selection stops the whole inspection. Omit a kind to keep its original checks.
+
+Only direct `_copy` targets are compared, ignoring case and surrounding spaces. A `subrace`, `baseitem`, `subclass` or different edition cannot substitute. For items, only an external `unverified-copy` goes to the selected files. A local match, ambiguity, self-link, incomplete target or missing item from a source declared by the inspected book keeps its same-book verdict. Composition links still use the inspected book alone.
+
+The [spell finding codes](#direct-spell-parents) use `race`, `item` or `class` in place of `spell`. For example, `matched-race-parent` gives the exact filename, 1-based file number and JSON Pointer, not approval. `unverified-class-source` means the source was not supplied. `missing-class-parent` means the source was supplied but the target was not. Ambiguity blocks the link and lists up to two candidate locations.
+
+The example with the local `IllriggerRevised` sample identifies 15 species, two items and one class. These 18 matches leave 191 unchecked copies when run alone. With spell and subclass selections they account for the remaining 18 copies above. All 38 dependency declarations remain unverified; no references are installed, expanded or used for export.
 
 ## Reversible item pilot
 
@@ -223,4 +247,4 @@ THELEMAR_SCENES_SCHEMA=/path/to/shared.json npm run test:unit -- --runInBand pac
 THELEMAR_SCENES_SCHEMA=/path/to/shared.json node packages/thelemar-content/test/browser-smoke.mjs
 ```
 
-The esbuild input check allows the package, repository composition schema and reviewed validator libraries (not external content schemas or books). Notices are embedded in the generated module. Local availability does **not** establish redistribution rights for schema inputs. The last command needs installed Playwright Chromium and WebKit. It routes only a disposable local fixture and the emitted module, compares complete TGTT reports to CLI output with and without the scenes pin, tests separate and combined spell and subclass selections and checks input failures. To repeat the extended sample, append `--subclass-reference /path/to/book.json` for each of the eight local public books (Ar1, Ar2, Ar5, Ar8, Arcadia9, Ar20, IllriggerRevised and TalDoreiCampaignSettingReborn); otherwise the smoke test reports that sample as skipped. It also checks item converter parity including canonical SHA-256, a changed scene pin, an edit during hashing and a format-3 rename/reorder with a redirected endpoint control. It does not test the workspace UI or the stock site.
+The esbuild input check allows the package, repository composition schema and reviewed validator libraries (not external content schemas or books). Notices are embedded in the generated module. Local availability does **not** establish redistribution rights for schema inputs. The last command needs installed Playwright Chromium and WebKit. It routes only a disposable local fixture and the emitted module, compares complete TGTT reports to CLI output with and without the scenes pin, checks the bundled species, item, spell and subclass inputs and exercises input failures. Append `--class-reference /path/to/IllriggerRevised.json` for the class check. Separately, to repeat the extended subclass sample, append `--subclass-reference /path/to/book.json` for each of the eight local public books (Ar1, Ar2, Ar5, Ar8, Arcadia9, Ar20, IllriggerRevised and TalDoreiCampaignSettingReborn). The smoke test reports which samples were supplied. It also checks item converter parity including canonical SHA-256, a changed scene pin, an edit during hashing and a format-3 rename/reorder with a redirected endpoint control. It does not test the workspace UI or the stock site.
