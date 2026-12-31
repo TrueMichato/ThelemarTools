@@ -225,6 +225,7 @@ test("warm upgrade: the Sheet opens with matching state, Play and export modules
 		...files, `${base}css/charactersheet.css`, `${base}css/charactersheet-mobile.css`,
 		`${base}data/generated/gendata-item-materials.json`,
 		`${base}js/charactersheet/charactersheet-d20.js`, `${base}js/shared/check-explanation.js`,
+		`${base}js/charactersheet/charactersheet-control.js`, `${base}js/shared/record-control.js`,
 		`${base}js/charactersheet/charactersheet-progression-review.js`,
 		`${base}js/utils-brew/utils-brew-base.js`, `${base}js/utils-brew/utils-brew-public-cache.js`,
 		`${base}js/utils-brew/utils-brew-ui-local.js`, `${base}js/utils-font.js`,
@@ -468,6 +469,8 @@ async function checkParty (page, from) {
 
 async function checkJourney (page, from) {
 	await page.locator("[data-fk=next-btn]").waitFor();
+	await page.locator("#jt-root[data-jt-role=editor]").waitFor();
+	await checkFreshResources(page, [`${base}js/shared/record-control.js`, `${base}js/journeytracker/journeytracker-store.js`]);
 	const {route, hero, skill} = await page.evaluate(async () => {
 		const {e} = await import("./js/journeytracker/journeytracker-ui-core.js");
 		const hero = e.players[0];

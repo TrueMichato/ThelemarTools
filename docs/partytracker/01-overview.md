@@ -57,12 +57,14 @@ Keep the Sheet's Level Up, Quick Build (direct and imported), progression and re
 
 The common page generator also versions the search scripts, backing module, `utils.js`, brew loader, list script and Items entry. Update `charactersheet.html`, `crafting.html`, `combatmethods.html` and `itemupgrades.html` by hand. Keep the Sheet's picker helper in its import map. Only the Items, Makebrew and DM Screen pages need Item Builder's core mapping. The loader requests the bundled Thelemar book with its own revision but keeps the unversioned book identity. New local book content invalidates the Sheet's previous public-book set; retry missing sources online before reopening affected characters.
 
-To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-12`; also check `34d581cc49d2bb9ed05df9845ac5642b72edf7c8`, which used the same URLs before the Dwarven armor update). The check compares the Sheet, Items, material projection, bundled Thelemar book and Item Pack responses against the files under `new/`, not just their revision strings. For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
+Version `shared/record-control.js` on the Sheet and Journey pages together with their respective controller/store, `utils.js` and `navigation.js`. The restore gate must agree with both editors. Older tabs do not know about the new locks. Save, export important work and close old tabs before upgrading.
+
+To rehearse an upgrade locally, run from the candidate repository root with Chromium installed. Use the actual previous deployment for `old/` (shown here: `tracker-13`). The check compares the Sheet, Items, material projection, bundled Thelemar book and Item Pack responses against the files under `new/`, not just their revision strings. For an unversioned control, repeat with `23cf40636b61a48f0f2dc788f3e41b605ef42da4`.
 
 ```sh
 trees=$(mktemp -d)
 mkdir "$trees/old"
-git archive 783b5c1918588fc33467d86e6a6f2cae2b1ea52f -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
+git archive eaa301412835b7da1b514524a3fa73919eef1d5c -- '*.html' js css lib fonts data homebrew prerelease search favicon.svg | tar -x -C "$trees/old"
 ln -s "$PWD" "$trees/new"
 node test/test-tracker-upgrade.js "$trees"
 ```

@@ -1,4 +1,6 @@
 import {expect, test} from "@playwright/test";
+import {createJourneyState} from "../../../js/journeytracker/journeytracker-engine.js";
+import {CharacterFirstVisitPage} from "../pages/CharacterFirstVisitPage";
 import {getChars, openTracker, PT_STORAGE, ROSTER_KEY, row, watchErrors} from "../utils/partyTracker";
 import {
 	addCass, backup, canUndo, closeMorning, damage, expectFrozenMorning, expectIncompleteMorning, expectParty,
@@ -108,14 +110,25 @@ test.describe("Party Tracker page and the Journey Tracker", () => {
 		expect(errors.flat()).toEqual([]);
 	});
 
-	test("restoring without a party clears a pruned destination roster for live and fresh readers", async ({page: pt, context}) => {
+	test("a Journey editor blocks restore; a viewer still sees the pruned roster after the editor leaves", async ({page: pt, context}) => {
 		await openLegacyPair(pt);
+		const owner = await context.newPage();
+		await openJourney(owner);
 		const jt = await context.newPage();
 		await openJourney(jt);
+		await expect(jt.getByRole("button", {name: "Take over editing"})).toBeVisible();
 		await expect(fk(jt, "sync-btn")).toContainText("Live party · 2");
 		await pt.close();
 		const home = await context.newPage();
 		await home.goto("/index.html");
+		const before = await backup(home);
+		const roster = await readLocal(home, ROSTER_KEY);
+		await loadStateFile(home, {});
+		await expect(home.getByText(/State not loaded.*Journey Tracker/)).toBeVisible();
+		expect(await readLocal(home, "restoreProbe")).toBeNull();
+		expect(await backup(home)).toEqual(before);
+		expect(await readLocal(home, ROSTER_KEY)).toBe(roster);
+		await owner.close();
 		await Promise.all([home.waitForEvent("load", {timeout: 10000}), loadStateFile(home, {})]);
 		expect(await readLocal(home, "restoreProbe")).toBe("true");
 		expect(await backup(home)).not.toHaveProperty(PT_STORAGE);
@@ -126,6 +139,37 @@ test.describe("Party Tracker page and the Journey Tracker", () => {
 		expect(await readLocal(home, ROSTER_KEY)).toBeNull();
 		await jt.reload();
 		await expect(fk(jt, "sync-btn")).toContainText("Manual party · 4");
+	});
+
+	test("restore waits for the last character editor, not the last viewer, and reopening uses the replacement", async ({page: home, context}) => {
+		await home.goto("/index.html");
+		const key = "charsheet-characters";
+		const rows = ["rowan", "mira"].map(id => ({id, name: id, classes: [], hp: {current: 8, max: 11, temp: 0}}));
+		await restore(home, {[key]: rows});
+		const a = new CharacterFirstVisitPage(await context.newPage());
+		const b = new CharacterFirstVisitPage(await context.newPage());
+		const viewer = new CharacterFirstVisitPage(await context.newPage());
+		await a.visit("?id=rowan");
+		await b.visit("?id=mira");
+		await viewer.visit("?id=rowan");
+		await expect(viewer.page.getByRole("button", {name: "Take over editing"})).toBeVisible();
+		await expect(a.name).toBeEditable();
+		await expect(b.name).toBeEditable();
+		const before = await backup(home);
+		const replacement = {[key]: rows.map(row => ({...row, name: `Restored ${row.name}`}))};
+		await expect(restore(home, replacement)).rejects.toThrow(/close.*Character Sheet/);
+		await a.page.close();
+		await loadStateFile(home, replacement);
+		await expect(home.getByText(/State not loaded.*Character Sheet/)).toBeVisible();
+		expect(await readLocal(home, "restoreProbe")).toBeNull();
+		expect((await backup(home))[key]).toEqual(before[key]);
+		await b.page.close();
+		await Promise.all([home.waitForEvent("load"), loadStateFile(home, replacement)]);
+		expect(await readLocal(home, "restoreProbe")).toBe("true");
+		expect((await backup(home))[key]).toEqual(replacement[key]);
+		await viewer.page.getByRole("button", {name: "Take over editing"}).click();
+		await expect(viewer.name).toBeEditable();
+		await expect(viewer.name).toHaveValue("Restored rowan");
 	});
 
 	test("a paused restore excludes new editors until they can load the replacement", async ({page: home, context}) => {
@@ -148,6 +192,30 @@ test.describe("Party Tracker page and the Journey Tracker", () => {
 		await damage(pt, "mira", 5);
 		await expectParty(pt, "editor", 41, 26);
 		expect((await backup(home))[PT_STORAGE].characters.map(c => c.hp.c)).toEqual([41, 26]);
+	});
+
+	test("a Journey opened during site restore cannot save over the incoming route", async ({page: home, context}) => {
+		await openLegacyPair(home);
+		const previous = await backup(home);
+		await home.goto("/index.html");
+		const journey = {...createJourneyState(), dawn: {route: "North ford"}};
+		const finish = await holdPartyRestore(home, {
+			...previous,
+			[JT]: journey,
+			[`${JT}.index`]: {current: "main", ids: [{id: "main", name: ""}]},
+		});
+		const jt = await context.newPage();
+		try {
+			await openJourney(jt);
+			await expect(jt.locator("#jt-root")).toHaveAttribute("data-jt-role", "viewer");
+			await expect(fk(jt, "dawn-route")).not.toBeEditable();
+		} finally {
+			await finish();
+		}
+		await jt.getByRole("button", {name: "Take over editing"}).click();
+		await expect(jt.locator("#jt-root")).toHaveAttribute("data-jt-role", "editor");
+		await expect(fk(jt, "dawn-route")).toHaveValue("North ford");
+		expect(await readJourney(jt)).toMatchObject(journey);
 	});
 
 	test("temporary storage cannot partially restore settings or bypass the Party editor", async ({page: pt, context}) => {
