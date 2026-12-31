@@ -29,6 +29,25 @@ function start (party, dice, pace = "normal") {
 }
 
 describe("Party → Journey: Survival and Stealth checks", () => {
+	test("a retained call cannot write to a new grant with the same hero and job", () => {
+		let owned = true;
+		const dice = jest.fn(() => 12);
+		const original = new JourneyEngine({players: players([hero()]), dice, canEdit: () => owned});
+		original.startDay();
+		original.assignNext(0, "a", "navigate");
+		calls.setEngine(original);
+		const stale = calls.callModel("slot:0:a:0");
+		owned = false;
+		const reopened = new JourneyEngine({state: original.s, players: original.players, dice});
+		calls.setEngine(reopened);
+		stale.auto();
+		stale.commit(19);
+		stale.clear();
+		expect(dice).not.toHaveBeenCalled();
+		expect(reopened.undoDepth()).toBe(0);
+		expect(original.undoDepth()).toBe(2);
+	});
+
 	test.each([
 		["healthy", {}, "navigate", 5, 0.8, 1],
 		["exhaustion 2", {exhaustionLevel: 2}, "navigate", 1, 0.6, 1],

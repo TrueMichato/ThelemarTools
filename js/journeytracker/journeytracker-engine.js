@@ -69,6 +69,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
  * @property {(sides:number) => number} [dice] Returns 1..sides. Defaults to one built on `rng`.
  * @property {() => number} [now] Clock in ms. Defaults to Date.now.
  * @property {(day:number, state:object) => string} [formatDate] Date label for a day. Defaults to "".
+ * @property {() => boolean} [canEdit] Bound to this load and its editing grant.
  * @property {(err:Error) => void} [onStorageError]
  */
 
@@ -450,12 +451,14 @@ export class JourneyEngine {
 		this._dice = opts.dice || ((n) => 1 + Math.floor(this._rng() * n));
 		this._now = opts.now || Date.now;
 		this._formatDate = opts.formatDate || (() => "");
+		this._canEdit = opts.canEdit || (() => true);
 		this._onStorageError = opts.onStorageError || null;
 		this._subs = new Set();
 		this._undo = [];
 		this._batchDepth = 0;
 		this._revision = 0;
 		this._pendingSaves = new Set();
+		this.saveError = null;
 		this._savingParty = false;
 		this._idSeq = 0;
 		this._previewWeather = null;
@@ -480,16 +483,32 @@ export class JourneyEngine {
 
 	/* --- plumbing --- */
 	subscribe (fn) { this._subs.add(fn); return () => this._subs.delete(fn); }
+	canEdit () { return this._canEdit() && !this.saveError; }
+	async pFlush () {
+		while (this._pendingSaves.size) await Promise.all(this._pendingSaves);
+		return !this.saveError && !this._savingParty;
+	}
+	async pRetry () {
+		if (!this._canEdit() || !this.saveError || this.saveError.conflict || this._pendingSaves.size) return false;
+		this.saveError = null;
+		this._save();
+		return this.pFlush();
+	}
 	_save () {
 		if (!this._storage || this._savingParty) return;
+		const snapshot = clone(this.s);
+		const accepted = () => { this._savedParty = snapshot.party; };
+		const failed = err => {
+			this.saveError = err;
+			this._onStorageError?.(err);
+		};
 		try {
-			this._savedParty = this.s.party;
-			const out = this._storage.set(this._key, clone(this.s));
+			const out = this._storage.set(this._key, snapshot);
 			if (isThenable(out)) {
-				const write = out.catch(e => this._onStorageError?.(e)).finally(() => this._pendingSaves.delete(write));
+				const write = out.then(accepted, failed).finally(() => this._pendingSaves.delete(write));
 				this._pendingSaves.add(write);
-			}
-		} catch (e) { this._onStorageError?.(e); }
+			} else accepted();
+		} catch (err) { failed(err); }
 	}
 	_emit ({save = true} = {}) {
 		if (this._batchDepth) return;
@@ -505,6 +524,7 @@ export class JourneyEngine {
 	}
 	/** Every mutation goes through here so it can be undone. Inside batch() it joins the batch's step. */
 	_do (label, fn) {
+		if (!this.canEdit()) return null;
 		if (!this._batchDepth) this._pushUndo(label);
 		const out = fn(this.s);
 		this._emit();
@@ -516,6 +536,7 @@ export class JourneyEngine {
 	 * @param {(engine: JourneyEngine) => any} fn
 	 */
 	batch (label, fn) {
+		if (!this.canEdit()) return null;
 		if (!this._batchDepth) this._pushUndo(label);
 		this._batchDepth++;
 		let out;
@@ -527,10 +548,11 @@ export class JourneyEngine {
 		this._emit();
 		return out;
 	}
-	canUndo () { return this._undo.length > 0; }
+	canUndo () { return this.canEdit() && this._undo.length > 0; }
 	undoLabel () { return this._undo.at(-1)?.label || null; }
 	undoDepth () { return this._undo.length; }
 	undo () {
+		if (!this.canEdit()) return null;
 		const e = this._undo.pop();
 		if (!e) return null;
 		// Don't take a new Dawn's automatic fallback back into yesterday's camp.
@@ -543,6 +565,7 @@ export class JourneyEngine {
 	}
 	/** Replace the whole state (e.g. load another journey). Clears undo history. */
 	load (state) {
+		if (!this.canEdit()) return;
 		this.s = state?.v === STATE_VERSION ? normaliseState(clone(state)) : createJourneyState();
 		this._labels.clear();
 		this._undo = [];
@@ -633,15 +656,14 @@ export class JourneyEngine {
 	async pChooseParty (players, {source, manualDefault, isCurrent, ids, absentIds = []}) {
 		const revision = this._revision;
 		const stale = {error: "The journey or party changed. Review the current choices."};
-		if (this._savingParty) return stale;
+		if (this._savingParty || !this.canEdit()) return stale;
 		if (this._storage) {
-			await Promise.all(this._pendingSaves);
-			if (revision !== this._revision || !isCurrent()) return stale;
+			if (!await this.pFlush() || !this.canEdit() || revision !== this._revision || !isCurrent()) return stale;
 			let saved;
 			try { saved = await this._storage.get(this._key); } catch (err) { return {error: `Couldn't check the saved journey: ${err.message}`}; }
 			if (!this._matchesSaved(saved)) return {error: "The saved journey changed. Reload before choosing a party."};
 		}
-		if (this._savingParty || this._revision !== revision || !isCurrent()) return stale;
+		if (!this.canEdit() || this._savingParty || this._revision !== revision || !isCurrent()) return stale;
 		const party = this._partyMeta(players, {source, manualDefault, ids, preferManual: source === "manual"});
 		if (this._storage) {
 			this._savingParty = true;
@@ -654,7 +676,7 @@ export class JourneyEngine {
 				// Play stayed available. A newer edit wins and must be written after the in-flight decision.
 				if (this._revision !== revision) this._save();
 			}
-			if (this._revision !== revision) return stale;
+			if (!this._canEdit() || this._revision !== revision) return stale;
 			if (!isCurrent()) {
 				// A replacement may arrive while IndexedDB is committing the choice.
 				this._save();
@@ -1031,6 +1053,7 @@ export class JourneyEngine {
 		return {skill, tier: R.assistTier(this.player(pid), skill)};
 	}
 	_autoRoll (i, pid, k) {
+		if (!this.canEdit()) return null;
 		const {eligible, appliedBonus} = this.rollContext(i, pid, k);
 		if (!eligible) return null;
 		const r = this._d20(appliedBonus.adv.mode);
@@ -1374,7 +1397,7 @@ export class JourneyEngine {
 
 	/* --- Risk roll --- */
 	rollRisk (i, typedD12 = null) {
-		if (this._closed(i) || this.isRest(i)) return null;
+		if (!this.canEdit() || this._closed(i) || this.isRest(i)) return null;
 		if (i === "camp" && this.needsWaterDecision()) return null;
 		const cond = this._frozenCond(i);
 		const d12 = typedD12 ?? this._dice(12);
@@ -1531,13 +1554,13 @@ export class JourneyEngine {
 	}
 	/** A draft has no storage or live undo. Only its most recent preview can commit, once. */
 	reopen (i) {
-		if (!Number.isInteger(i) || this.seg(i)?.status !== "resolved" || this.seg(i).dropped || !this._closed(i)) return null;
+		if (!this.canEdit() || !Number.isInteger(i) || this.seg(i)?.status !== "resolved" || this.seg(i).dropped || !this._closed(i)) return null;
 		const revision = this._revision;
 		let closed = false;
 		let attempt = 0;
 		const stale = {error: "This journey changed. Cancel and reopen the step to review it again."};
 		const preview = (edits = {}) => {
-			if (closed || revision !== this._revision) return stale;
+			if (!this.canEdit() || closed || revision !== this._revision) return stale;
 			const id = ++attempt;
 			const party = this.s.party;
 			const candidate = new JourneyEngine({state: this.s, players: this.players, now: this._now, rng: () => { throw new Error("Corrections cannot roll dice or weather."); }});
@@ -1548,21 +1571,23 @@ export class JourneyEngine {
 			const confirm = async reason => {
 				const why = String(reason ?? "").trim();
 				if (!why) return {error: "Enter a reason for the correction."};
-				const valid = () => !closed && attempt === id && revision === this._revision && this.s.party === party;
+				const valid = () => this.canEdit() && !closed && attempt === id && revision === this._revision && this.s.party === party;
 				if (!valid()) return stale;
 				if (this._storage) {
+					if (!await this.pFlush() || !valid()) return stale;
 					let saved;
 					try { saved = await this._storage.get(this._key); } catch (err) { return {error: `Couldn't check the saved journey: ${err.message}`}; }
 					if (!valid()) return stale;
 					if (!saved || !this._matchesSaved(saved)) return {error: "The saved journey changed. Reload the page before correcting it."};
 				}
 				closed = true;
-				return this._do(`Correct ${this.seg(i).name}`, () => {
+				this._do(`Correct ${this.seg(i).name}`, () => {
 					this._idSeq = candidate._idSeq;
 					this.s = candidate.s;
 					this.s.log.unshift({t: `Day ${this.s.day} · ${this.seg(i).name}`, text: `Correction: ${why} · Risk ${signed(report.before.risk)} → ${signed(report.after.risk)} · Forage ${report.before.forage} → ${report.after.forage}`});
-					return {applied: true};
 				});
+				if (!await this.pFlush()) return {unsaved: true, error: "Correction retained in this tab. Retry the save or export the draft."};
+				return {applied: true};
 			};
 			return {...clone(report), confirm};
 		};
@@ -1654,6 +1679,7 @@ export class JourneyEngine {
 	 * @param {{key?:string, label:string, template?:string, intensity?:string, icon?:string, dcMod?:number, rmMod?:number, paceRestrict?:string|null, effects?:string[]}} def
 	 */
 	saveCustomWeather (def) {
+		if (!this.canEdit()) return null;
 		const label = String(def?.label || "").trim();
 		if (!label) return null;
 		const key = def.key && !WEATHER[def.key] ? def.key : `custom-${this._uid()}`;
@@ -1690,6 +1716,7 @@ export class JourneyEngine {
 		});
 	}
 	rollWeatherKey () {
+		if (!this.canEdit()) return null;
 		const t = this.weatherTable();
 		const sum = t.reduce((a, r) => a + r.weight, 0);
 		let x = this._rng() * sum;
@@ -1887,7 +1914,7 @@ export class JourneyEngine {
 	}
 	_guardRoll (pid, mode = this.guardAdvantage().mode) { const r = this._d20(mode); return {mode: "auto", ...r, total: r.d20 + this.guardBonus(pid).total}; }
 	rollGuard (pid) {
-		if (this._isAbsent(pid)) return null;
+		if (!this.canEdit() || this._isAbsent(pid)) return null;
 		if (this.guardDc().dc == null) return null;
 		const roll = this._guardRoll(pid);
 		return this._do(`${this._short(pid)}'s watch roll`, s => { s.camp.guardRolls[pid] = roll; });
@@ -1911,6 +1938,7 @@ export class JourneyEngine {
 	}
 	/** Shortcut: roll every watch still to come and end the night. Returns how many guards rolled. */
 	finishNight () {
+		if (!this.canEdit()) return 0;
 		const n = this.s.camp.guards.length; const at = this.nightAt();
 		if (!this.s.camp.risk || this.guardDc().dc == null) return 0;
 		const mode = this.guardAdvantage().mode;
@@ -1939,7 +1967,7 @@ export class JourneyEngine {
 	/** Pick which watch the night's event lands in (the DM rolled it at the table). */
 	setNightShift (idx) { return this._do("Night event watch", s => { if (s.camp.risk) { s.camp.risk.shift = idx; s.camp.risk.shiftBy = "typed"; } }); }
 	rerollNightShift () {
-		if (!this.s.camp.risk) return null;
+		if (!this.canEdit() || !this.s.camp.risk) return null;
 		const n = Math.max(1, this.s.camp.guards.length); const shift = this._dice(n) - 1;
 		return this._do("Reroll night watch", s => { Object.assign(s.camp.risk, {shiftDie: n, shift, shiftBy: "auto"}); });
 	}
@@ -2211,7 +2239,7 @@ export class JourneyEngine {
 			nextWeather,
 		};
 	}
-	rerollPreviewWeather () { this._previewWeather = this.rollWeatherKey(); return this._previewWeather; }
+	rerollPreviewWeather () { if (!this.canEdit()) return null; this._previewWeather = this.rollWeatherKey(); return this._previewWeather; }
 	/** Close the day into the timeline and open the next one on Dawn. */
 	newDay ({note = "", nextWeather = null} = {}) {
 		return this._do(`Start Day ${this.s.day + 1}`, s => {

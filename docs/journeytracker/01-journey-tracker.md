@@ -42,6 +42,16 @@ js/journeytracker.js            entry: storage, journey index, export/import, DM
 - The site's root font size is 10px, so the page uses its own px type scale (`--jt-f-*` custom properties) rather than rem.
 - The Cinzel display font (`fonts/Cinzel-Variable.woff2`, OFL) is declared with a page-scoped `@font-face` and used only for the title, hero names and big numerals.
 
+## Editing in more than one tab
+
+**Editing here** means this tab controls this particular journey in this browser. Another tab on the same journey says **View only**. It follows saved changes and can open the itinerary, inspect finished steps and roll explanations, read Timeline, and **Export** from the journey name menu without saving. Open a different journey from that menu to edit it separately, even if the two have the same name. The address keeps this tab on its own journey when you reload.
+
+To move play, select **Take over editing** in the viewing tab. Finish or cancel any open edit in the original tab first, including a half-entered number, custom weather or correction. In the original tab, **Keep editing** or Escape declines. **Allow takeover** finishes pending saves, then the other tab gets control and reads the saved journey again. The old tab becomes a viewer. Undo and correction previews do not travel between tabs. Cancelling the request, ignoring it or running out of time does not give permission. If the editor has closed, request control again once the browser releases it.
+
+If the browser can't provide Web Locks or durable storage, use **Export** for a readable save. Enable storage, use a supported browser over HTTPS and **Retry**. If a save fails, the draft stays in this tab. Use **Retry save** when available or **Export draft** before reloading. A conflicting replacement is never merged or overwritten. A draft export can also include `unsavedPreferences` (manual heroes or pending display names); these are for recovery, not automatically applied by journey import.
+
+**Save State to File** is still available. To **Load State from File**, finish edits, export anything unsaved, close editing tabs for Journey, Character Sheet and Party, and retry from Home. Viewers do not need to close. Before upgrading, back up and close old tabs: an older version that does not participate in locking can still write. This protection is local to the browser, not remote collaboration.
+
 ## Storage
 
 All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage). Theme and help flags are plain `localStorage`.
@@ -49,7 +59,7 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
 | Key | Where | Contents |
 |---|---|---|
 | `journeyTracker.v1` | StorageUtil | The main journey's state (journey id `main`) |
-| `journeyTracker.v1.<id>` | StorageUtil | Any other journey (ids look like `j<base36 time>`) |
+| `journeyTracker.v1.<id>` | StorageUtil | Any other journey (existing ids retained; new ids use `j` plus a UUID) |
 | `journeyTracker.v1.index` | StorageUtil | `{ids: [{id, name}], current}` — the journey switcher |
 | `journeyTracker.v1.dmImport` | StorageUtil | `{offered, imported: {[sourcePath]: journeyId}}` — DM Screen import record |
 | `journeyTracker.v1.manualParty` | StorageUtil | Manual heroes shared by journeys; the choice to use them is per journey |
@@ -58,7 +68,9 @@ All journey data goes through `StorageUtil.pGet/pSet` (IndexedDB via localforage
 | `jt-theme` | localStorage | Palette id (`default` is stored as "no preference") |
 | `jt-help-seen` | localStorage | Set when the first-visit tip is shown; **?** always opens full help |
 
-The board can show a choice before IndexedDB finishes saving. While a journey or party write is pending, the page asks the browser to warn before leaving. Cancel the navigation to let the write finish. Browsers can suppress this prompt; it cannot protect against a forced close.
+The board can show a choice before IndexedDB finishes saving. The page asks the browser to warn before leaving with pending writes, unfinished edits or an unsaved draft. Cancel the navigation to let the write finish. Browsers can suppress this prompt; it cannot protect against a forced close.
+
+`createRecordControl` holds a shared site restore gate and one exclusive grant per stable journey ID. A fresh engine and party adapter belong to each load. `index.current` is a startup preference, not authority. Normal saves serialize detached snapshots against the last accepted full record and verify readback before notifying viewers. A failed write stops the queue. Shared index, import bookkeeping, manual party and display-name changes take a brief index lock **after** any necessary record grants. Multi-key changes check each previous value and attempt to undo only their own exact writes on error; they are not a single crash-proof transaction. No lock is held on the index during a dialog.
 
 **Export / import** (Journeys popover): export writes `{journeyTracker: 1, exportedAt, state}`; import accepts that, or a bare state with `v === 1` and a `segments` array. The current journey can't be deleted.
 
@@ -153,7 +165,7 @@ Choose a finished **travel segment or rest stop from today** on the rail, then *
 4. **Incomplete history** (including a v1 save made during an old in-place edit) keeps the available evidence and locks ungradable checks. If the carry is uncertain, enter the cumulative Risk to carry forward. This creates a labelled `ruling` entry, not an invented party or check. Explicitly resolving a flagged encounter sets Risk to zero.
 5. Enter a reason and **Confirm correction**. The reason goes in today's log. One Undo restores the entire prior journey, including later ledger rows and forage, without rolling back the roster.
 
-Engine API: `const draft = engine.reopen(i)`; `draft.preview({jobs, stealth, stealthOn, removeManual, adjustment, resolve, forage, carry})` builds an isolated, storage-free candidate from the original step. All edits are optional. Jobs use `{pid, k}` (original action index); supplied d4 results use `{pid, slotIdx, die, bonus}` on the proposed jobs. A preview returns `error`, `required` inputs, or `{before, after, steps, confirm}`. Only the latest proposal can commit via `await preview.confirm(reason)`. `draft.cancel()` invalidates it. A live edit, Undo, reload, intervening roster refresh after preview, or differing saved journey blocks a stale confirmation. The saved-state check is a read before the normal save, **not** an atomic cross-tab write lock.
+Engine API: `const draft = engine.reopen(i)`; `draft.preview({jobs, stealth, stealthOn, removeManual, adjustment, resolve, forage, carry})` builds an isolated, storage-free candidate from the original step. All edits are optional. Jobs use `{pid, k}` (original action index); supplied d4 results use `{pid, slotIdx, die, bonus}` on the proposed jobs. A preview returns `error`, `required` inputs, or `{before, after, steps, confirm}`. Only the latest proposal can commit via `await preview.confirm(reason)`. `draft.cancel()` invalidates it. A live edit, Undo, reload, intervening roster refresh after preview, lost editing grant or differing saved journey blocks a stale confirmation. Confirmation waits for pending saves and checks the result of its own save. An `unsaved` correction stays with the local draft rather than being announced as saved.
 
 Corrections use the original skill and tier, not today's proficiency. If a correction introduces a helper with no recorded tier, supply their historical `helpers: [{pid, slotIdx, skill, tier}]` on the proposed jobs before previewing forage. A closed step from the first helper release has no recorded grading context: keep its original dice, Risk checkpoint and forage, and use the incomplete-history ruling rather than guessing the modifiers.
 
@@ -277,7 +289,7 @@ npm run test:unit -- test/jest/JourneyTrackerEngine.test.js test/jest/JourneyTra
   test/jest/JourneyTrackerParty.test.js test/jest/JourneyTrackerMigrate.test.js
 
 # Playwright (use a fresh PW_PORT so you don't collide with another server)
-PW_PORT=5123 npx playwright test test/e2e/specs/journeytracker-dm-import.spec.ts test/e2e/specs/journey-tracker.spec.ts test/e2e/specs/partytracker-journey.spec.ts
+PW_PORT=5123 npx playwright test test/e2e/specs/journey*.spec.ts test/e2e/specs/partytracker-journey.spec.ts
 
 # Styles
 npx sass --style=compressed scss/journeytracker.scss css/journeytracker.css

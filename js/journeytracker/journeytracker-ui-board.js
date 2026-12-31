@@ -21,6 +21,7 @@ export const disc = (p, size = "") => h("span", {class: `token__disc${size ? ` t
 
 /* ---------- drag & drop ---------- */
 function dragStart (ev, payload) {
+	if (!e.canEdit()) { ev.preventDefault(); return; }
 	ev.dataTransfer.setData("text/plain", payload);
 	ev.dataTransfer.effectAllowed = "move";
 	ui.sel = null;
@@ -34,6 +35,7 @@ function dropZone (accept, onDrop) {
 		ondragleave: (ev) => { if (!ev.currentTarget.contains(ev.relatedTarget)) ev.currentTarget.classList.remove("is-over"); },
 		ondrop: (ev) => {
 			ev.preventDefault(); ev.stopPropagation();
+			if (!e.canEdit() || !appEl().classList.contains("is-dragging")) return;
 			ev.currentTarget.classList.remove("is-over");
 			dragEnd();
 			onDrop(ev.dataTransfer.getData("text/plain"));
@@ -441,7 +443,7 @@ export function resultPill (key, {label = null, short = false} = {}) {
 	const isNew = ui.justResolved.has(key);
 	const who = `${m.p.short}'s ${m.act}`;
 	if (m.impossible) return h("span", {class: "rpill rpill--off"}, "⊘ not possible");
-	const ed = editable(m.i) && (m.type === "guard" || !e.seg(m.i).history?.uncertain);
+	const ed = e.canEdit() && editable(m.i) && (m.type === "guard" || !e.seg(m.i).history?.uncertain);
 	if (!ed && m.breakdown && (m.done || m.d20 != null)) {
 		const anchor = `rp-${key}`;
 		return h("button", {class: `rpill tone-${m.outcome?.tone || "neutral"}`,

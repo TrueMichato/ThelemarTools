@@ -134,6 +134,7 @@ test.describe("Journey Tracker — a full day", () => {
 		const older = {day: 1, segments: [], rmEnd: 0, encounters: 1, unresolved: [{where: "Old ford"}]};
 		const yesterday = {day: 2, segments: [{name: "Morning", range: "intense", total: 12}], rmEnd: 0, encounters: 1};
 		for (const timeline of [[older], [older, yesterday], [older, {...yesterday, unresolved: []}]]) {
+			if (page.url().includes("journeytracker.html")) await page.goto("/index.html");
 			await restore(page, {[JT]: {...createJourneyState(), day: 3, timeline}});
 			await page.goto("/journeytracker.html");
 			await expect(page.getByRole("heading", {name: "Dawn · Day 3"})).toBeVisible();
@@ -345,8 +346,9 @@ test.describe("Journey Tracker — correct a finished step", () => {
 		const saved = await readJourney(page);
 		if (!saved) throw new Error("Expected a saved journey");
 		for (const step of saved.segments) if (step && typeof step === "object") Reflect.deleteProperty(step, "riskContext");
+		await page.goto("/index.html");
 		await restore(page, {[JT]: saved});
-		await page.reload();
+		await page.goto("/journeytracker.html");
 		await fk(page, "rail-0").click();
 		await fk(page, "reopen").click();
 		const dialog = page.getByRole("dialog", {name: /Morning/});

@@ -15,8 +15,12 @@ export const h = (tag, attrs = {}, ...kids) => {
 	for (const [k, v] of Object.entries(attrs || {})) {
 		if (v == null || v === false) continue;
 		if (k === "class") el.className = v;
-		else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
-		else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+		else if (k.startsWith("on") && typeof v === "function") {
+			el.addEventListener(k.slice(2).toLowerCase(), ev => {
+				// A queued event on a previous render must never call an action on the replacement engine.
+				if (el.isConnected && !el.disabled) v(ev);
+			});
+		} else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
 		else if (k === "style") el.style.cssText = v;
 		else if (v === true) el.setAttribute(k, "");
 		else el.setAttribute(k, v);

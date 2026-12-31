@@ -51,7 +51,7 @@ export function jobsBlock (rows) {
 
 export function renderDayEnd () {
 	const sum = e.daySummary();
-	const w = wx(sum.nextWeather);
+	const w = sum.nextWeather ? wx(sum.nextWeather) : null;
 	const ev = e.nightEvent();
 	const where = [e.s.dateLabel && e.s.dateLabel !== `Day ${sum.day}` ? e.s.dateLabel : null, e.s.area.name || null].filter(Boolean).join(" · ");
 	return h("section", {class: "sheet card", "aria-labelledby": "sheet-h"},
@@ -79,10 +79,10 @@ export function renderDayEnd () {
 					h("span", {class: "num"}, `${it.count} → `, h("strong", {}, it.after), it.unit ? ` ${it.unit}` : ""),
 					supplyDelta(it)))),
 				h("h3", {class: "sheet__bh"}, `Weather for Day ${sum.day + 1}`),
-				h("div", {class: "sheet__wx"},
+				w ? h("div", {class: "sheet__wx"},
 					h("span", {class: "sheet__wxname"}, R.weatherLabel(w)),
-					h("button", {class: "btn btn--sm", "data-fk": "reroll-wx", onclick: () => { e.rerollPreviewWeather(); schedule(); }}, "🎲 Reroll")),
-				h("p", {class: "muted sheet__wxfx"}, R.weatherDetails(w).join(" · ") || "No active modifiers.")),
+					h("button", {class: "btn btn--sm", "data-fk": "reroll-wx", onclick: () => { e.rerollPreviewWeather(); schedule(); }}, "🎲 Reroll")) : null,
+				h("p", {class: "muted sheet__wxfx"}, w ? R.weatherDetails(w).join(" · ") || "No active modifiers." : "Tomorrow’s weather is previewed in the editing tab.")),
 			jobsBlock([...sum.segments.filter(sg => !sg.dropped).map(sg => ({name: sg.kind === "rest" ? "⛺ Rest stop" : sg.name, jobs: sg.jobs})), {name: "Camp", jobs: sum.campJobs}]),
 			h("div", {class: "sheet__block sheet__block--wide"},
 				h("label", {class: "sheet__bh", for: "day-note"}, "Note for the timeline"),

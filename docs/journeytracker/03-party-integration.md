@@ -56,9 +56,9 @@ At **Dawn** Journey follows the shared roster unless you explicitly chose manual
 
 This is **ID overlap, not campaign identity**. Two groups sharing an ID count as continuous; identical names alone never match. A gradual turnover is automatic while each update overlaps the last. Reload compares with the last **saved** membership, so a turnover with no intervening journey edit may need confirmation. [Completed steps](./01-journey-tracker.md#completed-travel-and-rest-steps) keep their own participants, DCs, results, rolls and Risk entries, even after an explicit switch.
 
-`createPartyAdapter({store, rosterStore, onChange})` reads the current published value on notifications, so the channel and storage event for one update do not apply it twice. `pStart(engine)` subscribes once, `stop()` unsubscribes on `pagehide`, and `pageshow` from the back/forward cache reads again. `setEngine` checks the incoming journey's evidence rather than carrying over the previous board. `nameFor` remembers departed heroes for this session only.
+`createPartyAdapter({store, rosterStore, onChange})` reads the current published value on notifications, so the channel and storage event for one update do not apply it twice. `pStart(engine)` subscribes once. A replacement load stops the previous adapter, including after handoff. A cached page must revalidate control on return. `setEngine` checks the incoming journey's evidence rather than carrying over the previous board. `nameFor` remembers departed heroes for this session only.
 
-`engine.setPlayers()` updates in-memory players and metadata **without saving or adding Undo**. A real journey edit or an explicit party decision persists the existing v1 `party` metadata plus `ids`, `preferManual` and `manualDefault` (distinguishes the generated list from edited heroes with the same IDs). No character documents or new storage keys. Older saves use available source and recorded participant, slot, guard or Stealth IDs from today's steps; insufficient evidence requires a choice. Decisions wait for pending journey writes, recheck the proposal and saved journey, and change the board only after a successful save. This is not an atomic lock between Journey tabs. Undo does not undo a party choice.
+`engine.setPlayers()` updates in-memory players and metadata **without saving or adding Undo**. A real journey edit or an explicit party decision persists the existing v1 `party` metadata plus `ids`, `preferManual` and `manualDefault` (distinguishes the generated list from edited heroes with the same IDs). No character documents or new durable storage keys. Older saves use available source and recorded participant, slot, guard or Stealth IDs from today's steps; insufficient evidence requires a choice. Decisions require [editing control](./01-journey-tracker.md#editing-in-more-than-one-tab), wait for pending journey writes, recheck the proposal and saved journey, and change the board only after a successful save. Undo does not undo a party choice.
 
 Attendance does not edit stored slots or watch order. Unrolled jobs and fire-building by absent heroes no longer contribute or request rolls; called totals remain. An unattended watch window stays in the schedule as **Nobody on watch**, without rolling for the absentee or moving the recorded night event. Recorded guard rolls remain valid. Manual-party heroes are never excluded by a matching roster absentee.
 
@@ -74,7 +74,7 @@ The Journey Tracker is not the only reader. The DM Screen panel, `DmScreenUtil.g
 
 Select the party button → **Use manual party** even if a roster is available. Edit heroes in **Setup → Party**. The list is saved under `journeyTracker.v1.manualParty` (StorageUtil, shared by every journey); the choice to use it belongs to each journey.
 
-While **Saving manual party** is visible, you can keep editing the draft. Writes run in order. The board uses the last successfully saved list, and switching the party source waits until the draft is saved. If a write fails, use **Retry save** in Setup or on the board before reloading. Unsaved edits live only in this tab.
+While **Saving manual party** is visible, you can keep editing the draft. Writes run in order. The board uses the last successfully saved list, and switching the party source waits until the draft is saved. If a write fails, use **Retry save** in Setup or on the board before reloading. Different journeys share this list: if another journey has replaced it, export the draft instead of overwriting the new list. Display names for different heroes can be updated independently; two changes to the same name require review.
 
 - Record shape: `{id, name, level, journeyActions, skillBonuses, skillTiers?}`. Level is clamped to 1–20 and sets the proficiency bonus; `journeyActions` to 1–4; only standard skill keys are kept. Passive Perception = 10 + the Perception bonus.
 - `skillTiers{key: 0|1|2}` (Setup → Party → "Skill bonuses & proficiency", the —/Prof./Exp. select) is only the helper tier for Primary and helpers. It becomes `player.skillTiers` and never changes the typed bonus. A manual hero without a tier helps as "not proficient".
@@ -89,7 +89,7 @@ The old Journey Tracker panel (`PANEL_TYP_JOURNEY_TRACKER`, type **23**) saved i
 
 ### When it happens
 
-- **Automatically, once:** on load, if `journeyTracker.v1.dmImport` doesn't say `offered`, the page looks for old journeys.
+- **Automatically, once:** on an editor's initial load, if `journeyTracker.v1.dmImport` doesn't say `offered`, the page looks for old journeys. Viewers never run the migration or mark it offered.
 - **On demand:** Journeys popover → **Import from DM Screen…**.
 
 `planImport` decides how:
