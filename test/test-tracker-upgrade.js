@@ -382,8 +382,10 @@ async function prime (page, from) {
 			await store.pFlush();
 		});
 	} else if (from === "journeytracker") {
-		await page.locator("[data-fk=next-btn]").waitFor();
-		await page.evaluate(async () => (await import("./js/journeytracker/journeytracker-ui-core.js")).e.setDawnRoute("North"));
+		// The previous build can show Next while startup still blocks engine mutations.
+		const route = page.locator("[data-fk=dawn-route]");
+		await route.fill("North");
+		await route.press("Enter");
 		await expect.poll(() => page.evaluate(async () => (await StorageUtil.pGet("journeyTracker.v1"))?.dawn.route)).toBe("North");
 	}
 	await page.goto("about:blank");
