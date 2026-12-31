@@ -1,5 +1,6 @@
 import {expect, test} from "@playwright/test";
 import {CharacterFirstVisitPage} from "../pages/CharacterFirstVisitPage";
+import {SheetEditingPage} from "../pages/SheetEditingPage";
 
 test.describe("local first visit on a phone", () => {
 	test.use({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
@@ -198,6 +199,7 @@ test.describe("local first visit on a phone", () => {
 		expect(await sheet.downloadOriginal()).toMatchObject({id: roster[0].id, name: "Latest edit", classes: [{...cls, subclass}]});
 		await sheet.closeUnavailable.tap();
 		await expect(sheet.start).toBeVisible();
+		await expect(sheet.start.getByRole("link", {name: "Retry in new tab"})).toHaveAttribute("href", `?id=${roster[0].id}`);
 		expect(await sheet.read()).toMatchObject({pristine: true});
 		expect(await sheet.importer.roster()).toEqual(roster);
 		online = true;
@@ -223,16 +225,95 @@ test.describe("local first visit on a phone", () => {
 		await expect(sheet.tabs).toBeVisible();
 		await expect(sheet.name).toHaveValue("Juniper");
 	});
+
+	test("long namesakes at enlarged text keep the same start and selection across resize", async ({page}) => {
+		const sheet = new CharacterFirstVisitPage(page);
+		await sheet.open();
+		await sheet.reopen.uncheck();
+		const [, latest] = await sheet.seedLibrary(150, {openFirst: false});
+		await page.setViewportSize({width: 320, height: 720});
+		await sheet.visit();
+		const draft = await sheet.read();
+		await expect(sheet.name).toBeHidden();
+		await expect(sheet.resume).toHaveAccessibleName(`Resume ${latest.name}`);
+		await expect(sheet.resume).toHaveAccessibleDescription("This browser");
+		await sheet.expectStartFit();
+		expect((await sheet.resume.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+		await page.setViewportSize({width: 900, height: 850});
+		await sheet.expectDesktopStartOrder({hasResume: true});
+		await sheet.expectStartFit();
+		expect(await sheet.read()).toEqual(draft);
+		await sheet.resume.press("Enter");
+		await expect(sheet.selector).toHaveValue(latest.id);
+		await expect(sheet.selector).toBeFocused();
+		await expect(sheet.start).toBeHidden();
+		await page.setViewportSize({width: 390, height: 844});
+		await expect(sheet.name).toHaveValue(latest.name);
+		await expect(sheet.start).toBeHidden();
+	});
 });
 
-test("desktop keeps its sheet and keyboard access to the guided builder", async ({page}) => {
+test("desktop start precedes management and advancement and keeps the full sheet", async ({page}) => {
 	const sheet = new CharacterFirstVisitPage(page);
 	await sheet.open();
+	const draft = await sheet.read();
 	await expect(sheet.indicator).toHaveText("Not saved yet");
-	await expect(sheet.tabs).toBeVisible();
-	await expect(sheet.name).toBeVisible();
+	await expect(sheet.resume).toBeHidden();
+	await sheet.expectDesktopStartOrder();
+	await sheet.file.press("Enter");
+	await sheet.importer.cancel.press("Enter");
+	await expect(sheet.file).toBeFocused();
+	expect(await sheet.read()).toEqual(draft);
+	await page.keyboard.press(`Shift+${sheet.tabKey}`);
+	await expect(sheet.create).toBeFocused();
 	await sheet.create.press("Enter");
 	await expect(sheet.builderName).toBeFocused();
+	await expect(sheet.start).toBeHidden();
+});
+
+test("More reports the restored toolbar state; starting blank focuses the draft name", async ({page}) => {
+	const sheet = new CharacterFirstVisitPage(page);
+	await sheet.open();
+	await expect(sheet.headerMore).toHaveAttribute("aria-controls", "charsheet-header-secondary");
+	await expect(sheet.headerMore).toHaveAttribute("aria-expanded", "false");
+	await sheet.headerMore.press("Enter");
+	await expect(sheet.secondary).toHaveCSS("opacity", "1");
+	await expect(sheet.headerMore).toHaveAttribute("aria-expanded", "true");
+	await sheet.visit();
+	await expect(sheet.headerMore).toHaveAttribute("aria-expanded", "true");
+	await expect(sheet.secondary).toBeVisible();
+	await sheet.headerMore.press("Space");
+	await expect(sheet.secondary).toBeHidden();
+	await expect(sheet.headerMore).toHaveAttribute("aria-expanded", "false");
+	const draft = await sheet.read();
+	await sheet.blank.press("Enter");
+	await expect(sheet.name).toBeFocused();
+	await expect(sheet.start).toBeHidden();
+	expect(await sheet.read()).toEqual(draft);
+});
+
+test("a conflicting recovery offers the saved sheet and its recovery controls, not a fresh start", async ({page}) => {
+	const sheet = new SheetEditingPage(page);
+	await sheet.open();
+	const [, other] = await sheet.seedLibrary();
+	const {rescue, transfer} = await sheet.addRecoveryAndPendingItem(other.id);
+	await sheet.visit(`?id=${other.id}`);
+	await expect(sheet.status).toContainText("A recovery copy could not be matched");
+	await expect(sheet.request).toHaveAccessibleName(/Download recovery/);
+	await expect(sheet.name).toHaveValue(other.name);
+	await expect(sheet.name).toBeDisabled();
+	await expect(sheet.characters).toBeEnabled();
+	await expect(sheet.start).toBeHidden();
+	expect(await sheet.readRecoveryAndQueue(other.id)).toEqual({rescue, queue: [transfer]});
+});
+
+test("a view-only draft offers Retry and Characters instead of disabled start choices", async ({page}) => {
+	const sheet = new SheetEditingPage(page);
+	await sheet.noLocks();
+	await sheet.open();
+	await sheet.role("", "unavailable");
+	await expect(sheet.request).toHaveText("Retry");
+	await expect(sheet.characters).toBeEnabled();
 	await expect(sheet.start).toBeHidden();
 });
 

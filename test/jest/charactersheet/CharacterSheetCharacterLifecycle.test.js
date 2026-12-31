@@ -608,6 +608,27 @@ describe("device-local character reopening", () => {
 		expect(window.location.searchParams.get("id")).toBe("b");
 	});
 
+	test.each([false, true])("Resume waits for pending writes and yields to draft input (typed: %s)", async typed => {
+		const content = e_({});
+		document.querySelector.mockImplementation(selector => selector === ".charsheet-page .tab-content" ? content : null);
+		backend.roster = [{id: "a", name: "Saved"}];
+		const page = makeStartupPage();
+		await page.pInit();
+		page._selCharacter.focus = jest.fn();
+		const draftId = page._currentCharacterId;
+		const write = deferred();
+		page._editing.track(write.promise);
+		resume.dataset.mobileFirstRunAction = "resume";
+		const pending = start._handlers.click({target: {closest: () => resume}});
+		if (typed) content._handlers.input();
+		write.resolve();
+		await pending;
+		expect(page._currentCharacterId).toBe(typed ? draftId : "a");
+		expect(page._selCharacter.value).toBe(typed ? "" : "a");
+		expect(page._selCharacter.focus).toHaveBeenCalledTimes(typed ? 0 : 1);
+		expect(backend.roster).toEqual([{id: "a", name: "Saved"}]);
+	});
+
 	test("closing Settings after only a browser preference change leaves the start draft pristine", async () => {
 		const page = makeStartupPage();
 		await page.pInit();

@@ -444,9 +444,11 @@ body.is-charsheet-page .ve-ui-modal__scroller > .ve-flex.ve-w-100.ve-mb-1 {
 }
 
 /* Character Select */
-.charsheet__header-select {
+.charsheet-page .charsheet__header-select {
 	min-width: 180px;
 	max-width: 240px;
+	height: auto;
+	line-height: 1.4;
 	border-radius: var(--cs-radius-md, 10px) !important;
 	border: 1px solid var(--cs-border, rgba(255,255,255,0.12)) !important;
 	padding: var(--cs-space-xs, 0.35rem) var(--cs-space-sm, 0.625rem) !important;
@@ -789,31 +791,63 @@ body.is-charsheet-page .ve-ui-modal__inner .charsheet__library input[type="searc
 	font-size: 0.95rem;
 }
 
-/* Startup actions share the wrapping toolbar with the regular sheet controls. */
+/* Keep the start choices together above the full management toolbar. */
 .charsheet-mobile__first-run {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: 0.25rem 1rem;
+	padding: 0.625rem 0.875rem;
+	border-bottom: 1px solid var(--cs-border);
+	color: var(--cs-text-secondary);
+	font-size: max(14px, var(--cs-text-sm));
 	min-width: 0;
-	max-width: 100%;
 }
 
 .charsheet-mobile__first-run [hidden],
 .charsheet-mobile__first-run[hidden],
-.charsheet-mobile__first-run h2,
-.charsheet-mobile__first-run p {
+.charsheet__start-resume:has(button[hidden]) {
 	display: none;
+}
+
+.charsheet-mobile__first-run h2 {
+	margin: 0;
+	color: var(--cs-text-primary);
+	font-family: var(--cs-font-display);
+	font-size: var(--cs-text-xl);
+}
+
+.charsheet-mobile__first-run p {
+	margin: 0;
 }
 
 .charsheet-mobile__first-run-actions {
 	display: flex;
+	flex: 1 1 100%;
+	min-width: 0;
 	align-items: center;
 	flex-wrap: wrap;
-	gap: 0.375rem;
-	color: var(--cs-text-secondary);
+	gap: 0.5rem;
+}
+
+.charsheet__start-resume {
+	display: flex;
+	align-items: center;
+	max-width: 100%;
+	gap: 0.5rem;
+}
+
+#charsheet-resume-source {
+	flex-shrink: 0;
+	font-size: inherit;
 }
 
 .charsheet-mobile__first-run-actions .ve-btn {
 	max-width: 100%;
-	padding: 0.25rem 0.5rem;
+	min-height: 2.25rem;
+	padding: 0.375rem 0.75rem;
 	border-radius: var(--cs-radius-md);
+	font-size: inherit;
 	font-weight: 600;
 	white-space: normal;
 	overflow-wrap: anywhere;
@@ -2439,10 +2473,6 @@ body[data-font="readable"] {
 }
 
 /* Scale header child elements that have hardcoded font sizes */
-.charsheet-page[data-textsize] .charsheet__header-select {
-	font-size: calc(0.9375rem * var(--cs-text-scale, 1)) !important;
-}
-
 .charsheet-page[data-textsize] .charsheet__icon-btn {
 	font-size: calc(1.1rem * var(--cs-text-scale, 1));
 	width: calc(32px * var(--cs-text-scale, 1));
@@ -2518,7 +2548,7 @@ body[data-font="readable"] {
 		flex: 1 1 100%;
 	}
 	
-	.charsheet__header-divider:first-of-type {
+	.charsheet__header-divider {
 		display: none;
 	}
 	

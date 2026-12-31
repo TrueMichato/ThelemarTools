@@ -145,10 +145,12 @@ class CharacterSheetMobile {
 		this._initModalScrollLock();
 		this._initDropdownMobilePositioning();
 
-		// Scroll active tab into view on load
+		// Scroll only the strip. scrollIntoView also moves the next Tab past the start actions.
 		requestAnimationFrame(() => {
-			const activeTab = document.querySelector("#charsheet-tabs > li.ve-active");
-			activeTab?.scrollIntoView({behavior: "smooth", inline: "center", block: "nearest"});
+			const tabs = document.getElementById("charsheet-tabs");
+			const activeTab = tabs?.querySelector(":scope > li.ve-active");
+			if (!(activeTab instanceof HTMLElement) || tabs.scrollWidth <= tabs.clientWidth) return;
+			tabs.scrollTo({left: activeTab.offsetLeft + (activeTab.offsetWidth - tabs.clientWidth) / 2, behavior: "smooth"});
 		});
 	}
 
