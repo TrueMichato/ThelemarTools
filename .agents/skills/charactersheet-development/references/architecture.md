@@ -427,6 +427,16 @@ with `scripts/perf/measure-sheet-actions.mjs` (see `scripts/perf/README.md`).
 
 ### Page-owned character lifecycle
 
+`CharacterSheetControl` adapts `createRecordControl({kind: "sheet", id})`.
+One editor per stable ID, never per browser or display name. Use `_editing.token()`
+to admit an action and recheck that token plus load generation after waits.
+Only already admitted writes and editor startup may use `_editing.owns(signal, id)`
+while loading or draining. Track pending writes through `_editing.track()`.
+Never queue a prospective editor, apply transfers or repairs from a viewer,
+or serialize a viewer in place of the raw `_readableRecord` for JSON export.
+For a newly generated ID, enter `_pCreateNewCharacter` before resetting State.
+Staged switches retain the old grant until the new actor can be published.
+
 Page alone remembers the last successful saved activation. Plain startup
 uses `_pLoadCharacter()` with the original navigation generation and checks
 the remembered ID again before publication. A present `id`, `spawn` or
@@ -442,7 +452,7 @@ Committed deletion and confirmed absence retire only a matching pointer.
 `CharacterSheetLibrary.pShow()` renders the Page's `_getCharacterLibraryView()`
 without loading State per row. The device toggle calls `_setReopenPreference()`,
 shared with start and Settings. Rendering reads `_savedCharacters`, live identity,
-and winning mirrors (including tracked mirror-only first saves); search only
+and exportable mirrors (including tracked mirror-only first saves); search only
 filters DOM rows. `_pRunCharacterLibraryCommand()` rechecks the displayed ID,
 source and snapshot. Inactive export/duplicate use locked raw data, **not**
 `_pLoadCharacter()` or `addCharacter()`; those would activate, migrate or
@@ -462,12 +472,14 @@ dropdown comes from `_savedCharacters`, never State's current-only
 step render. Blank drafts clear the URL's `id`.
 
 `_pWithCharacterStorageLock()` serializes Page roster reads/writes using the
-`charsheet-characters` Web Lock and a shared in-process fallback. Inside the
-lock, every save rereads the roster and checks deletion evidence before inserting
-an absent ID. Capture the intended character and snapshot before any await.
-Ordered `_savedAt` plus unique `_saveRevision` identify persistence snapshots;
-mirror cleanup compares the complete saved snapshot and never clears a newer
-queued rescue. Save-before-leaving rechecks concurrent edits before switching
+`charsheet-characters` Web Lock. An in-process queue is not write authority.
+Acquire grants for inactive targets before taking this short lock. Compare
+the targeted row to `_activeCharacterRecord`, preserve fresh sibling rows,
+check deletion markers, reread the write and only then notify viewers.
+Never trust a timestamp or revision alone. Only the sync mirror carries
+`_recoveryBases` (the accepted and possibly in-flight payloads); check an
+exact base before promotion, keep ambiguous copies exportable, and never
+clear a later queued rescue. Save-before-leaving rechecks concurrent edits before switching
 and stops with feedback if the character keeps changing.
 
 Normal/bulk deletion use `_pDeleteCharacters()` with the confirmed exact ID set

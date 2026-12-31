@@ -90,6 +90,49 @@ test("without locks, the last readable save is still exportable but edits are bl
 	expect(await reader.rescue()).toBeFalsy();
 });
 
+test("storage loss freezes edits and Retry saves the draft under the original grant", async ({page}) => {
+	const reader = await SheetEditingPage.seed(page);
+	const a = await reader.tab("rowan");
+	await a.loseStorageOnce();
+	await a.edit("current", "8");
+	await expect(a.current).toBeDisabled();
+	await expect(a.status).toContainText("storage or locking is unavailable");
+	expect(await a.download()).toMatchObject({hp: {current: 8}});
+	expect(await reader.hp()).toEqual([["rowan", 11, 0], ["mira", 11, 0]]);
+	await a.request.click();
+	await a.role("rowan", "editor");
+	await expect.poll(() => reader.hp()).toEqual([["rowan", 8, 0], ["mira", 11, 0]]);
+	expect(await reader.rescue()).toBeFalsy();
+});
+
+test("a failed save stays local until retry; late input cannot cross two handoffs and a transfer applies once", async ({page}) => {
+	const reader = await SheetEditingPage.seed(page);
+	const a = await reader.tab("rowan");
+	const b = await reader.tab("rowan");
+	await a.rejectNextWrite();
+	await a.edit("current", "8");
+	await expect(a.request).toHaveText("Retry save");
+	await b.request.click();
+	await expect(b.status).toContainText("Finish or cancel");
+	await expect(a.current).toHaveValue("8");
+	await expect(b.current).toHaveValue("11");
+	expect(await reader.rescue()).toMatchObject({hp: {current: 8}});
+	await a.request.click();
+	await expect(b.current).toHaveValue("8");
+	await a.holdPortrait();
+	await b.request.click();
+	await a.consent.getByRole("button", {name: "Allow takeover"}).click();
+	await b.role("rowan", "editor");
+	await reader.sendRope();
+	await expect.poll(() => reader.transfers()).toEqual({queue: [], receipts: 1, units: [1]});
+	await a.request.click();
+	await b.consent.getByRole("button", {name: "Allow takeover"}).click();
+	await a.role("rowan", "editor");
+	expect(await a.finishPortrait()).toBeNull();
+	expect(await reader.rescue()).toBeFalsy();
+	expect(await reader.transfers()).toEqual({queue: [], receipts: 1, units: [1]});
+});
+
 test.describe("phone and keyboard handoff", () => {
 	test.use({hasTouch: true, viewport: {width: 390, height: 844}});
 

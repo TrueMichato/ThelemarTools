@@ -46,6 +46,13 @@ Character Sheet gates so modal/global mocks do not race.
 
 ### Character management and persistence gate
 
+`sheetControlFixture.js` supplies explicit editor grants for isolated controller
+tests. Set the fixture's `_activeCharacterRecord` to the actual saved row when
+seeding without a load. Do not use this helper to test browser exclusion.
+Use `character-editing.spec.ts` with a fresh `PW_PORT` and one worker for real
+Web Locks, consent, independent namesakes, mobile and recovery. Reads from a
+separate tab distinguish visible HP from durable HP and pending rescues.
+
 ```bash
 npm run test:unit -- \
   test/jest/charactersheet/CharacterSheetLibrary.test.js \

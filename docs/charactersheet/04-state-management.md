@@ -26,6 +26,31 @@ and ordinary mutation handlers remain valid even for unnamed, incomplete, or
 defaults-only characters; there is no name/class-content validity filter.
 Existing saved characters are never retroactively treated as empty drafts.
 
+### Running more than one character
+
+Each saved character gets one editing tab **per ID**, not per name or per
+player. To run two heroes, open the Sheet twice. If both tabs reopen Rowan,
+use **Characters → Open** in the second tab to choose Mira. Both are editable,
+even if they have the same display name.
+
+A second copy of the same hero says **View only**. Browse the sheet, inspect
+Respec, export the last readable JSON, or choose **Take over editing**. The
+editor can **Keep editing** or **Allow takeover**. Dismissing, cancelling or
+ignoring the request does not give up control. Finish typing, close open
+dialogs and resolve failed saves before approving a handoff. A viewer follows
+verified saves; it does not collect transfers, save repairs or consume Undo.
+The new editor starts from a fresh read, not the other tab's Undo history.
+If the editor closed, choose **Take over editing** again.
+
+If browser locks or durable storage are unavailable, the Sheet cannot safely
+accept edits. Enable storage and use a supported browser on HTTPS, then
+**Retry**. Export unsaved edits before leaving a failed or conflicting editor.
+For a site restore, finish or export edits and close editing tabs (including
+Party and Journey), then load the file from Home. Before upgrading, back up
+and close old tabs: older code does not honor these locks.
+
+### Local character library
+
 **Characters** opens the local library next to the quick selector, including on
 the collapsed phone header. Search by name or class. The current sheet appears
 first, even when it is an unsaved draft. Each saved row shows its level, classes
@@ -35,8 +60,8 @@ IDs. Clearing the search shows the full list again. Searching never saves.
 **Open** saves edits before switching. **New** starts the builder and **Import**
 opens the existing file/JSON dialog. **Duplicate** adds a separately saved copy
 without switching sheets. **Export** downloads JSON. For the current sheet these
-two actions use live content. For an inactive character they use the saved record
-or the newer **Recovery copy** named in the list, including fields this version
+two actions use live content in an editor. For an inactive character they use
+the saved record or the **Recovery copy** named in the list, including fields this version
 doesn't recognize. They don't load class rules, change the original or collect
 items and spells waiting for that character. An interrupted first save can also
 appear as a recovery copy without a saved row.
@@ -66,10 +91,11 @@ tab**, or choose a different character or blank sheet.
 
 `charsheet-characters` is the canonical IndexedDB roster. The dropdown uses the
 Page's canonical roster cache, not State's `getAllCharacters()` singleton. All
-Page roster writers share the `charsheet-characters` Web Lock, with an in-process
-fallback where Web Locks are unavailable. Saves capture their target and payload
-before awaiting; each locked write rereads the current roster so a queued save,
-import, or bulk confirmation cannot erase a newer survivor.
+writers require a record grant and a shared site-restore gate. They hold the
+separate `charsheet-characters` Web Lock only during short roster operations.
+Saves capture their target and payload before awaiting, compare the entire
+target row to the accepted base under that lock, preserve every other row
+from the fresh read and verify the result before reporting success.
 
 Respec, Level Up and Add Class use `getCharacterCommitContext()` to pin the raw actor and the whole
 row actually loaded or saved (not a subsequent library refresh).
@@ -102,9 +128,22 @@ is not a new reversible grant. Use `getClassSpellcastingModel` for spell
 ownership: a `preparedSpellsProgression` table can also size a known list.
 
 Recent edits have a synchronous per-character rescue mirror
-(`charsheet-active-mirror__<id>`). Page persistence metadata `_savedAt` is ordered
-and `_saveRevision` is unique per snapshot. A successful write clears only the
-matching mirror, not a newer queued edit. New/switch/load generations invalidate
+(`charsheet-active-mirror__<id>`). An untouched or viewing tab never stamps a
+fresh copy on exit. `_savedAt` and `_saveRevision` alone cannot prove which
+record a rescue supersedes. `_recoveryBases` exists only in recovery storage:
+it identifies the exact accepted row and, during overlapping writes, the row
+that may already have landed. Recovery of an interrupted first save accepts an
+absent row if no deletion marker exists. A verified write clears only the
+matching mirror, not a newer queued edit.
+
+An older backup with no base evidence cannot replace a different saved row
+automatically. Use **Download recovery…** to save the alternative, then confirm
+**Keep saved character** only after checking your download. Import that file
+as another character to compare the copies. Cancelling leaves both untouched.
+Recovery is best-effort: large characters or limited browser space can prevent
+the synchronous copy from being written. Keep exported backups.
+
+New/switch/load generations invalidate
 older asynchronous character loads; load-time transfers stay isolated until the
 selected character can still be safely activated.
 
@@ -194,8 +233,9 @@ three or more require typing `DELETE`. If any selected save or recovery copy
 changes before confirmation finishes, the whole deletion stops. Review the
 refreshed list before trying again.
 
-Normal and bulk deletion share one exact-ID transaction. Confirmation targets
-the originally requested IDs, even if the active selection changes meanwhile.
+Normal and bulk deletion share one exact-ID transaction. A changed editing
+session invalidates confirmation. If any target is being edited elsewhere,
+the entire deletion stops before staging even one marker.
 Deletion of the active target opens a pristine draft and removes the URL's `id`;
 deletion of an inactive target preserves the current survivor. Bulk deletion
 rereads the roster after confirmation rather than writing its dialog snapshot.
@@ -208,9 +248,8 @@ Failed staging rolls back every marker from that attempt; a failed canonical
 write retains the character and its rescue. Markers contain no character payload
 and are retained until site storage is explicitly cleared: automatic expiry could
 allow an old, still-open tab to resurrect a deleted ID. If evidence cannot be
-stored, deletion stops rather than weakening this guarantee. Same-origin
-cross-tab serialization requires Web Locks; the fallback serializes only Page
-instances in the same JavaScript context.
+stored, deletion stops rather than weakening this guarantee. If readback
+fails after a deletion write, markers remain until the result can be checked.
 
 Save failures block navigation, keep the current sheet available, and show
 retry/export guidance. Import dialogs remain open with the entered JSON; explicit

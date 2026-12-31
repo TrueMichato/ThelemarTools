@@ -582,6 +582,9 @@ class CharacterSheetMobile {
 
 	_showContextMenu (target, touch) {
 		this._hideContextMenu();
+		const editing = window.charSheet?._editing;
+		const token = editing?.token();
+		if (editing && !token) return;
 
 		if (!this._elContextMenu) {
 			this._elContextMenu = this._createContextMenu();
@@ -661,6 +664,7 @@ class CharacterSheetMobile {
 			} else {
 				el.addEventListener("click", () => {
 					this._hideContextMenu();
+					if (editing && token !== editing.token()) return;
 					item.action();
 				});
 			}

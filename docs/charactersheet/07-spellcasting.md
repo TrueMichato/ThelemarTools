@@ -75,7 +75,9 @@ synchronous creation-owned writes; failure in payment, projection, replacement
 or persistence reverses those field/row deltas, preserving unrelated concurrent
 notes, currency, inventory rows and resource edits. It never swaps live State or
 restores an entire owner snapshot. The narrow Page compensation hook also fixes
-the rescue mirror and any old-owner canonical write completed during a switch.
+the rescue mirror and a verified old-owner canonical write while the original
+grant is still held. A later grant, even for the same ID, is not permission to
+compensate a previous transaction.
 Conflicting newer creation-owned records surface a recovery error rather than
 being silently overwritten.
 

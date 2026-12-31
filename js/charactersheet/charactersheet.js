@@ -1950,7 +1950,12 @@ class CharacterSheetPage {
 		} catch (error) {
 			writeError = error;
 		}
-		const latest = await this._pReadCharacterRoster();
+		let latest;
+		try {
+			latest = await this._pReadCharacterRoster();
+		} catch (error) {
+			throw Object.assign(new Error("Could not verify the saved characters.", {cause: error}), {unverified: true});
+		}
 		if (JSON.stringify(latest) !== expected) throw writeError || new Error("Could not verify the saved characters.");
 		if (writeError) this._reportCharacterStorageError("The character list was saved, but browser storage reported an error. Export a backup.", writeError);
 		return latest;
@@ -2159,13 +2164,13 @@ class CharacterSheetPage {
 
 	async _pSaveBeforeLeavingCharacter () {
 		const characterId = this._currentCharacterId;
-		if (this._characterCommitConflict || this._writingCharacterCandidate) return false;
+		if (this._characterCommitConflict || this._writingCharacterCandidate || this._characterSaveStatus === "error") return false;
 		if (this._recoveryConflict) return true;
 		if (!this._editing.active?.getOwnerSignal()) return true;
 		if (!this._editing.token()) return false;
 		if (this._editing.pending.size && !await this._editing.drain()) return false;
 		if (!characterId || this._isTemporaryCharacter() || this._isPristineCharacterDraft()) return true;
-		if (!this._hasUnsavedCharacterChanges() && this._characterSaveStatus !== "error") return true;
+		if (!this._hasUnsavedCharacterChanges()) return true;
 		for (let attempt = 0; attempt < 3; ++attempt) {
 			const signature = JSON.stringify(this._state.toJson());
 			if (!await this._saveCurrentCharacter({isReturnStatus: true})) return false;
@@ -2191,8 +2196,6 @@ class CharacterSheetPage {
 			return;
 		}
 		if (this._characterLoadGeneration !== loadGeneration) return;
-		this._clearLastHpChange();
-
 		if (charId) {
 			const result = await this._pLoadCharacter(charId, {loadGeneration, libraryTarget});
 			return result !== false && this._isCharacterTransactionCurrent({characterId: charId, loadGeneration});
@@ -2373,7 +2376,9 @@ class CharacterSheetPage {
 			// Ensure Linguistics skill exists if Thelemar linguistics bonus is enabled
 			this._ensureLinguisticsSkillIfNeeded();
 
+			this._editing.prepareRender();
 			this._renderCharacter();
+			this._editing.render();
 
 			// Persist load-time repairs so they survive to the next load, and so the canonical
 			// (IndexedDB) store absorbs a mirror that won reconciliation — after which the stale
@@ -2446,7 +2451,7 @@ class CharacterSheetPage {
 			return true;
 		}
 		if (isCurrentLoad()) {
-			this._forgetDeletedCharacters(new Set([charId]));
+			if (isEditor) this._forgetDeletedCharacters(new Set([charId]));
 			this._updateCharacterDropdown(characters);
 			JqueryUtil.doToast({type: "warning", content: "This character is no longer saved. Choose another character or start a new one."});
 			if (!this._currentCharacterId && !isAutomatic) await this._pCreateNewCharacter();
@@ -2455,6 +2460,7 @@ class CharacterSheetPage {
 	}
 
 	_resetCharacterSession () {
+		this._activationGeneration = this._characterLoadGeneration;
 		this._clearLastHpChange();
 		this._lastRestSnapshot = null;
 		this._rest?._removeUndoRestAffordance?.();
@@ -2478,6 +2484,7 @@ class CharacterSheetPage {
 				if (!isEditor && (this._currentCharacterId || isImport || isTemporary)) return false;
 				const record = isImport ? this._stampCharacterSnapshot({...snapshot, id}) : null;
 				await this._pWithCharacterStorageLock(async () => {
+					if (isEditor) await this._editing.requireStorage();
 					const characters = await this._pReadCharacterRoster();
 					if (!isCurrent()) return;
 					if (characters.some(row => row.id === id) || this._readCharacterDeletionMarker(id) || this._readActiveCharacterMirror(id, {isStrict: true})) {
@@ -2515,6 +2522,7 @@ class CharacterSheetPage {
 		this._state.setId(this._currentCharacterId);
 		this._draftCharacter = {id: this._currentCharacterId, signature: null};
 		if (isTemporary) this._draftCharacter.isTemporary = true;
+		this._editing.prepareRender();
 		this._builder?.resetSelections();
 		this._builder?._goToStep(0);
 		this._renderCharacter();
@@ -3011,6 +3019,7 @@ class CharacterSheetPage {
 		const ids = new Set(targets.keys());
 		let isCommitted = false;
 		let removedActive = false;
+		let cleanupFailure;
 		try {
 			await this._editing.withTargets(ids, async check => {
 				const characters = await this._pReadCharacterRoster();
@@ -3047,7 +3056,7 @@ class CharacterSheetPage {
 					}
 					this._updateCharacterDropdown(remaining);
 				} catch (error) {
-					if (isCommitted) throw error;
+					if (isCommitted || error.unverified) throw error;
 					for (const {key, previous} of staged.reverse()) {
 						try {
 							if (previous == null) StorageUtil.syncRemove(key);
@@ -3058,10 +3067,17 @@ class CharacterSheetPage {
 					}
 					throw error;
 				}
+			}, async () => {
+				if (!isCommitted) return;
+				// Keep the target grants and restore barrier, but never hold the
+				// roster lock while waiting on the transfer queues.
+				const results = await Promise.allSettled(this._getCharacterTransferTypes()
+					.map(({Transfer}) => Transfer.pRemoveForCharacters({characterIds: ids})));
+				cleanupFailure = results.find(result => result.status === "rejected");
 			});
 			if (removedActive && !await this._pCreateNewCharacter()) throw new Error("Could not open a new draft.");
 		} catch (error) {
-			const message = isCommitted
+			const message = error.unverified ? "Could not verify the deletion. Export your work and reload before trying again." : isCommitted
 				? "The characters were deleted, but the sheet could not refresh. Reload to refresh the list."
 				: "Could not safely delete the selected characters. Nothing was deleted; retry or export a backup.";
 			this._reportCharacterStorageError(message, error);
@@ -3073,12 +3089,9 @@ class CharacterSheetPage {
 			return {error: message};
 		}
 
-		const results = await Promise.allSettled(this._getCharacterTransferTypes()
-			.map(({Transfer}) => Transfer.pRemoveForCharacters({characterIds: ids})));
-		const failed = results.find(result => result.status === "rejected");
-		if (failed) {
+		if (cleanupFailure) {
 			const message = "The characters were deleted, but queued transfers could not be cleared. They will not be recovered.";
-			this._reportCharacterStorageError(message, failed.reason);
+			this._reportCharacterStorageError(message, cleanupFailure.reason);
 			return {error: message};
 		}
 		return {message: `Deleted ${ids.size} character${ids.size === 1 ? "" : "s"}.`};
@@ -5457,6 +5470,7 @@ class CharacterSheetPage {
 	} = {}) {
 		const characterId = this._currentCharacterId;
 		const loadGeneration = this._characterLoadGeneration;
+		const activation = this._activationGeneration;
 		// Nested Builder pickers can request autosaves during spawn. Only the
 		// finished candidate, including spawn metadata, may enter the roster.
 		if (!this._editing.owns(ownerSignal, characterId) || !characterId || this._isTemporaryCharacter()
@@ -5495,7 +5509,7 @@ class CharacterSheetPage {
 		// loader even if the async IndexedDB write below never settles.
 		// Rest Undo and compensation must check both copies before staging a rescue.
 		const pending = this._pendingSave = {signature, charData, rescue: null};
-		const owns = () => this._editing.owns(ownerSignal, characterId) && !this._characterCommitConflict;
+		const owns = () => this._editing.owns(ownerSignal, characterId) && activation === this._activationGeneration && !this._characterCommitConflict;
 		const conflict = message => {
 			if (owns()) this._characterCommitConflict = characterId;
 			throw new Error(message);
@@ -5748,9 +5762,10 @@ class CharacterSheetPage {
 	}
 
 	async _pAcknowledgeItemTransfers (transferIds) {
+		const token = this._editing.token();
+		if (!token) return false;
 		try {
-			await CharacterSheetItemTransfer.pAcknowledge({transferIds});
-			return true;
+			return await this._editing.track(CharacterSheetItemTransfer.pAcknowledge({transferIds, fnIsValid: () => token === this._editing.token()})) !== false;
 		} catch (error) {
 			// eslint-disable-next-line no-console
 			console.warn("[CharSheet] Item transfer was saved, but queue cleanup failed; retry remains idempotent:", error);
@@ -5772,7 +5787,7 @@ class CharacterSheetPage {
 		await previous;
 		try {
 			if (this._editing.token() !== token || !this._isCharacterTransactionCurrent({characterId, loadGeneration})) return;
-			return await this._pApplyLiveCharacterTransfers_({characterId, loadGeneration, token});
+			return await this._editing.track(this._pApplyLiveCharacterTransfers_({characterId, loadGeneration, token}));
 		} finally {
 			unlock();
 		}
@@ -5893,7 +5908,7 @@ class CharacterSheetPage {
 	}
 
 	getCharacterExportData () {
-		if (!this._editing.token() && this._characterSaveStatus !== "error" && this._readableRecord) return MiscUtil.copyFast(this._readableRecord);
+		if ((!this._editing.active?.getOwnerSignal() || this._recoveryConflict) && this._readableRecord) return MiscUtil.copyFast(this._readableRecord);
 		return this._state.toJson();
 	}
 
@@ -7280,6 +7295,7 @@ class CharacterSheetPage {
 	 * (clamped at max HP by the model). Clears the amount on success.
 	 */
 	_onHealIntakeApply () {
+		if (this._editing && !this._editing.token()) return;
 		const amount = Math.max(0, Math.floor(Number(this._damageIntakeAmount) || 0));
 		if (amount <= 0) return;
 		const before = {currentHp: this._state.getCurrentHp(), tempHp: this._state.getTempHp(), tempHpOwner: this._state.getTempHpOwner()};
@@ -7338,6 +7354,7 @@ class CharacterSheetPage {
 	}
 
 	_onUndoLastHpChange () {
+		if (this._editing && !this._editing.token()) return false;
 		const snapshot = this._lastHpChange;
 		if (!snapshot || snapshot.characterId !== this._currentCharacterId) return false;
 		if (
@@ -17238,6 +17255,7 @@ class CharacterSheetPage {
 	 * @returns {Promise<object>} the mitigation preview that was applied
 	 */
 	async _pApplyDamage (amount, {damageType = null, isMagicalDamage = false, isMaterialReaction = false} = {}) {
+		if (this._editing && !this._editing.token()) return;
 		const context = this._getConcentrationContext();
 		const {owner} = context;
 		const hp = () => ({currentHp: this._state.getCurrentHp(), tempHp: this._state.getTempHp(), tempHpOwner: this._state.getTempHpOwner()});

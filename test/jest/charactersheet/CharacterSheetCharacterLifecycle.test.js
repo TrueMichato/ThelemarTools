@@ -1462,6 +1462,80 @@ describe("CharacterSheetPage real character lifecycle", () => {
 		expect(backend.roster).toEqual([]);
 	});
 
+	test("an untouched saved character does not create a rescue or rewrite its row on navigation", async () => {
+		const page = makePage();
+		const original = await seed(page);
+		page._mirrorCurrentCharacterOnUnload();
+		await page._onNewCharacter();
+		expect(backend.roster).toEqual([original]);
+		expect(backend.sync.size).toBe(0);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+	});
+
+	test("an approved editor cannot overwrite a same-stamp restore; the draft stays exportable", async () => {
+		const page = makePage();
+		const original = await seed(page);
+		backend.roster[0].hp.current = 4;
+		const notify = jest.spyOn(page._editing.active, "notifySaved");
+		jest.spyOn(console, "error").mockImplementation(() => {});
+		page._state.setCurrentHp(8);
+		expect(await page.saveCharacter()).toBe(false);
+		expect(page.getCharacterExportData().hp.current).toBe(8);
+		expect(page._editing.token()).toBeFalsy();
+		expect(backend.roster[0].hp.current).toBe(4);
+		const rescue = page._readActiveCharacterMirror("a");
+		expect(rescue._recoveryBases).toEqual([original]);
+		expect(page._reconcilePersistedCharacter(backend.roster[0], rescue).chosen.hp.current).toBe(4);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+		expect(notify).not.toHaveBeenCalled();
+	});
+
+	test("a save revoked under the roster lock cannot write through a new grant for the same ID", async () => {
+		const page = makePage();
+		const original = await seed(page);
+		const read = page._pReadCharacterRoster.bind(page);
+		jest.spyOn(page, "_pReadCharacterRoster").mockImplementationOnce(async () => {
+			await page._editing.active.stop();
+			grantSheetEditor(page);
+			return read();
+		});
+		page._state.setCurrentHp(5);
+		expect(await page.saveCharacter()).toBe(false);
+		expect(backend.roster).toEqual([original]);
+		expect(StorageUtil.pSet).not.toHaveBeenCalled();
+	});
+
+	test("a write without a matching readback cannot publish or discard its rescue", async () => {
+		const page = makePage();
+		const original = await seed(page);
+		const notify = jest.spyOn(page._editing.active, "notifySaved");
+		jest.spyOn(console, "error").mockImplementation(() => {});
+		StorageUtil.pSet.mockResolvedValueOnce();
+		page._state.setCurrentHp(8);
+		expect(await page.saveCharacter()).toBe(false);
+		expect(notify).not.toHaveBeenCalled();
+		expect(backend.roster).toEqual([original]);
+		expect(page._readActiveCharacterMirror("a").hp.current).toBe(8);
+		expect(await page.saveCharacter()).toBe(true);
+		expect(notify).toHaveBeenCalledTimes(1);
+		expect(backend.roster[0].hp.current).toBe(8);
+		expect(page._readActiveCharacterMirror("a")).toBeNull();
+	});
+
+	test("unverified deletion retains the tombstone even when the write itself landed", async () => {
+		const page = makePage();
+		await seed(page);
+		const save = StorageUtil.pSet.getMockImplementation();
+		StorageUtil.pSet.mockImplementationOnce(async (...args) => {
+			await save(...args);
+			StorageUtil.pGet.mockRejectedValueOnce(new Error("Readback failed"));
+		});
+		jest.spyOn(console, "error").mockImplementation(() => {});
+		expect((await page._pConfirmCharacterDeletion("a")).error).toMatch(/could not verify/i);
+		expect(backend.roster).toEqual([]);
+		expect(page._readCharacterDeletionMarker("a")).toBeTruthy();
+	});
+
 	test("the first save cannot clear the newer rescue while a second save waits", async () => {
 		const page = makePage();
 		await seed(page);
