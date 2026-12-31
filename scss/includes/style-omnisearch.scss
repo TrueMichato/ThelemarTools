@@ -72,22 +72,22 @@
 					border-top-color: vars.$rgb-border-grey;
 				}
 
-				input {
-					padding: 0;
-					color: transparent;
+				&:not(:focus-within, :active, :hover) {
+					.omni__input {
+						padding: 0;
+						color: transparent;
+					}
+
+					.omni__btn-clear {
+						display: none;
+					}
 				}
 
-				&:focus,
 				&:focus-within,
 				&:active,
 				&:hover {
 					width: 250px;
 					border-left: 0;
-
-					input {
-						padding: 6px 12px;
-						color: inherit;
-					}
 				}
 			}
 		}
@@ -95,6 +95,14 @@
 		&input {
 			height: 32px;
 			min-width: 100px;
+
+			&:not(:placeholder-shown) {
+				padding-right: 28px;
+			}
+
+			&:placeholder-shown + .omni__btn-clear {
+				display: none;
+			}
 
 			@media screen and (width > #{vars.$width-screen-md}) {
 				border-top-left-radius: 0 !important;
@@ -107,9 +115,17 @@
 		}
 
 		&btn-clear {
-			top: 9px;
-			right: 37px;
-			opacity: 0.5;
+			@include vars.mix-focus-visible(currentcolor, -2px);
+
+			inset-block: 0;
+			right: 32px;
+			width: 24px;
+			height: 24px;
+			margin-block: auto;
+			padding: 0;
+			border: 0;
+			background: transparent;
+			color: inherit;
 		}
 
 		&submit {
@@ -173,20 +189,6 @@
 			font-weight: 100;
 			font-size: 94%;
 		}
-
-		// region Clear button
-		&input {
-			&:placeholder-shown + .omni__btn-clear {
-				display: none;
-			}
-		}
-
-		&wrp-input--scrolled {
-			.omni__input:not(:focus, :focus-within, &:active, :hover) + .omni__btn-clear {
-				display: none;
-			}
-		}
-		// endregion
 	}
 
 	.ve-night-mode {
@@ -196,14 +198,6 @@
 					.omni__input {
 						border-color: vars-night.$rgb-border-grey--night;
 						background-color: vars-night.$rgb-bg--night;
-						color: transparent;
-
-						&:focus,
-						&:focus-within,
-						&:active,
-						&:hover {
-							color: vars-night.$rgb-font--night;
-						}
 					}
 
 					.omni__submit {

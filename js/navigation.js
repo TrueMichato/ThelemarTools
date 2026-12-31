@@ -66,10 +66,17 @@ class NavBar {
 		// create mobile "Menu" button
 		const btnShowHide = document.createElement("button");
 		btnShowHide.className = "ve-btn ve-btn-default page__btn-toggle-nav";
-		btnShowHide.innerHTML = "Menu";
+		btnShowHide.type = "button";
+		btnShowHide.textContent = "Menu";
+		btnShowHide.setAttribute("aria-controls", NavBar._navbar.id);
+		const mobile = window.matchMedia("(max-width: 991px)"); // $width-screen-md in style-nav.scss
+		const syncExpanded = () => btnShowHide.setAttribute("aria-expanded", String(!mobile.matches || btnShowHide.classList.contains("ve-active")));
+		mobile.addEventListener("change", syncExpanded);
+		syncExpanded();
 		btnShowHide.onclick = () => {
-			btnShowHide.classList.toggle("ve-active");
-			veEm(`.page__nav-hidden-mobile`).forEach(ele => ele.vee.toggleClass("ve-block", btnShowHide.classList.contains("ve-active")));
+			const isOpen = btnShowHide.classList.toggle("ve-active");
+			veEm(`.page__nav-hidden-mobile`).forEach(ele => ele.vee.toggleClass("ve-block", isOpen));
+			syncExpanded();
 		};
 		document.getElementById("navigation").prepend(btnShowHide);
 

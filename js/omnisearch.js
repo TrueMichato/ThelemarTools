@@ -56,17 +56,20 @@ class OmnisearchUi {
 			tag: "input",
 			clazz: "ve-form-control search omni__input",
 			placeholder: this._PLACEHOLDER_TEXT,
-			title: `Search Everywhere. Hotkey: F. Disclaimer: unlikely to search everywhere. Use with caution.`,
+			title: "Search everywhere (Shift+F)",
+			attrs: {"aria-label": "Search everywhere", "aria-keyshortcuts": "Shift+F"},
 			type: "search",
 		})
 			.vee.disableSpellcheck();
 
 		const btnClearSearch = veE({
-			tag: "span",
-			clazz: "ve-absolute glyphicon glyphicon-remove omni__btn-clear",
-			mousedown: evt => {
+			tag: "button",
+			type: "button",
+			clazz: "ve-absolute omni__btn-clear",
+			attrs: {"aria-label": "Clear search"},
+			html: `<span class="glyphicon glyphicon-remove" aria-hidden="true"></span>`,
+			click: evt => {
 				evt.stopPropagation();
-				evt.preventDefault();
 				this._doCleanup({rdState});
 				iptSearch.vee.val("").vee.focus();
 			},
@@ -74,9 +77,10 @@ class OmnisearchUi {
 
 		const btnSearchSubmit = veE({
 			tag: "button",
+			type: "button",
 			clazz: "ve-btn ve-btn-default omni__submit",
-			tabindex: -1,
-			html: `<span class="glyphicon glyphicon-search"></span>`,
+			attrs: {"aria-label": "Submit search"},
+			html: `<span class="glyphicon glyphicon-search" aria-hidden="true"></span>`,
 			click: evt => this._handleClick_pSubmit({evt, rdState}),
 		});
 
@@ -146,7 +150,8 @@ class OmnisearchUi {
 			tag: "button",
 			clazz: "ve-btn ve-btn-default ve-btn-xs ve-ml-2",
 			title: "Help",
-			html: `<span class="glyphicon glyphicon-info-sign"></span>`,
+			attrs: {"aria-label": "Search help"},
+			html: `<span class="glyphicon glyphicon-info-sign" aria-hidden="true"></span>`,
 			click: () => OmnisearchUtilsUi.doShowHelp({isIncludeHotkeys: true}),
 		});
 

@@ -1,20 +1,45 @@
-import {expect, test, type Page} from "@playwright/test";
-
-/*
- * Party Tracker page shell (partytracker.html), Phase 3 of the redesign: the header, lens keys, Settings overlay
- * with the theme picker, first-visit tips and the empty state. The party table itself arrives in Phase 4; this spec
- * guards the frame it will mount into.
- */
-
-const watchErrors = (page: Page) => {
-	const errs: string[] = [];
-	const known = (msg: string) => /sw-injector|Failed to load resource/.test(msg) || /GrimHollowPG24/.test(msg);
-	page.on("pageerror", e => { if (!known(e.message)) errs.push(`pageerror: ${e.message}`); });
-	page.on("console", m => { if (m.type() === "error" && !known(m.text())) errs.push(`console: ${m.text()}`); });
-	return errs;
-};
+import {expect, test} from "@playwright/test";
+import {emptyBoardFit, watchErrors} from "../utils/partyTracker";
+import {tab} from "../utils/siteNavigation";
 
 test.describe("Party Tracker page shell", () => {
+	test.beforeEach(async ({page}) => {
+		await page.route("**/homebrew/index.json", route => route.fulfill({json: {toImport: []}}));
+	});
+
+	test.describe("empty phone board", () => {
+		test.use({hasTouch: true});
+
+		test("the complete file button and keyboard outline fit even with doubled text", async ({page}) => {
+			await page.goto("/partytracker.html");
+			const empty = page.locator("#pt-empty");
+			const add = empty.getByRole("button", {name: "Add character"});
+			const file = empty.getByLabel("Import from Character Sheet (JSON)");
+			await expect(add).toBeEnabled();
+			for (const large of [false, true]) {
+				if (large) await page.addStyleTag({content: "#pt-empty { --pt-f-sm: 28px; --pt-f-base: 32px; --pt-f-lg: 48px; }"});
+				for (const width of [390, 360, 320]) {
+					await page.setViewportSize({width, height: 844});
+					await add.focus();
+					await tab(page);
+					await expect(file).toBeFocused();
+					const fit = await emptyBoardFit(page);
+					expect(fit.outline).toBeGreaterThan(0);
+					expect(fit.clearance, `${width}px; large text: ${large}`).toBeGreaterThanOrEqual(0);
+					expect(fit.overflow).toBe(0);
+					await tab(page);
+					await expect(empty.getByRole("button", {name: "Import from the DM Screen"})).toBeFocused();
+				}
+			}
+			const picker = page.waitForEvent("filechooser");
+			await empty.getByText("Import from Character Sheet (JSON)").tap();
+			await (await picker).setFiles([]);
+			await add.tap();
+			await expect(empty).toBeHidden();
+			await expect(page.locator("#pt-dr-name")).toBeFocused();
+		});
+	});
+
 	test("inline first-visit hint, on-demand Tips, lens keys, Settings and a theme that survives reload", async ({page}) => {
 		const errs = watchErrors(page);
 		await page.setViewportSize({width: 1440, height: 900});

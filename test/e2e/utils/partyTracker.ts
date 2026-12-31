@@ -14,6 +14,21 @@ export const HELP_SEEN_KEY = "partyTracker.helpSeen";
 /** `PANEL_TYP_PARTY_TRACKER` in js/dmscreen/dmscreen-consts.js. */
 export const DM_PARTY_PANEL = 22;
 
+/** The file input is transparent; the label paints the button and its focus ring. */
+export const emptyBoardFit = (page: Page) => page.locator("#pt-board").evaluate(board => {
+	const button = board.querySelector<HTMLElement>("#pt-empty .filebtn")!;
+	const style = getComputedStyle(button);
+	const outline = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+	const rect = button.getBoundingClientRect();
+	const left = board.getBoundingClientRect().left + board.clientLeft;
+	const right = left + board.clientWidth;
+	return {
+		outline,
+		clearance: Math.min(rect.left - Math.max(0, left), Math.min(innerWidth, right) - rect.right) - outline,
+		overflow: board.scrollWidth - board.clientWidth,
+	};
+});
+
 /** Collect page errors and console errors, ignoring the known static-server noise. */
 export const watchErrors = (page: Page) => {
 	const errs: string[] = [];

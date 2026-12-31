@@ -31,7 +31,11 @@
 		&subtitle {
 			display: inline;
 			font-style: italic;
-			color: #d0d0d0;
+			color: #eee;
+
+			.viewport-wrapper:has(> #pt-root, > #jt-root) & {
+				white-space: normal !important;
+			}
 		}
 
 		&btn-toggle-nav {
@@ -160,7 +164,8 @@
 				}
 			}
 
-			&title {
+			&title,
+			&subtitle {
 				color: #d0d0d0;
 			}
 

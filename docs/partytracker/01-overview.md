@@ -120,7 +120,7 @@ The shell has its own `keydown` listener (bubble phase). It handles Escape for t
 - Import from Character Sheet (JSON), a file input;
 - Import from the DM Screen.
 
-The table and glance band are hidden while the party is empty, and `#pt-root` gets `.is-empty`.
+The table and glance band are hidden while the party is empty, and `#pt-root` gets `.is-empty`. On narrow screens the action labels wrap and the buttons grow with the text. Tab moves from Add character to the file input, then to Import from the DM Screen. The whole file label shows the focus outline; the input itself is transparent.
 
 ### Tips
 
@@ -128,7 +128,7 @@ The inline hint leaves the table and first-run import choices visible. `?` or th
 
 ### Settings overlay
 
-`#pt-settings` is a non-modal dialog that sits just below the header (`--pt-overlay-top`). It opens on the header button, with focus moving to its title. Closing it (Esc, ×, or a click outside) returns focus to whatever opened it. The theme picker is the first section. `partytracker-view-settings.js` mounts the rules sections after it (see [Settings](./04-drawer-import-settings.md#settings)).
+`#pt-settings` is a non-modal dialog that sits just below the header (`--pt-overlay-top`). It opens on the header button, with focus moving to its title. Esc or × returns focus to the opener, even in browsers that don't focus buttons on click. A click outside closes the dialog without moving focus back. The theme picker is the first section. `partytracker-view-settings.js` mounts the rules sections after it (see [Settings](./04-drawer-import-settings.md#settings)).
 
 ### First-run chooser (`partytracker-view-chooser.js`)
 
