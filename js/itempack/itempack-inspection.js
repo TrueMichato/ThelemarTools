@@ -1,23 +1,34 @@
 import {disclosure, element} from "./itempack-editor.js";
 
+const REFERENCES = [
+	{kind: "spell", label: "Spell", plural: "spells"},
+	{kind: "subclass", label: "Subclass", plural: "subclasses"},
+	{kind: "race", label: "Species", plural: "species"},
+	{kind: "item", label: "Item", plural: "items"},
+	{kind: "class", label: "Class", plural: "classes"},
+];
+
+function parentGroups () {
+	const groups = {};
+	for (const {kind, label, plural} of REFERENCES) {
+		const name = label.toLowerCase();
+		groups[`incomplete-${kind}-parent`] = `Incomplete ${name} identities`;
+		groups[`self-${kind}-parent`] = `Self-referencing ${plural}`;
+		groups[`ambiguous-${kind}-parent`] = `Ambiguous ${name} parents`;
+		if (kind === "subclass") groups["near-subclass-parent"] = "Subclass fields differ";
+		groups[`missing-${kind}-parent`] = `Missing ${name} parents`;
+		groups[`unverified-${kind}-source`] = `${label} sources not supplied`;
+		groups[`matched-${kind}-parent`] = `Matched ${name} parents`;
+	}
+	return groups;
+}
+
 const GROUPS = {
 	"unverified-profile": "Local schemas not verified",
 	"unverified-composition": "Composition not verified",
 	"invalid-composition": "Invalid composition",
 	"unresolved-reference": "Unresolved references",
-	"incomplete-spell-parent": "Incomplete spell identities",
-	"self-spell-parent": "Self-referencing spells",
-	"ambiguous-spell-parent": "Ambiguous spell parents",
-	"missing-spell-parent": "Missing spell parents",
-	"unverified-spell-source": "Spell sources not supplied",
-	"matched-spell-parent": "Matched spell parents",
-	"incomplete-subclass-parent": "Incomplete subclass identities",
-	"self-subclass-parent": "Self-referencing subclasses",
-	"ambiguous-subclass-parent": "Ambiguous subclass parents",
-	"near-subclass-parent": "Subclass fields differ",
-	"missing-subclass-parent": "Missing subclass parents",
-	"unverified-subclass-source": "Subclass sources not supplied",
-	"matched-subclass-parent": "Matched subclass parents",
+	...parentGroups(),
 	"brew-schema": "Brew schema diagnostics",
 	"unverified-dependency": "Dependencies not loaded",
 	"unverified-copy": "Copies not verified",
@@ -209,17 +220,15 @@ function showReport (container, file, book, {schemaStatus, target, entities, sum
 		element("p", `${count(summary.records)} ${summary.records === 1 ? "record" : "records"}: ${count(blocked)} blocked, ${count(summary.records - blocked)} unknown. Unknown does not mean accepted.`),
 		breakdown,
 	);
-	if (summary.spellReferenceFiles) {
-		const files = summary.spellReferenceFiles.map(({file, records, sources}, index) => element("p", `File ${index + 1}: ${file} · ${count(records)} spells · ${sources.join(", ") || "No sources"}`));
-		container.append(disclosure(`Spell reference files (${files.length})`, ...files),
-			element("p", `${count(summary.findingsByCode["matched-spell-parent"] ?? 0)} direct spell parents matched. This checks identity only, not inheritance, modifications or declared dependencies.`));
-	}
-	if (summary.subclassReferenceFiles) {
-		const files = summary.subclassReferenceFiles.map(({file, records, sources}, index) => element("p", `File ${index + 1}: ${file} · ${count(records)} ${records === 1 ? "subclass" : "subclasses"} · ${sources.join(", ") || "No sources"}`));
-		const matched = summary.findingsByCode["matched-subclass-parent"] ?? 0;
-		const review = findings.filter(it => it.target === "book:subclass" && it.path.endsWith("/_copy") && it.code !== "matched-subclass-parent").length;
-		container.append(disclosure(`Subclass reference files (${files.length})`, ...files),
-			element("p", `${count(matched)} direct subclass parents matched. ${count(review)} to review. Only one exact match on all five fields counts. This does not verify inheritance or change the schema verdict.`));
+	const selected = REFERENCES.filter(({kind}) => summary[`${kind}ReferenceFiles`]);
+	if (selected.length) container.append(element("p", "Matches in selected files check identity only, not inheritance, modifications or declared dependencies. Same-book matches are listed separately."));
+	for (const {kind, label, plural} of selected) {
+		const name = label.toLowerCase();
+		const files = summary[`${kind}ReferenceFiles`].map(({file, records, sources}, index) => element("p", `File ${index + 1}: ${file} · ${count(records)} ${records === 1 ? name : plural} · ${sources.join(", ") || "No sources"}`));
+		const matched = summary.findingsByCode[`matched-${kind}-parent`] ?? 0;
+		const review = findings.filter(it => it.target === `book:${kind}` && it.path.endsWith("/_copy") && it.code !== `matched-${kind}-parent` && it.code !== "matched-reference").length;
+		container.append(disclosure(`${label} reference files (${files.length})`, ...files),
+			element("p", `${count(matched)} direct ${name} ${matched === 1 ? "parent" : "parents"} matched. ${count(review)} to review.`));
 	}
 	container.append(element("h3", `Findings (${count(findings.length)})`),
 		element("p", findings.length ? "One record can have several findings. Expand a path for the reason and next step." : "No findings. This does not verify display, links in text or rules."));
@@ -238,14 +247,12 @@ export function initBookInspection (loadEngine) {
 	const toggle = byId("inspect");
 	const run = byId("run-inspection");
 	const bookFile = byId("book-file");
-	const spells = byId("book-spells");
-	const subclasses = byId("book-subclasses");
-	const selections = [
-		{input: spells, clear: byId("clear-spells"), total: byId("spell-selection"), label: "Spell"},
-		{input: subclasses, clear: byId("clear-subclasses"), total: byId("subclass-selection"), label: "Subclass"},
-	];
+	const selections = REFERENCES.map(({kind, label, plural}) => ({
+		key: `${kind}ReferenceFiles`, label, input: byId(`book-${plural}`), clear: byId(`clear-${plural}`), total: byId(`${label.toLowerCase()}-selection`),
+	}));
 	const brew = byId("book-brew");
 	const scenes = byId("book-scenes");
+	const inputs = [bookFile, ...selections.map(it => it.input), brew, scenes];
 	const report = byId("book-report");
 	const status = byId("book-status");
 	const error = byId("book-error");
@@ -269,7 +276,7 @@ export function initBookInspection (loadEngine) {
 		toggle.setAttribute("aria-expanded", String(!panel.hidden));
 		if (!panel.hidden) bookFile.focus();
 	};
-	for (const input of [bookFile, spells, subclasses, brew, scenes]) {
+	for (const input of inputs) {
 		input.onchange = () => invalidate(bookFile.files.length ? "Run inspection to check the selected files." : "Choose a book to inspect.");
 		input.addEventListener("cancel", () => invalidate("Selection cancelled. Check the files before running inspection."));
 	}
@@ -281,7 +288,7 @@ export function initBookInspection (loadEngine) {
 		};
 	}
 	byId("clear-inspection").onclick = () => {
-		bookFile.value = spells.value = subclasses.value = brew.value = scenes.value = "";
+		for (const input of inputs) input.value = "";
 		invalidate("Inspection cleared.");
 		bookFile.focus();
 	};
@@ -302,13 +309,14 @@ export function initBookInspection (loadEngine) {
 			const inspect = await engine.createBrowserCompatibilityReporter({
 				brewFiles: brew.files,
 				scenesFile: scenes.files[0],
-				spellReferenceFiles: spells.files,
-				subclassReferenceFiles: subclasses.files,
+				...Object.fromEntries(selections.map(({key, input}) => [key, input.files])),
 				signal,
 			});
 			if (signal.aborted) return;
 			const result = inspect(book);
-			if (subclasses.files.length && !result.summary.subclassReferenceFiles) throw new Error("The cached engine cannot inspect subclass references. Reload the workspace before retrying.");
+			for (const {key, label, input} of selections) {
+				if (input.files.length && result.summary[key]?.length !== input.files.length) throw new Error(`The cached engine cannot inspect ${label.toLowerCase()} references. Reload the workspace before retrying.`);
+			}
 			showReport(report, file, book, result);
 			status.textContent = "Read-only inspection complete.";
 			if (!panel.hidden && (document.activeElement === document.body || document.activeElement === run)) report.firstElementChild.focus();

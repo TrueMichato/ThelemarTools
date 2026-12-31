@@ -4,7 +4,7 @@ import {basename} from "node:path";
 import {fileURLToPath} from "node:url";
 import {hash, loadBrewProfile} from "./brew-profile.js";
 import {ITEM_COMPOSITION_SCHEMA_PATH} from "./composition.js";
-import {loadParentIndexes} from "./inspection-input.js";
+import {loadParentIndexes, PARENT_KINDS} from "./inspection-input.js";
 import {compatibilityReporter} from "./reporter.js";
 
 export {BREW_TARGET} from "./target.js";
@@ -20,7 +20,7 @@ async function loadComposition () {
 	}
 }
 
-function referenceFiles (paths, kind) {
+function referenceFiles (paths = [], kind) {
 	return paths.map(path => {
 		const name = basename(path instanceof URL ? fileURLToPath(path) : path);
 		const stat = statSync(path);
@@ -29,9 +29,11 @@ function referenceFiles (paths, kind) {
 	});
 }
 
-export async function createCompatibilityReporter ({scenesPath, spellReferencePaths = [], subclassReferencePaths = []} = {}) {
-	const indexes = await loadParentIndexes(referenceFiles(spellReferencePaths, "spell"), referenceFiles(subclassReferencePaths, "subclass"));
-	return compatibilityReporter(await loadBrewProfile(scenesPath), await loadComposition(), indexes);
+export async function createCompatibilityReporter (options = {}) {
+	const references = {};
+	for (const kind of PARENT_KINDS) references[`${kind}ReferenceFiles`] = referenceFiles(options[`${kind}ReferencePaths`], kind);
+	const indexes = await loadParentIndexes(references);
+	return compatibilityReporter(await loadBrewProfile(options.scenesPath), await loadComposition(), indexes);
 }
 
 export async function createItemConverter ({scenesPath} = {}) {

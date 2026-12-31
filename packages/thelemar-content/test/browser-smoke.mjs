@@ -17,22 +17,26 @@ const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const spells = ["phb", "xphb", "ai", "xge", "tce", "llk"].map(id => path(`../../../data/spells/spells-${id}.json`));
 const classIndex = path("../../../data/class/index.json");
 const classes = Object.values(JSON.parse(readFileSync(classIndex))).map(file => path(`../../../data/class/${file}`));
-const {values} = parseArgs({options: {"subclass-reference": {type: "string", multiple: true}}});
+const {values} = parseArgs({options: {"subclass-reference": {type: "string", multiple: true}, "class-reference": {type: "string"}}});
 const extra = values["subclass-reference"] ?? [];
 if (extra.length && extra.length !== 8) throw new Error("Supply all eight public sample files explicitly or omit the external sample.");
-const inputs = new Map([bookPath, ...spells, ...classes, ...extra].map(file => [file, digest(readFileSync(file))]));
+const parents = {race: path("../../../data/races.json"), item: path("../../../data/items.json")};
+if (values["class-reference"]) parents.class = values["class-reference"];
+const inputs = new Map([bookPath, ...spells, ...classes, ...extra, ...Object.values(parents)].map(file => [file, digest(readFileSync(file))]));
 const cases = [
 	{spellFiles: [], subclassFiles: [], pinned: true},
 	{spellFiles: spells, subclassFiles: [], pinned: true},
 	{spellFiles: [], subclassFiles: classes, pinned: false},
 	{spellFiles: spells, subclassFiles: classes, pinned: true},
+	{spellFiles: spells, subclassFiles: [...classes, ...extra], pinned: true, references: parents},
 ];
 if (extra.length) {
 	for (const pinned of [false, true]) cases.push({spellFiles: spells, subclassFiles: [...classes, ...extra], pinned});
 }
-const inspections = cases.map(({spellFiles, subclassFiles, pinned}) => {
+const inspections = cases.map(({spellFiles, subclassFiles, pinned, references = {}}) => {
 	const args = [path("../cli.js"), bookPath,
-		...spellFiles.flatMap(file => ["--spell-reference", file]), ...subclassFiles.flatMap(file => ["--subclass-reference", file])];
+		...spellFiles.flatMap(file => ["--spell-reference", file]), ...subclassFiles.flatMap(file => ["--subclass-reference", file]),
+		...Object.entries(references).flatMap(([kind, file]) => [`--${kind}-reference`, file])];
 	if (pinned) args.push("--scenes", scenesPath);
 	const cli = spawnSync(process.execPath, args, {maxBuffer: 8 * 1024 * 1024});
 	assert.equal(cli.status, pinned ? 1 : 2, cli.stderr.toString());
@@ -44,7 +48,12 @@ const inspections = cases.map(({spellFiles, subclassFiles, pinned}) => {
 	assert.equal(codes["matched-spell-parent"], spellFiles.length ? 24 : undefined);
 	assert.equal(codes["matched-subclass-parent"], extended ? 161 : subclassFiles.length ? 137 : undefined);
 	assert.equal(codes["unverified-subclass-source"], subclassFiles.length === 15 ? 29 : undefined);
-	assert.equal(codes["unverified-copy"], 209 - (spellFiles.length ? 24 : 0) - (subclassFiles.length ? 167 : 0));
+	let unchecked = 209 - (spellFiles.length ? 24 : 0) - (subclassFiles.length ? 167 : 0);
+	for (const [kind, n] of Object.entries({race: 15, item: 2, class: 1})) {
+		assert.equal(codes[`matched-${kind}-parent`], references[kind] ? n : undefined);
+		if (references[kind]) unchecked -= n;
+	}
+	assert.equal(codes["unverified-copy"] ?? 0, unchecked);
 	assert.equal(codes["unverified-dependency"], 38);
 	assert.equal(codes["brew-schema"], 112);
 	assert.equal(Object.values(report.entities).filter(it => it.identity && it.disposition === "blocked").length, (pinned ? 572 : 529) + near);
@@ -55,7 +64,7 @@ const inspections = cases.map(({spellFiles, subclassFiles, pinned}) => {
 		assert.deepEqual(finding.examples[0].differingFields, [i ? "classSource" : "name"]);
 		assert.equal(finding.examples[0].identity.source, finding.reference.source);
 	}
-	return {spellFiles, subclassFiles, pinned, expected: digest(cli.stdout)};
+	return {spellFiles, subclassFiles, references, pinned, expected: digest(cli.stdout)};
 });
 const failures = [
 	{files: [classes[0], classIndex], message: "Expected a subclass array at /subclass."},
@@ -85,7 +94,7 @@ for (const type of [chromium, webkit]) {
 		await page.route("**/*", route => {
 			const request = route.request();
 			if (request.method() === "GET" && request.url() === "http://localhost/") {
-				return route.fulfill({contentType: "text/html", body: `<input id="brew" type="file" webkitdirectory multiple><input id="scenes" type="file"><input id="book" type="file"><input id="spells" type="file" multiple><input id="subclasses" type="file" multiple>`});
+				return route.fulfill({contentType: "text/html", body: `<input id="brew" type="file" webkitdirectory multiple><input id="scenes" type="file"><input id="book" type="file"><input id="spells" type="file" multiple><input id="subclasses" type="file" multiple><input id="race" type="file"><input id="item" type="file"><input id="class" type="file">`});
 			}
 			if (request.method() === "GET" && request.url() === "http://localhost/js/itempack/itempack-engine.js") {
 				return route.fulfill({contentType: "text/javascript", path: path("../../../js/itempack/itempack-engine.js")});
@@ -97,9 +106,10 @@ for (const type of [chromium, webkit]) {
 		await page.locator("#brew").setInputFiles(path("../../../node_modules/5etools-utils/schema/brew"));
 		await page.locator("#scenes").setInputFiles(scenesPath);
 		await page.locator("#book").setInputFiles(bookPath);
-		for (const {spellFiles, subclassFiles, expected, pinned} of inspections) {
+		for (const {spellFiles, subclassFiles, references, expected, pinned} of inspections) {
 			await page.locator("#spells").setInputFiles(spellFiles);
 			await page.locator("#subclasses").setInputFiles(subclassFiles);
+			for (const kind of ["race", "item", "class"]) await page.locator(`#${kind}`).setInputFiles(references[kind] ?? []);
 			const inspection = await page.evaluate(async pinned => {
 				const {createBrowserCompatibilityReporter, readJsonFile} = await import("/js/itempack/itempack-engine.js");
 				const brewFiles = document.querySelector("#brew").files;
@@ -107,7 +117,10 @@ for (const type of [chromium, webkit]) {
 				const [file] = document.querySelector("#book").files;
 				const spellReferenceFiles = document.querySelector("#spells").files;
 				const subclassReferenceFiles = document.querySelector("#subclasses").files;
-				const inspect = await createBrowserCompatibilityReporter({brewFiles, scenesFile, spellReferenceFiles, subclassReferenceFiles});
+				const raceReferenceFiles = document.querySelector("#race").files;
+				const itemReferenceFiles = document.querySelector("#item").files;
+				const classReferenceFiles = document.querySelector("#class").files;
+				const inspect = await createBrowserCompatibilityReporter({brewFiles, scenesFile, spellReferenceFiles, subclassReferenceFiles, raceReferenceFiles, itemReferenceFiles, classReferenceFiles});
 				const book = await readJsonFile(file);
 				const before = JSON.stringify(book);
 				const report = inspect(book);
@@ -191,7 +204,7 @@ for (const type of [chromium, webkit]) {
 		assert.equal(result.mismatch.report.schemaStatus, "unverified");
 		assert.ok(result.mismatch.report.findings.some(it => it.reason.includes("Unexpected plutonium-scenes SHA-256")));
 		assert.deepEqual(unexpected, []);
-		process.stdout.write(`${type.name()} engine only: complete TGTT reports match CLI, with and without scenes. 24 spell matches; 15 class files: 137 exact, 1 near, 29 links to sources not supplied. ${extra.length ? "23 files: 161 exact, 6 near." : "External sample not supplied; 23-file check skipped."} Invalid shape, count and byte limits rejected. Inputs unchanged; Node parity, approved pair, reorder/restore, v2 no-slot, v3 rename/reorder, redirected assignment and wrong schema pin passed. No external requests. Not a UI or stock display test.\n`);
+		process.stdout.write(`${type.name()} engine only: complete TGTT reports match CLI, with and without scenes. 24 spell matches; 15 class files: 137 exact, 1 near, 29 links to sources not supplied. ${extra.length ? "23 files: 161 exact, 6 near." : "External sample not supplied; 23-file check skipped."} 15 species and 2 item matches; ${parents.class ? "1 class match" : "no class file supplied; class link unchecked"}. 38 dependencies still unverified. Invalid shape, count and byte limits rejected. Inputs unchanged; Node parity, approved pair, reorder/restore, v2 no-slot, v3 rename/reorder, redirected assignment and wrong schema pin passed. No external requests. Not a UI or stock display test.\n`);
 	} finally {
 		await browser.close();
 	}
