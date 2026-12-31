@@ -38,6 +38,7 @@ globalThis.VeCt = class {
 	static STORAGE_DMSCREEN = "DMSCREEN_STORAGE";
 	static STORAGE_DMSCREEN_TEMP_SUBLIST = "DMSCREEN_TEMP_SUBLIST";
 	static STORAGE_PARTY_TRACKER = "PARTY_TRACKER_STORAGE";
+	static STORAGE_RECORD_EDITORS = "thelemar.recordEditors";
 	static STORAGE_ROLLER_MACRO = "ROLLER_MACRO_STORAGE";
 	static STORAGE_ENCOUNTER = "ENCOUNTER_STORAGE";
 	static STORAGE_POINTBUY = "POINTBUY_STORAGE";
@@ -8752,7 +8753,11 @@ function StorageUtilBase () {
 			// Match the editor's lock order. Never queue behind a page which might itself be loading the file.
 			return await navigator.locks.request(VeCt.STORAGE_PARTY_TRACKER, {ifAvailable: true}, lock => {
 				if (!lock) throw Object.assign(new Error("State not loaded. Finish saving or export your draft, close the Party Tracker editor, then load the file from another page."), {code: "partyRestore"});
-				return pWithMetadata(lock);
+				// Record editors share this gate, not one another's exclusive character/journey lock.
+				return navigator.locks.request(VeCt.STORAGE_RECORD_EDITORS, {mode: "exclusive", ifAvailable: true}, gate => {
+					if (!gate) throw Object.assign(new Error("State not loaded. Finish saving or export your work, close all Character Sheet and Journey Tracker editing tabs, then load the file from Home."), {code: "recordRestore"});
+					return pWithMetadata(lock);
+				});
 			});
 		} finally {
 			this._lockTrackedKeys.unlock();
@@ -8865,6 +8870,13 @@ function StorageUtilBase () {
 			if (storage === globalThis.localforage && !partyLock
 				&& (keysToRemove.has(VeCt.STORAGE_PARTY_TRACKER) || Object.hasOwn(dump, VeCt.STORAGE_PARTY_TRACKER))) {
 				throw Object.assign(new Error("State not loaded. Restoring a party requires Web Locks. Use HTTPS in a supported browser."), {code: "partyRestore"});
+			}
+			if (storage === globalThis.localforage && !partyLock) {
+				const recordKeys = [...keysToRemove, ...Object.keys(dump)];
+				if (opts.sync) recordKeys.push(...this._syncGetPresentKeys(), ...Object.keys(opts.sync));
+				if (recordKeys.some(key => /^(?:charsheet-characters$|charsheet-(?:active-mirror|deleted)__|journeyTracker\.v1(?:\.|$))/.test(key))) {
+					throw Object.assign(new Error("State not loaded. Restoring characters or journeys requires Web Locks. Use HTTPS in a supported browser."), {code: "recordRestore"});
+				}
 			}
 			if (Object.hasOwn(opts, "sync")) this.syncSetFromDump(opts.sync);
 			for (const [key, value] of entries) {

@@ -120,6 +120,34 @@ describe("StorageUtil async backups", () => {
 			await expect(storage.pSetFromDump(TRACKERS, {sync: {probe: true}})).rejects.toThrow(/Web Locks/);
 			expect(await storage.pGetDump()).toEqual({other: 1});
 			expect(storage.syncGet("probe")).toBeNull();
+		});
+
+		it("refuses a site restore with a Sheet or Journey editor before touching settings or the destination", async () => {
+			await storage.pSet("charsheet-characters", [{id: "hero", hp: {current: 8}}]);
+			await storage.pSet("journeyTracker.v1", TRACKERS["journeyTracker.v1"]);
+			const before = await storage.pGetDump();
+			const attempts = [];
+			navigator.locks.request = async (name, opts, fn) => {
+				attempts.push(name);
+				if (name === VeCt.STORAGE_RECORD_EDITORS) {
+					expect(opts).toMatchObject({mode: "exclusive", ifAvailable: true});
+					return fn(null);
+				}
+				return (fn ?? opts)({name, mode: "exclusive"});
+			};
+			await expect(storage.pSetFromDump({}, {sync: {probe: true}})).rejects.toMatchObject({code: "recordRestore"});
+			expect(attempts).toEqual([PARTY_TRACKER_STORAGE, VeCt.STORAGE_RECORD_EDITORS]);
+			expect(storage.syncGet("probe")).toBeNull();
+			expect(await storage.pGetDump()).toEqual(before);
+		});
+
+		it.each(["charsheet-characters", "journeyTracker.v1", "journeyTracker.v1.named"])("requires Web Locks before replacing or pruning %s", async key => {
+			delete navigator.locks;
+			await expect(storage.pSetFromDump({[key]: {v: 1}})).rejects.toThrow(/Web Locks/);
+			await storage.pSet(key, {v: 1});
+			await expect(storage.pSetFromDump({}, {sync: {probe: true}})).rejects.toThrow(/Web Locks/);
+			expect(storage.syncGet("probe")).toBeNull();
+			expect(await storage.pGet(key)).toEqual({v: 1});
 			expect(clear).not.toHaveBeenCalled();
 		});
 

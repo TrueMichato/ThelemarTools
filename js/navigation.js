@@ -931,7 +931,7 @@ NavBar.InteractionManager = class {
 			globalThis.styleSwitcher.constructor.syncSetFromStorageDump(dump.syncStyle);
 			location.reload();
 		} catch (e) {
-			if (e?.code === "partyRestore") {
+			if (e?.code === "partyRestore" || e?.code === "recordRestore") {
 				JqueryUtil.doToast({type: "danger", isAutoHide: false, content: e.message});
 				return;
 			}
