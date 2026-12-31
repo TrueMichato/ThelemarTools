@@ -4,7 +4,7 @@ The Journey Tracker is a standalone page (`journeytracker.html`) for running ove
 
 **One tab edits each journey.** A second tab can follow saved changes, inspect and export, or ask the editor to hand over control. Different journeys can be edited at the same time. See [Editing in more than one tab](./01-journey-tracker.md#editing-in-more-than-one-tab).
 
-It used to be a DM Screen panel. That panel is retired: the DM Screen now shows a small signpost card that links here, and the page imports old DM Screen journeys for you (see [Party integration & migration](./03-party-integration.md#migrating-from-the-dm-screen-panel)).
+The retired DM Screen panel links here. **Review import** lets you copy old trips without leaving the one you opened. You can also choose **Not now** and return through **Journeys → Import from DM Screen…** (see [Party integration & migration](./03-party-integration.md#migrating-from-the-dm-screen-panel)).
 
 ## Quick Navigation
 

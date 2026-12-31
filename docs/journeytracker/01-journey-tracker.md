@@ -13,7 +13,7 @@ The page uses a **Board + Spotlight** design:
 - **The Risk column** (right) always shows the current Risk, the range bar with odds, the **Roll Risk** button (<kbd>R</kbd>), adjustments and the ledger breakdown.
 - **Drawers:** Setup, Timeline, Help. **Popovers:** Look (day/night + palette), Journeys (switcher).
 
-On first visit an inline tip points to Setup and **?**. The full guide and shortcut list open only on request. Press <kbd>Esc</kbd> to return to the opener.
+On first visit an inline tip points to Setup and **?**. At Dawn, **Example party · 4 heroes** beside **Start the day** means you are using the four generated heroes. Choose **Setup** there to edit them, or start immediately. The cue disappears when you use a saved manual party or a live roster. The full guide and shortcut list open only on request. Press <kbd>Esc</kbd> to return to the opener.
 
 **On phones and narrow windows (up to 899px)** the sticky strip keeps the current step and one Next action in reach. At Dawn, edit shortages by selecting a supply name, check the party, then set the route, pace and weather. The pace/weather summary jumps to those controls. **Rest stops** expands today's itinerary and shows the distance cost. Once underway, **Itinerary** opens the step controls, pace, weather and full day rail, including completed steps for [corrections](#correcting-a-finished-step). Travel numbering (e.g. **Morning · 1 of 3**) excludes rest stops and lost segments. Wider windows keep the full rail in view above the board.
 
@@ -73,6 +73,8 @@ The board can show a choice before IndexedDB finishes saving. The page asks the 
 `createRecordControl` holds a shared site restore gate and one exclusive grant per stable journey ID. A fresh engine and party adapter belong to each load. `index.current` is a startup preference, not authority. Normal saves serialize detached snapshots against the last accepted full record and verify readback before notifying viewers. A failed write stops the queue. Shared index, import bookkeeping, manual party and display-name changes take a brief index lock **after** any necessary record grants. Multi-key changes check each previous value and attempt to undo only their own exact writes on error; they are not a single crash-proof transaction. No lock is held on the index during a dialog.
 
 **Export / import** (Journeys popover): export writes `{journeyTracker: 1, exportedAt, state}`; import accepts that, or a bare state with `v === 1` and a `segments` array. The current journey can't be deleted.
+
+**Opening a journey:** `?journey=<id>` takes priority over the last selection. If that ID is missing, **Open current journey** returns to the saved choice. [DM Screen import](./03-party-integration.md#migrating-from-the-dm-screen-panel) is a separate decision. An editor can review old trips without losing the current step or Undo. Unlike **New journey** or JSON import, confirming a copy does not switch to another ID.
 
 **Backward compatibility:** `STATE_VERSION` is `1`. Loading normalises missing fields (for example `forageLog`, a rest stop's `cookNoFire`), so new fields must get a default there rather than a new version.
 

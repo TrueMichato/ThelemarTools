@@ -20,6 +20,7 @@ export function setEngine (engine, {refresh = false} = {}) {
 	clearTimeout(noticeTimer);
 	Object.assign(ui, {drawer: null,
 		notice: null,
+		importReport: null,
 		wxDraft: null,
 		wxErr: null,
 		nudgeReason: "",
@@ -1201,8 +1202,7 @@ export function resetUi () {
 		animPrev: {},
 		editing: null,
 		dayendBoard: false,
-		partyError: null,
-		importReport: null});
+		partyError: null});
 	ui.why.clear();
 }
 
@@ -1298,7 +1298,14 @@ export function openDrawer (type, returnFk = null) {
 	if (type === "help") ui.firstVisit = false;
 	schedule();
 }
-export function closeDrawer () { if (!ui.drawer) return; ui.drawer = null; ui.mdFallback = false; ui.focusNext = ui.drawerReturn; schedule(); }
+export function closeDrawer () {
+	if (!ui.drawer) return;
+	ui.drawer = null;
+	ui.mdFallback = false;
+	// Editing the example heroes removes their Dawn shortcut.
+	ui.focusNext = ui.drawerReturn === "dawn-setup" && !e.s.party.manualDefault ? "open-setup" : ui.drawerReturn;
+	schedule();
+}
 export function openPop (type, anchor, data = {}) {
 	ui.pop = {type, anchor, ...data};
 	ui.focusNext = "pop-first";

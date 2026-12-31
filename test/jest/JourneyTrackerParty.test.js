@@ -422,6 +422,18 @@ describe("party changes after Dawn", () => {
 		return {e, party, rosterStore, storage, store};
 	};
 
+	test("accepting shared heroes for an import never accepts a pending replacement for the current trip", async () => {
+		const {e, party, rosterStore, storage} = await underway();
+		rosterStore.push(envelope([bram()]));
+		const proposal = party.choice();
+		expect(proposal.pending).toBe(true);
+		party.acceptImportedManual([{id: "m1", name: "Pine"}]);
+		expect(party.choice()).toMatchObject({manual: ["Pine"], pending: true, paused: false});
+		expect(party.isCurrentChoice(proposal)).toBe(false);
+		expect(e.players.map(p => p.id)).toEqual(["c-kira"]);
+		expect(storage.set).toHaveBeenCalledTimes(1);
+	});
+
 	test("only real edits persist the latest overlapping membership; disconnect keeps the last projection", async () => {
 		const {e, party, rosterStore, storage} = await underway();
 		rosterStore.push(envelope([kira(), bram()]));

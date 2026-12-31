@@ -295,6 +295,10 @@ export function renderFlow (narrow, dawnItinerary) {
 			`${PACE[e.cond(a).pace].label} pace · ${wx(e.s.weather).label} · ~${e.travelPlan().miles} miles`)
 		: h("p", {class: "next__text"}, h("span", {class: "next__lead"}, away ? `Now in ${segName(a)}: ` : "Next: "), ns.text);
 	const text = h("div", {class: "next__txt"}, summary, narrow && e.isDawn && !ui.notice ? null : hintOrNotice(ns.hint));
+	const example = e.isDawn && e.s.party.source === "manual" && e.s.party.manualDefault;
+	const partySetup = example ? h("div", {class: "next__party"},
+		h("span", {}, `Example party · ${e.players.length} heroes`),
+		h("button", {class: "btn btn--sm", "data-fk": "dawn-setup", "aria-haspopup": "dialog", onclick: () => openDrawer("setup", "dawn-setup")}, "Setup")) : null;
 	const bar = h("section", {class: "flow", "aria-label": e.isDawn ? "Dawn" : `${segName(bi)} steps`},
 		narrow ? h("button", {class: "flow__step",
 			"data-fk": "itinerary-btn",
@@ -305,9 +309,11 @@ export function renderFlow (narrow, dawnItinerary) {
 		h("span", {}, e.isDawn ? `Rest stops (${e.restInfo().count})` : "Itinerary", ui.itineraryOpen ? " ▴" : " ▾")) : renderBeats(),
 		h("div", {class: "next", role: "status", "aria-live": "polite", "aria-atomic": "true"},
 			narrow ? null : text,
+			narrow ? null : partySetup,
 			h("div", {class: "next__btns"},
 				!away && ns.alt ? h("button", {class: "btn btn--ghost next__alt", "data-fk": "next-alt", title: "The encounter stays flagged and shows in the day's summary", onclick: () => doNext(ns.alt)}, ns.alt.label) : null,
-				h("button", {class: "btn btn--primary next__btn", "data-fk": "next-btn", onclick: () => doNext()}, away ? `Back to ${segName(a)}` : ns.label, h("kbd", {class: "kbd"}, "N")))));
+				h("button", {class: "btn btn--primary next__btn", "data-fk": "next-btn", onclick: () => doNext()}, away ? `Back to ${segName(a)}` : ns.label, h("kbd", {class: "kbd"}, "N")))),
+		narrow ? partySetup : null);
 	if (!narrow) return [renderRail(), bar];
 	return [bar, h("div", {id: "jt-itinerary", hidden: !ui.itineraryOpen}, ui.itineraryOpen ? (e.isDawn ? dawnItinerary : [renderBeats(), renderConditions(), renderRail()]) : null),
 		h("div", {class: "flow__context", role: "status"}, text)];

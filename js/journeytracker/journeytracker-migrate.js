@@ -9,8 +9,7 @@
  * Three steps, all pure and non-mutating:
  *   1. extractDmScreenJourneys(dmScreenSave) — find every old journey in a board save.
  *   2. migrateJourney(rawState, opts)          — convert one old panel state into engine v1 state.
- *   3. planImport(journeys, opts)              — decide how the page imports them: nothing, one
- *                                               silently, or several through a picker.
+ *   3. planImport(journeys, opts)              — list the used panels for explicit review.
  *
  * Nothing here deletes or edits the DM Screen save. The old data stays where it is.
  * ============================================================================================== */
@@ -55,6 +54,7 @@ const natOf = (d20) => (d20 === 20 ? 20 : d20 === 1 ? 1 : null);
  * @typedef {object} DmScreenJourneyRef
  * @property {string} sourcePath Where it lives in the save, e.g. `sls/1/ps/0/a/2`. Stable; use as a key.
  * @property {string} label Human-readable location, e.g. `Session 4 · panel 1 (tab 3) — Road to Waterdeep`.
+ * @property {string} location The same location without the journey name.
  * @property {string} slotId Save slot id (`""` for a legacy save without slots).
  * @property {string} slotLabel Save slot name, e.g. `Session 4` or `Save slot 1`.
  * @property {boolean} exiled True when the panel sits in the DM Screen's exile sidebar.
@@ -120,7 +120,9 @@ export function extractDmScreenJourneys (dmScreenSave) {
 	const multiSlot = slots.length > 1;
 
 	for (const {id, sl, path} of slots) {
-		const slotLabel = asStr(sl.n).trim() || (id ? `Save slot ${id}` : "Board");
+		const name = asStr(sl.n).trim();
+		const duplicate = name && slots.some(other => other.id !== id && asStr(other.sl.n).trim() === name);
+		const slotLabel = duplicate ? `${name} (slot ${id})` : name || (id ? `Save slot ${id}` : "Board");
 		const walk = (list, key, exiled) => {
 			asArr(list).forEach((panel, ixPanel) => {
 				if (!isObj(panel)) return;
@@ -146,10 +148,10 @@ export function extractDmScreenJourneys (dmScreenSave) {
 
 function _ref ({sourcePath, where, tab, slotId, slotLabel, multiSlot, exiled}) {
 	const journeyName = asStr(asObj(asObj(tab.s).timeline).journeyName).trim() || asStr(asObj(asObj(tab.s).area).areaName).trim();
-	const parts = [multiSlot || slotId ? `${slotLabel} · ${where}` : where];
+	const location = multiSlot || slotId ? `${slotLabel} · ${where}` : where;
 	const title = typeof tab.r === "string" && tab.r.trim() && tab.r.trim() !== "Journey Tracker" ? tab.r.trim() : null;
-	const label = `${parts[0]}${journeyName ? ` — ${journeyName}` : title ? ` — ${title}` : ""}`;
-	return {sourcePath, label, slotId, slotLabel, exiled, rawState: tab.s};
+	const label = `${location}${journeyName ? ` — ${journeyName}` : title ? ` — ${title}` : ""}`;
+	return {sourcePath, location, label, slotId, slotLabel, exiled, rawState: tab.s};
 }
 
 /* ---------- 2. Convert one journey ---------- */
@@ -704,10 +706,11 @@ function _logTime (e) {
 /* ---------- 3. Plan the import ---------- */
 
 /**
- * One journey the page can import, for its picker or its silent import.
+ * One journey the page can offer for review.
  * @typedef {object} ImportItem
  * @property {string} sourcePath From {@link DmScreenJourneyRef}; use as a stable key.
  * @property {string} label Where it was, for the picker.
+ * @property {string} location Source slot and panel, without the title.
  * @property {string} slotLabel The DM Screen save slot it came from.
  * @property {string} name Journey name.
  * @property {number} dayCount Days covered (finished days plus the current one).
@@ -715,22 +718,30 @@ function _logTime (e) {
  */
 
 /**
- * Decide how the Journey Tracker page imports old DM Screen journeys.
- * Plan rule: one journey imports silently; several show a picker. Panels that were never used are
- * left out, so an empty leftover panel never triggers an import.
+ * Panels that were never used are left out. Even a single journey needs confirmation.
  *
  * @param {DmScreenJourneyRef[]} journeys The output of {@link extractDmScreenJourneys}.
  * @param {{players?: object[]}} [opts] Passed to {@link migrateJourney} for each journey.
- * @returns {{mode: "none"|"silent"|"picker", items: ImportItem[]}}
- *   `none`: nothing to import. `silent`: import `items[0]` without asking. `picker`: let the DM choose.
+ * @returns {{mode: "none"|"picker", items: ImportItem[]}}
  */
 export function planImport (journeys, opts = {}) {
 	const items = asArr(journeys)
 		.filter(isObj)
 		.map(ref => {
 			const journey = migrateJourney(ref.rawState, opts);
-			return {sourcePath: asStr(ref.sourcePath), label: asStr(ref.label), slotLabel: asStr(ref.slotLabel), name: journey.name, dayCount: journey.dayCount, journey};
+			return {sourcePath: asStr(ref.sourcePath), location: asStr(ref.location), label: asStr(ref.label), slotLabel: asStr(ref.slotLabel), name: journey.name, dayCount: journey.dayCount, journey};
 		})
 		.filter(it => !it.journey.isEmpty);
-	return {mode: !items.length ? "none" : items.length === 1 ? "silent" : "picker", items};
+	return {mode: items.length ? "picker" : "none", items};
+}
+
+/** Preview and commit use the same selection, in board order. Never drop heroes from a trip in progress. */
+export function planManualImport (items, manual, {replaceExamples = false} = {}) {
+	let list = manual;
+	const rows = items.map(item => {
+		const {state, manual: next, added} = adoptManualPlayers(item.journey.state, item.journey.players, list, {isDefault: replaceExamples && list === manual});
+		if (added.length) list = next;
+		return {item, state, added};
+	});
+	return {rows, nextManual: list === manual ? null : list};
 }

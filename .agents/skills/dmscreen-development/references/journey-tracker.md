@@ -28,6 +28,8 @@ Narrative docs (source of truth for humans): `docs/journeytracker/README.md`, `0
 
 `journeytracker.js` requests a `beforeunload` warning for pending writes, failed drafts and unfinished input. A rendered choice is not a save acknowledgement; check the persisted value before testing a reload.
 
+**DM Screen:** `pDiscoverImports` is editor-only and read-only, including after handoff. `planImport` skips unused panels; one or many require review. **Not now** / cancel writes only `dmImport.offered`. Check selected source paths, party, record, grants and current save again on confirmation. Never write the DM Screen. Preserve existing manual heroes, Undo and selection; link each accepted copy by ID and source in the report. Reuse only the sole unsaved `main` slot without a requested ID, never a saved blank. New and JSON import still open their new ID.
+
 | Key | Backend | Contents |
 |---|---|---|
 | `journeyTracker.v1` | StorageUtil | Main journey state (`v: 1`) |
@@ -97,7 +99,7 @@ Full tables, DCs and tool keywords: `docs/journeytracker/02-journey-activities.m
 
 ## UI Conventions
 
-- Below 900px, open `itinerary-btn` for the full rail and rest stops. Dawn uses `dw-pace-*` and `dw-wx`. Preserve the single sticky Next action and the current assignment label.
+- Below 900px, open `itinerary-btn` for the full rail and rest stops. Dawn uses `dw-pace-*` and `dw-wx`. Show Example party and `dawn-setup` beside Start only for the selected manual source with `manualDefault`, not based on names or count. Preserve the single sticky Next action and the current assignment label.
 - `h()` hyperscript only (no `ee`, no `innerHTML` for user text). Unique `data-fk` on every focusable control; focus restored by key after each render (`ui.focusNext` to move it). Re-render via `schedule()` (microtask-batched).
 - Site root font-size is 10px → `--jt-f-*` px type scale. `data-jt-theme` on `#jt-root` (`themeModel` bound to `{storageKey: "jt-theme", datasetKey: "jtTheme"}`); day/night follows `.ve-night-mode` on `<html>`. Cinzel only for title, hero names, big numerals.
 - Rebuild CSS: `npx sass --style=compressed scss/journeytracker.scss css/journeytracker.css`.

@@ -389,6 +389,12 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 		if (changed) reconcile({kept});
 	}
 
+	function isCurrentChoice (proposal) {
+		if (choice !== proposal || manualDraft) return false;
+		refreshRoster();
+		return choice === proposal;
+	}
+
 	function listen () {
 		if (unsub) return;
 		try { unsub = rosterStore?.subscribe(refreshRoster) || null; } catch { unsub = null; }
@@ -430,13 +436,8 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 		}
 		const players = keep ? engine.players : source === "manual" ? manualPlayers() : roster;
 		if (!["manual", "roster"].includes(source) || (!keep && source === "roster" && !env)) return stale;
-		const isCurrent = () => {
-			if (choice !== proposal || manualDraft) return false;
-			refreshRoster();
-			return choice === proposal;
-		};
 		const attendance = keep && source === "roster" ? {ids: engine.s.party.ids} : attendanceMeta(source);
-		const result = await engine.pChooseParty(players, {source, manualDefault, isCurrent, ...attendance});
+		const result = await engine.pChooseParty(players, {source, manualDefault, isCurrent: () => isCurrentChoice(proposal), ...attendance});
 		if (result.applied && owner === engine && choice) {
 			remember(source, players);
 			const held = keep && source === "roster";
@@ -461,6 +462,13 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 		},
 		setEngine,
 		choice: () => choice,
+		isCurrentChoice,
+		acceptImportedManual (saved) {
+			loadManual(saved);
+			// Importing another trip is not consent to change a pending party decision.
+			if (engine.s.party.source === "manual" && !choice.paused) apply("manual", manualPlayers());
+			publishChoice(choice);
+		},
 		async decide (proposal, action) {
 			if (deciding) return stale;
 			deciding = true;
