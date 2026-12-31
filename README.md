@@ -6,10 +6,12 @@
 
 | Task | First step |
 | --- | --- |
-| [Create or resume a character](https://truemichato.github.io/ThelemarTools/charactersheet.html) | Choose **Create character** for the guided builder, **Import file** for a character JSON file, or **Start with a blank sheet**. **Resume** opens your most recent save in this browser. |
+| [Create or resume a character](https://truemichato.github.io/ThelemarTools/charactersheet.html) | On a new draft, choose **Create character** for the guided builder, **Import file** for character JSON, or **Start with a blank sheet**. On desktop you can also type directly into the sheet below. **Resume** opens the most recent save in this browser. |
 | [Run my party](https://truemichato.github.io/ThelemarTools/partytracker.html) | Choose **Add character** or import a Character Sheet export. Re-import to refresh the build without replacing current combat. Only one tab edits; choose **Take over editing** to switch tabs. |
-| [Continue journey](https://truemichato.github.io/ThelemarTools/journeytracker.html) | Open **Travel → Continue journey** from Party Tracker, or enter a manual party in **Setup**. A late arrival joins the current step without changing completed rolls. Look in **Timeline** for encounters left unresolved on previous days. |
+| [Continue journey](https://truemichato.github.io/ThelemarTools/journeytracker.html) | Open **Travel → Continue journey** from Party Tracker. If Dawn shows an example party, use **Setup** to enter your heroes. Late arrivals don't change completed rolls. Look in **Timeline** for unresolved encounters. |
 | [Search rules](https://truemichato.github.io/ThelemarTools/search.html) | Enter a spell, item or rule. On the homepage, press **Shift+F** to search without leaving the directory. |
+
+**Coming from the DM Screen?** Journey Tracker offers **Review import** without switching away from your trip. Choose **Not now** to keep playing. You can return via **Journeys → Import from DM Screen…**. Importing leaves the board intact. If you already have a trip, choose **Open imported journey** when you want to switch.
 
 **Playing two characters?** Open a tab for each. If the second tab reopens Rowan, choose Mira under **Characters**. You can edit both at once. Only a second tab for the **same character** is view-only. Each journey works the same way. Viewers can follow saves, inspect and export. To move editing, choose **Take over editing**, then **Allow takeover** in the original tab. Finish or cancel open edits and resolve save errors there first. If the editor has closed, try **Take over editing** again. Without reliable browser storage and Web Locks, use a supported browser over HTTPS to edit.
 

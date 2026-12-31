@@ -17,7 +17,7 @@ export class JourneyTrackerSignpost extends DmScreenPanelAppBase {
 		return ee`<div class="ve-w-100 ve-h-100 dm__panel-bg ve-flex-vh-center ve-p-3 ve-overflow-y-auto">
 			<div class="ve-flex-col ve-flex-v-center ve-text-center" style="max-width: 32rem;">
 				<div class="ve-bold ve-mb-2">The Journey Tracker has moved to its own page</div>
-				<div class="ve-mb-3 ve-muted">Your journey from this panel will be imported automatically when you open it there. Nothing here has been deleted.</div>
+				<div class="ve-mb-3 ve-muted">To bring this journey over, choose Import from DM Screen… in the Journeys menu. Your original stays here.</div>
 				<a class="ve-btn ve-btn-primary" href="${JOURNEY_TRACKER_PAGE}" target="_blank" rel="noopener noreferrer">Open the Journey Tracker</a>
 			</div>
 		</div>`;

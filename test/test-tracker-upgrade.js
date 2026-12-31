@@ -62,6 +62,9 @@ test("warm upgrade: home shortcuts and startup after a visit to the site root", 
 	assert.equal(heights.length, 4);
 	assert.ok(heights.every(height => height >= 44), `Shortcut heights: ${heights}`);
 	await page.waitForFunction(() => window.homeReady, null, {timeout: 10000});
+	await checkFreshResources(page, [
+		`${base}css/main.css`, `${base}js/navigation.js`, `${base}js/omnisearch.js`, `${base}js/omnisearch/omnisearch-utils-ui.js`,
+	]);
 	assert.deepEqual(errors, []);
 });
 
@@ -142,7 +145,7 @@ test("warm upgrade: reference pages load one current search index and item proje
 	const page = await browser.newPage({serviceWorkers: "block"});
 	t.after(() => page.close());
 	const files = [
-		"utils.js", "omnidexer.js", "omnisearch.js", "omnisearch/omnisearch-backing.js", "utils-brew/utils-brew-base.js",
+		"navigation.js", "utils.js", "omnidexer.js", "omnisearch.js", "omnisearch/omnisearch-backing.js", "omnisearch/omnisearch-utils-ui.js", "utils-brew/utils-brew-base.js",
 		"itembuilder/itembuilder-core.js", "items.js", "listpage.js",
 		"charactersheet/charactersheet-materials.js", "itembuilder/itembuilder-composition-rules.js",
 	].map(name => `${base}js/${name}`);
@@ -162,6 +165,7 @@ test("warm upgrade: reference pages load one current search index and item proje
 	await page.goto(`${base}items.html?upgrade`);
 	await expect(page.locator(".ve-itm__wrp-list--mundane a").first()).toBeVisible();
 	await checkFreshResources(page, files, responses);
+	await checkFreshResources(page, [`${base}css/main.css`]);
 	await page.locator("#lst__search").pressSequentially("longsword");
 	await expect(page.locator(".ve-itm__wrp-list--mundane a[href*='longsword']").first()).toBeVisible();
 });
@@ -478,7 +482,22 @@ async function checkJourney (page, from) {
 		return {route: e.s.dawn.route, hero, skill: e.rollContext(0, hero.id, "stealth").appliedBonus.skill};
 	});
 	assert.equal(skill, "stealth");
-	if (from === "journeytracker") assert.equal(route, "North");
+	if (from === "journeytracker") {
+		await expect(page.locator("[data-fk=imp-review]")).toBeVisible();
+		assert.equal(route, "North");
+		assert.equal(new URL(page.url()).searchParams.get("journey"), "main");
+		await page.locator("[data-fk=imp-review]").click();
+		await page.locator("dialog.imp [data-fk=imp-go]").click();
+		await expect(page.locator(".imp-report [data-fk^=imp-open-]")).toBeVisible();
+		assert.equal(new URL(page.url()).searchParams.get("journey"), "main");
+		const saved = await page.evaluate(async () => ({
+			index: await StorageUtil.pGet("journeyTracker.v1.index"),
+			route: (await StorageUtil.pGet("journeyTracker.v1")).dawn.route,
+		}));
+		assert.equal(saved.index.current, "main");
+		assert.equal(saved.index.ids.length, 2);
+		assert.equal(saved.route, "North");
+	}
 	if (from === "partytracker") {
 		assert.equal(hero.id, "old");
 		assert.equal(hero.status.hp.current, 17);
@@ -498,6 +517,14 @@ for (const [from, to] of [
 		t.after(() => page.close());
 		page.setDefaultTimeout(10000);
 		await prime(page, from);
+		if (from === "journeytracker" && to === "journeytracker") {
+			// A restored save can include an active trip and a used legacy panel, but no migration decision.
+			await page.goto(`${base}index.html`);
+			await page.evaluate(async () => {
+				await StorageUtil.pRemove("journeyTracker.v1.dmImport");
+				await StorageUtil.pSet("DMSCREEN_STORAGE", {ps: [{t: 23, s: {riskModifier: 2, timeline: {journeyName: "Old pass"}}}]});
+			});
+		}
 		release = "new";
 		const errors = [];
 		page.on("pageerror", err => errors.push(err.message));

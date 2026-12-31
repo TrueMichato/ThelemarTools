@@ -15,7 +15,7 @@ Developer documentation for custom panels in the 5etools DM Screen (`dmscreen.ht
 
 > **Party Tracker has moved.** It is now a standalone page (`partytracker.html`): see [the Party Tracker docs](../partytracker/README.md). The page owns the party and writes the shared `partyRoster.v1` roster; the DM Screen's Party Tracker panel (type 22) is a read-only view of that roster. The character model and DC calculator docs (02, 03) were folded into [the engine doc](../partytracker/06-engine.md).
 
-> **Journey Tracker has moved.** It is now a standalone page (`journeytracker.html`) — see [the Journey Tracker docs](../journeytracker/README.md). The DM Screen's old Journey Tracker panel (type 23) is now only a signpost card (`js/dmscreen/dmscreen-journeytracker-signpost.js`) that links to the page; boards that contain it still load, and the page imports their journeys. Docs 04–06 moved to `docs/journeytracker/`.
+> **Journey Tracker has moved.** It is now a standalone page (`journeytracker.html`) — see [the Journey Tracker docs](../journeytracker/README.md). The old Journey Tracker panel (type 23) is a link card (`js/dmscreen/dmscreen-journeytracker-signpost.js`). Opening the page does not import or switch trips. Choose **Journeys → Import from DM Screen…** to review old journeys. The original panel data stays on the board. Docs 04–06 moved to `docs/journeytracker/`.
 
 ## Starting a board
 
