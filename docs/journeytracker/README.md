@@ -2,6 +2,8 @@
 
 The Journey Tracker is a standalone page (`journeytracker.html`) for running overland travel: who does what on the road, the rolls, the **Risk** number that decides whether something happens, camp and the night watches, weather, supplies, and a day-by-day timeline.
 
+**One tab edits each journey.** A second tab can follow saved changes, inspect and export, or ask the editor to hand over control. Different journeys can be edited at the same time. See [Editing in more than one tab](./01-journey-tracker.md#editing-in-more-than-one-tab).
+
 It used to be a DM Screen panel. That panel is retired: the DM Screen now shows a small signpost card that links here, and the page imports old DM Screen journeys for you (see [Party integration & migration](./03-party-integration.md#migrating-from-the-dm-screen-panel)).
 
 ## Quick Navigation
@@ -36,6 +38,8 @@ It used to be a DM Screen panel. That panel is retired: the DM Screen now shows 
 |---|---|
 | `journeytracker.html` | Page template: `#jt-root` (themed root, hidden until the theme is applied) › `#jt-app` (the board) |
 | `js/journeytracker.js` | Entry point: storage, journey index/switcher, export/import, DM Screen import, party adapter wiring, boot |
+| `js/journeytracker/journeytracker-store.js` | Per-load accepted save, verified write queue, shared index and preference updates |
+| `js/shared/record-control.js` | Browser editing grant, viewer notifications, consent and site restore exclusion |
 | `js/journeytracker/journeytracker-engine.js` | `JourneyEngine` — pure state + rules of the day (no DOM): Risk ledger, rolls, rest stops, camp, night, day end, undo |
 | `js/journeytracker/journeytracker-rules.js` | Activity, pace, weather, tracking data + pure rule helpers. **No dependencies at all** (not even site globals) |
 | `js/journeytracker/journeytracker-party.js` | Party adapter: reads the Party Tracker roster, manual party fallback |

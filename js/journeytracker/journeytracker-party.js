@@ -204,7 +204,7 @@ function legacyIds (s) {
  * @param {() => void} [opts.onChange] Called after players change (e.g. to re-render).
  * @param {(err: Error) => void} [opts.onDisplayNamesLoadError] Called when the saved display names cannot be read.
  */
-export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onChange = () => {}, onDisplayNamesLoadError = () => {}} = {}) {
+export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onChange = () => {}, onDisplayNamesLoadError} = {}) {
 	let engine = null;
 	let env = null;
 	let roster = [];
@@ -222,6 +222,7 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 	let displayDraft = null;
 	let displayError = null;
 	let displayWrite = Promise.resolve();
+	let deciding = false;
 	let seq = 0;
 
 	const displayKey = (pid, source = engine?.s.party.source) => `${source}:${pid}`;
@@ -246,17 +247,26 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 	}
 
 	function saveNames (draft) {
+		if (!engine?.canEdit()) return Promise.resolve(stale);
 		displayDraft = draft;
 		displayError = null;
 		onChange();
 		displayWrite = displayWrite.then(async () => {
 			try {
-				const next = await readNames();
-				for (const [key, name] of draft) {
-					if (name) next.set(key, name); else next.delete(key);
+				const update = (raw) => {
+					const next = new Map(Object.entries(raw || {}));
+					for (const [key, name] of draft) {
+						if (next.get(key) !== displayNames.get(key)) throw new Error("This name changed in another journey. Export your draft before reloading");
+						if (name) next.set(key, name); else next.delete(key);
+					}
+					return Object.fromEntries(next);
+				};
+				if (store.pUpdate) displayNames = new Map(Object.entries(await store.pUpdate(DISPLAY_NAMES_KEY, update)));
+				else {
+					const next = update(await store.pGet(DISPLAY_NAMES_KEY));
+					await store.pSet(DISPLAY_NAMES_KEY, next);
+					displayNames = new Map(Object.entries(next));
 				}
-				await store.pSet(DISPLAY_NAMES_KEY, Object.fromEntries(next));
-				displayNames = next;
 			} catch (err) {
 				const error = `Display name not saved: ${err.message || err}.`;
 				if (displayDraft === draft) {
@@ -285,6 +295,7 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 
 	const copyManual = list => list.filter(isObj).map(r => ({...r, skillBonuses: {...r.skillBonuses}, ...(r.skillTiers ? {skillTiers: {...r.skillTiers}} : {})}));
 	function setManual (list) {
+		if (!engine?.canEdit()) return Promise.resolve(stale);
 		const owner = engine;
 		const next = copyManual(list);
 		manualDraft = next;
@@ -293,7 +304,12 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 		// Setup can keep editing the newest draft. Only a completed write may reach play or a party offer.
 		manualWrite = manualWrite.then(async () => {
 			try {
-				await store.pSet(MANUAL_KEY, next);
+				if (store.pUpdate) {
+					await store.pUpdate(MANUAL_KEY, saved => {
+						if (JSON.stringify(saved ?? null) !== JSON.stringify(manualDefault ? null : manual)) throw new Error("The manual party changed in another journey. Export your draft before reloading");
+						return next;
+					});
+				} else await store.pSet(MANUAL_KEY, next);
 			} catch (err) {
 				const error = `Manual party not saved: ${err.message || err}.`;
 				if (manualDraft === next) {
@@ -373,6 +389,12 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 		if (changed) reconcile({kept});
 	}
 
+	function listen () {
+		if (unsub) return;
+		try { unsub = rosterStore?.subscribe(refreshRoster) || null; } catch { unsub = null; }
+	}
+	function suspend () { unsub?.(); unsub = null; }
+
 	function setEngine (eng) {
 		offEngine?.();
 		engine = eng;
@@ -389,7 +411,7 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 	}
 
 	async function decide (proposal, action) {
-		if (!proposal || proposal !== choice) return stale;
+		if (!engine?.canEdit() || !proposal || proposal !== choice) return stale;
 		if (manualDraft) return {error: manualError || "Wait for the manual party to finish saving."};
 		const owner = engine;
 		const keep = action === "keep";
@@ -428,20 +450,34 @@ export function createPartyAdapter ({store, rosterStore = PartyRosterStore, onCh
 		/** Load the roster or manual party, start listening, and give the players to this engine. */
 		async pStart (eng) {
 			await Promise.all([manualWrite, displayWrite]);
-			let saved = null;
-			try { saved = await store?.pGet(MANUAL_KEY); } catch { saved = null; }
-			try { displayNames = await readNames(); } catch (err) { onDisplayNamesLoadError(err); }
+			const saved = await store?.pGet(MANUAL_KEY);
+			try { displayNames = await readNames(); } catch (err) {
+				if (!onDisplayNamesLoadError) throw err;
+				onDisplayNamesLoadError(err);
+			}
 			loadManual(saved);
 			setEngine(eng);
-			if (!unsub) {
-				try { unsub = rosterStore?.subscribe(refreshRoster) || null; } catch { unsub = null; }
-			}
+			listen();
 		},
 		setEngine,
 		choice: () => choice,
-		decide,
-		/** Stop listening (page teardown). pStart() again resumes, re-reading the roster. */
-		stop () { unsub?.(); unsub = null; offEngine?.(); offEngine = null; choice = null; },
+		async decide (proposal, action) {
+			if (deciding) return stale;
+			deciding = true;
+			try { return await decide(proposal, action); } finally { deciding = false; }
+		},
+		isDeciding: () => deciding,
+		async pFlush () {
+			await Promise.all([manualWrite, displayWrite]);
+			return !deciding && !manualDraft && !displayDraft;
+		},
+		drafts: () => ({
+			...(manualDraft ? {manualParty: copyManual(manualDraft)} : {}),
+			...(displayDraft ? {displayNames: Object.fromEntries(displayDraft)} : {}),
+		}),
+		suspend,
+		resume () { refreshRoster(); listen(); },
+		stop () { suspend(); offEngine?.(); offEngine = null; choice = null; },
 		status: () => ({
 			source: engine?.s.party.source,
 			count: engine?.players.length || 0,

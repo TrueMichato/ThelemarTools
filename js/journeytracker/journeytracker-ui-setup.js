@@ -282,7 +282,7 @@ export function journeysPop () {
 	if (!J) return [h("p", {}, "Loading…")];
 	const list = J.list();
 	const cur = J.current();
-	const act = (p, fk) => { closePop(); Promise.resolve(p).then(() => { if (fk) ui.focusNext = fk; schedule(); }).catch(err => toast(err?.message || String(err))); };
+	const act = (p, fk) => { closePop(); Promise.resolve(p).then(() => { if (fk) ui.focusNext = fk; schedule(); }).catch(J.reportError); };
 	return [
 		h("h3", {class: "pop__h", id: "pop-h"}, "Journeys"),
 		h("div", {class: "field"},
@@ -300,18 +300,18 @@ export function journeysPop () {
 			j.id !== cur ? h("button", {class: "btn btn--icon btn--ghost",
 				"data-fk": `jr-del-${j.id}`,
 				"aria-label": `Delete ${j.name || "Untitled journey"}`,
-				onclick: () => { if (confirm(`Delete “${j.name || "Untitled journey"}”? This can't be undone.`)) act(J.pDelete(j.id), "journey-btn"); }}, "🗑") : null))) : null,
+				onclick: () => act(J.pDelete(j.id), "journey-btn")}, "🗑") : null))) : null,
 		h("div", {class: "pop__row jr__btns"},
 			h("button", {class: "btn btn--sm", "data-fk": "jr-new", onclick: () => act(J.pNew(), "jr-name")}, "+ New journey"),
 			h("button", {class: "btn btn--sm btn--ghost", "data-fk": "jr-export", onclick: () => { J.exportJson(); closePop(); }}, "Export"),
-			h("label", {class: "btn btn--sm btn--ghost", "data-fk": "jr-import"}, "Import…",
+			e.canEdit() ? h("label", {class: "btn btn--sm btn--ghost", "data-fk": "jr-import"}, "Import…",
 				h("input", {type: "file",
 					accept: "application/json,.json",
 					class: "sr-only",
 					onchange: (ev) => {
 						const f = ev.target.files?.[0];
 						if (f) act(J.pImport(f), "journey-btn");
-					}}))),
+					}})) : null),
 		J.pImportDmScreen ? h("button", {class: "btn btn--sm btn--ghost jr__dm", "data-fk": "jr-dm-import", onclick: () => act(J.pImportDmScreen(), "journey-btn")}, "Import from DM Screen…") : null,
 		h("p", {class: "pop__note muted"}, "Journeys are saved in this browser. Export one to keep a copy or move it to another device. Importing from the DM Screen only reads it, and skips journeys already brought over.")];
 }

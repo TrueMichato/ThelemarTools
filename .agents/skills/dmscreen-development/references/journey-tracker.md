@@ -10,6 +10,7 @@ Narrative docs (source of truth for humans): `docs/journeytracker/README.md`, `0
 |---|---|
 | `journeytracker.html` | Page shell: `#jt-root` (hidden until the palette is applied) → `#jt-app` |
 | `js/journeytracker.js` | Entry: StorageUtil wiring, journey index/switcher, export/import JSON, DM Screen import (offered once + on demand), party adapter, boot on `load` |
+| `js/journeytracker/journeytracker-store.js` | Verified v1 record saves, index and shared preference writes under `js/shared/record-control.js` grants |
 | `js/journeytracker/journeytracker-engine.js` | `JourneyEngine` — pure state machine: `createJourneyState()`, `normaliseState()`, `_do(label, fn)` undo steps (60 kept), `batch()`, `nextAction()`, Risk ledger (`rmNow`, `rmThrough`), supplies, timeline, `timelineMarkdown()`. Storage, rng, dice, clock injected |
 | `js/journeytracker/journeytracker-rules.js` | Data + pure helpers: `JOURNEY_ACTIVITIES`, `CAMP_ACTIVITIES`, weather presets/tables, pace, tracking, `computeEffectiveDc`, `computeActivityBonus`, `evaluateGroupCheck`, `classifyRiskRange`. **No imports, no site globals** |
 | `js/journeytracker/journeytracker-party.js` | `createPartyAdapter` — the only reader of `partyRoster.v1`, via `PartyRosterStore` (injectable `rosterStore`); `mapRoster`, manual party (`defaultManualParty`: Hero 1–4) |
@@ -23,7 +24,9 @@ Narrative docs (source of truth for humans): `docs/journeytracker/README.md`, `0
 
 ## Storage
 
-`journeytracker.js` requests a `beforeunload` warning only while writes are pending. A rendered choice is not a save acknowledgement; check the persisted value before testing a reload.
+`#jt-root[data-jt-role]` and `#jt-status` report per-journey control. A viewer follows saved changes and can inspect/export or ask the editor to approve a handoff. Use the load's editing token for new actions, the owner signal to drain accepted writes. `?journey=<id>` pins a tab; never derive active ownership from `index.current`. Acquire inactive record grants before the short index lock. Hand off only after `pFlush()` and a fresh load. No locks or durable storage means no writes or migration. A site restore excludes editors.
+
+`journeytracker.js` requests a `beforeunload` warning for pending writes, failed drafts and unfinished input. A rendered choice is not a save acknowledgement; check the persisted value before testing a reload.
 
 | Key | Backend | Contents |
 |---|---|---|
@@ -85,7 +88,7 @@ Full tables, DCs and tool keywords: `docs/journeytracker/02-journey-activities.m
 ## Party
 
 - Attendance: only roster `isPresent: false` excludes active players. Keep full roster IDs in journey `party.ids`, so all-absent stays live through reload instead of invoking manual fallback. Suspend unrolled jobs/fire/guards without deleting assignments; keep rolled contributions and completed history. Uncovered watch windows stay scheduled as unwatched. Return reconnects slots. Manual heroes never inherit roster absence.
-- Roster read only in `journeytracker-party.js`, through the Party Tracker's `PartyRosterStore` (`get()` + `subscribe()`; transport: localStorage `partyRoster.v1` + `BroadcastChannel("party-roster")` `{type:"roster", envelope}`, `storage` event fallback). Envelopes are re-validated with `parseEnvelope`. `createPartyAdapter({store, rosterStore, onChange})`; `stop()` unsubscribes (page `pagehide`), `pStart` resumes (`pageshow` from bfcache). `settings.enableTgtt` unlocks TGTT skills.
+- Roster read only in `journeytracker-party.js`, through the Party Tracker's `PartyRosterStore` (`get()` + `subscribe()`; transport: localStorage `partyRoster.v1` + `BroadcastChannel("party-roster")` `{type:"roster", envelope}`, `storage` event fallback). Envelopes are re-validated with `parseEnvelope`. `createPartyAdapter({store, rosterStore, onChange})`; replace the adapter on a fresh load and `stop()` the old subscription. `settings.enableTgtt` unlocks TGTT skills.
 - Only the Party editor shares a verified save. A saved empty party or verified deletion of a tracked party by Load State clears the roster. At Dawn a missing roster falls back to manual heroes. Later, a source switch or disjoint membership requires a choice. Keep the last party in memory or pause if unavailable. Match by ID, not name.
 - `setPlayers()` notifies **without saving or taking Undo**. A journey edit or explicit decision persists `party.ids`, `preferManual` and `manualDefault`, not player documents. See `docs/journeytracker/03-party-integration.md`.
 - **Live checks:** `checkStatus` for Survival and Stealth uses HP, exhaustion, conditions and `settings.exhaustionRules` (default `thelemar`). `importStatus` flags estimates (absent → `unknown`). Typed totals are final. Down/dead and TGTT critical adjustments stay manual; the crit switch is not published. Optional `stealth.auto[pid]` keeps faces/bonus alongside `d20s` until a typed correction.

@@ -11,11 +11,24 @@ export const PARTY_TRACKER_HREF = "partytracker.html";
 /** @type {import("./journeytracker-engine.js").JourneyEngine} */
 export let e = null;
 let unsubEngine = null;
-export function setEngine (engine) {
+export function setEngine (engine, {refresh = false} = {}) {
 	unsubEngine?.();
 	e = engine;
 	unsubEngine = e.subscribe(schedule);
+	const inspection = refresh ? {view: ui.view, pop: ui.pop, drawer: ui.drawer, itineraryOpen: ui.itineraryOpen} : {};
 	resetUi();
+	clearTimeout(noticeTimer);
+	Object.assign(ui, {drawer: null,
+		notice: null,
+		wxDraft: null,
+		wxErr: null,
+		nudgeReason: "",
+		skillsOpen: null,
+		beats: {},
+		planDone: new Set(),
+		stealthAsked: new Set(),
+		focusNext: null,
+		...inspection});
 	schedule();
 }
 /* The party adapter registers itself here so the views can name heroes who have left the roster. */
@@ -45,7 +58,7 @@ export function toast (msg, {undo = false} = {}) {
 }
 export const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 /* Set by the entry point: `render` (the page render) and `journeys` (the journey list actions). */
-export const hooks = {render: () => {}, journeys: null};
+export const hooks = {render: () => {}, journeys: null, access: null};
 export const FLASH_MS = 1100;
 
 let renderQueued = false;
@@ -389,6 +402,7 @@ export function assistInfo (i, id) {
 }
 
 export function callModel (key) {
+	const owner = e;
 	const [type, a, b, c] = key.split(":");
 	if (type === "slot") {
 		const i = parseI(a); const pid = b; const k = +c;
@@ -466,9 +480,9 @@ export function callModel (key) {
 			outcome,
 			natAllowed: !d.tracking || !!helper,
 			multi: actionLabel(i, pid, k),
-			commit: (v, nat) => e.setTotal(i, pid, k, v, nat),
-			auto: () => e.rollFor(i, pid, k),
-			clear: () => e.setTotal(i, pid, k, null),
+			commit: (v, nat) => owner.setTotal(i, pid, k, v, nat),
+			auto: () => owner.rollFor(i, pid, k),
+			clear: () => owner.setTotal(i, pid, k, null),
 		};
 	}
 	if (type === "fire") {
@@ -502,9 +516,9 @@ export function callModel (key) {
 			assist: fa ? {role: "primary", ...fa} : null,
 			outcome,
 			natAllowed: true,
-			commit: (v, nat) => e.setFireTotal(v, nat),
-			auto: () => e.rollFire(),
-			clear: () => e.setFireTotal(null),
+			commit: (v, nat) => owner.setFireTotal(v, nat),
+			auto: () => owner.rollFire(),
+			clear: () => owner.setFireTotal(null),
 		};
 	}
 	if (type === "guard") {
@@ -562,9 +576,9 @@ export function callModel (key) {
 			done: c0.guardRolls[pid]?.total != null,
 			outcome,
 			natAllowed: true,
-			commit: (v, nat) => e.setGuardTotal(pid, v, nat),
-			auto: () => e.rollGuard(pid),
-			clear: () => e.setGuardTotal(pid, null),
+			commit: (v, nat) => owner.setGuardTotal(pid, v, nat),
+			auto: () => owner.rollGuard(pid),
+			clear: () => owner.setGuardTotal(pid, null),
 		};
 	}
 	if (type === "stealth") {
@@ -605,9 +619,9 @@ export function callModel (key) {
 			nat: null,
 			outcome,
 			natAllowed: false,
-			commit: (v) => e.setStealthRoll(i, pid, v),
-			auto: () => e.rollStealthFor(i, pid),
-			clear: () => e.setStealthRoll(i, pid, null),
+			commit: (v) => owner.setStealthRoll(i, pid, v),
+			auto: () => owner.rollStealthFor(i, pid),
+			clear: () => owner.setStealthRoll(i, pid, null),
 		};
 	}
 	return null;
@@ -1194,6 +1208,7 @@ export function resetUi () {
 
 export function doNext (step = null) {
 	if (ui.view != null) { showStep(e.activeIndex()); return; }
+	if (!e.canEdit()) return;
 	const ns = step?.kind ? step : nextStep();
 	const a = ns.i;
 	ui.view = null;
@@ -1284,5 +1299,10 @@ export function openDrawer (type, returnFk = null) {
 	schedule();
 }
 export function closeDrawer () { if (!ui.drawer) return; ui.drawer = null; ui.mdFallback = false; ui.focusNext = ui.drawerReturn; schedule(); }
-export function openPop (type, anchor, data = {}) { ui.pop = {type, anchor, ...data}; ui.focusNext = "pop-first"; schedule(); }
+export function openPop (type, anchor, data = {}) {
+	ui.pop = {type, anchor, ...data};
+	ui.focusNext = "pop-first";
+	if (type === "journeys") hooks.journeys.refreshList();
+	schedule();
+}
 export function closePop () { if (!ui.pop) return; ui.focusNext = ui.pop.anchor; ui.pop = null; schedule(); }

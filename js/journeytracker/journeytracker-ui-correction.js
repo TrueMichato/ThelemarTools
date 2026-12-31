@@ -203,6 +203,8 @@ export function openCorrection (i, returnFk) {
 			if (engine !== e) { fail("The journey changed. Cancel and reopen the step."); return; }
 			button.disabled = backButton.disabled = true;
 			const result = await report.confirm(reason.value);
+			if (engine !== e || !dialog.open) return;
+			if (result.unsaved) { dialog.close(); return; }
 			if (!result.applied) { button.disabled = backButton.disabled = false; fail(result.error); return; }
 			dialog.close("applied");
 			showStep(engine.activeIndex());

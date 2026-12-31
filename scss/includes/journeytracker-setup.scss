@@ -319,6 +319,32 @@
 		font-size: var(--jt-f-s);
 	}
 
+	#jt-root .top__access {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--jt-s-2);
+		max-width: 56ch;
+		font-size: var(--jt-f-m);
+		color: var(--jt-text-2);
+		overflow-wrap: anywhere;
+	}
+
+	#jt-root .top__access [role="alert"] {
+		color: var(--jt-text);
+		font-weight: 600;
+	}
+
+	#jt-root .handoff {
+		overflow-wrap: anywhere;
+	}
+
+	#jt-root .handoff .btn {
+		min-height: 44px;
+		max-width: 100%;
+		white-space: normal;
+	}
+
 	// ---- Journeys popover ----
 	#jt-root .jr__list {
 		max-height: 240px;

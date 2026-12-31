@@ -16,8 +16,87 @@ import {renderImportReport} from "./journeytracker-ui-import.js";
 
 let scrim, drawer, popLayer;
 let drawerShown = null;
+let renderedEngine = null;
 const rootEl = () => document.getElementById("jt-root");
 const narrowScreen = matchMedia("(width <= 899px)");
+
+export function hasUnfinishedInput () {
+	const root = rootEl();
+	return !!(root.querySelector("dialog[open]") || ui.wxDraft || ui.note || ui.nudgeReason || ui.editing || ui.nat
+		|| [...root.querySelectorAll("input:not(:disabled, [type=file], [type=checkbox]), textarea:not(:disabled, [readonly])")]
+			.some(field => field.value !== field.defaultValue || field.validity.badInput));
+}
+
+export function pConfirmHandoff (name, signal) {
+	return new Promise(resolve => {
+		const back = document.activeElement?.closest("[data-fk]")?.dataset.fk || "journey-btn";
+		const keep = h("button", {class: "btn btn--primary", "data-fk": "keep-editing", onclick: () => dialog.close()}, "Keep editing");
+		const dialog = h("dialog", {class: "imp handoff", "aria-labelledby": "handoff-h", "aria-describedby": "handoff-d"},
+			h("div", {class: "imp__form"},
+				h("h2", {class: "imp__h display", id: "handoff-h"}, "Allow another tab to edit?"),
+				h("p", {class: "imp__lede", id: "handoff-d"}, "Another tab wants to edit ", h("strong", {}, name || "Untitled journey"), ". This tab will switch to view only and its Undo history will clear."),
+				h("div", {class: "imp__btns"}, keep,
+					h("button", {class: "btn", "data-fk": "allow-takeover", onclick: () => dialog.close("allow")}, "Allow takeover"))));
+		const cancel = () => dialog.close();
+		signal.addEventListener("abort", cancel, {once: true});
+		dialog.addEventListener("close", () => {
+			signal.removeEventListener("abort", cancel);
+			dialog.remove();
+			const allow = dialog.returnValue === "allow" && !signal.aborted;
+			ui.focusNext = allow ? "journey-btn" : back;
+			schedule();
+			resolve(allow);
+		}, {once: true});
+		rootEl().append(dialog);
+		dialog.showModal();
+		keep.focus();
+	});
+}
+
+function renderAccess () {
+	const {phase, message, request, cancel, retry, retrySave} = hooks.access();
+	rootEl().dataset.jtRole = phase;
+	const labels = {
+		editor: "Editing here",
+		viewer: "View only",
+		requesting: "View only · Waiting for approval",
+		unavailable: "View only",
+		error: "View only",
+		loading: "Opening journey…",
+		releasing: "Finishing edits…",
+		stopped: "View only",
+	};
+	const button = (key, label, action) => h("button", {class: "btn btn--sm", "data-fk": key, onclick: action}, label);
+	const failed = e.saveError;
+	const text = failed ? `Not saved. ${failed.message} Your draft is in this tab.` : `${labels[phase]}${message ? ` · ${message}` : ""}`;
+	return h("div", {class: "top__access"},
+		h("span", {id: "jt-status", role: failed ? "alert" : "status", "aria-atomic": "true"}, text),
+		phase === "viewer" ? button("takeover", "Take over editing", request) : null,
+		phase === "requesting" ? button("cancel-request", "Cancel request", cancel) : null,
+		phase === "error" || phase === "unavailable" ? button("retry", "Retry", retry) : null,
+		failed && !failed.conflict && phase === "editor" ? button("retry-save", "Retry save", retrySave) : null,
+		failed || party.manualStatus().error || party.displayStatus().error ? button("export-draft", "Export draft", hooks.journeys.exportJson) : null);
+}
+
+// New controls default to disabled for readers. Keep navigation and explanations on the same board.
+const viewControls = new Set([
+	"journey-btn", "jr-export", "sync-btn", "open-area", "open-setup", "open-timeline", "theme-btn", "help-btn",
+	"drawer-close", "copy-md", "dl-md", "itinerary-btn", "dw-yesterday", "dw-area", "back-active", "pop-done",
+	"ledger-toggle", "ledger-day", "evening-toggle", "imp-dismiss",
+]);
+function applyViewOnly () {
+	if (e.canEdit()) return;
+	for (const region of [appEl(), drawer, popLayer]) {
+		for (const el of region.querySelectorAll("button, input, select, textarea")) {
+			const fk = el.dataset.fk || "";
+			if (viewControls.has(fk) || el.closest(".top__access, .popover--look") || el.matches(".oc__btn, .rail__btn, .rpill[aria-haspopup], [readonly]")) continue;
+			if (fk.startsWith("why-") || fk.startsWith("jr-go-") || (fk === "next-btn" && ui.view != null)) continue;
+			el.disabled = true;
+		}
+		for (const el of region.querySelectorAll("[draggable=true]")) el.draggable = false;
+	}
+	appEl().classList.remove("is-dragging");
+}
 
 /* ================================ DRAWERS ================================ */
 const todayLog = (s) => s.log.filter(l => l.t === `Day ${s.day}` || l.t.startsWith(`Day ${s.day} ·`)).slice(0, 12);
@@ -332,7 +411,8 @@ function render () {
 	app.querySelectorAll("[data-tok]").forEach(el => oldRects.set(el.dataset.tok, el.getBoundingClientRect()));
 	const ae = document.activeElement;
 	const fkEl = ae?.closest?.("[data-fk]");
-	const focus = fkEl ? {fk: fkEl.dataset.fk, value: ae.matches("input, textarea") ? ae.value : null} : null;
+	const focus = fkEl ? {fk: fkEl.dataset.fk, value: renderedEngine === e && ae.matches("input, textarea") ? ae.value : null} : null;
+	renderedEngine = e;
 	const riskScroll = app.querySelector(".riskcol")?.scrollTop || 0;
 
 	validateUi();
@@ -373,9 +453,12 @@ function render () {
 				renderSupplies()),
 			renderRiskCol()),
 	];
-	app.replaceChildren(renderHeader(narrow), ...(ui.drawer === "setup" ? [] : saveNotices()), ...content.filter(Boolean));
+	const header = renderHeader(narrow);
+	header.querySelector(".top__id").append(renderAccess());
+	app.replaceChildren(header, ...(ui.drawer === "setup" ? [] : saveNotices()), ...content.filter(Boolean));
 	renderDrawer();
 	renderPop();
+	applyViewOnly();
 	const rc = app.querySelector(".riskcol");
 	if (rc) rc.scrollTop = riskScroll;
 	syncFlowH();
@@ -386,7 +469,7 @@ function render () {
 	const fk = ui.focusNext;
 	ui.focusNext = null;
 	let target = null;
-	if (fk === "pop-first") target = popLayer.querySelector("input, select, button:not(:disabled), a[href], [tabindex='0']");
+	if (fk === "pop-first") target = popLayer.querySelector("input:not(:disabled), select:not(:disabled), button:not(:disabled), a[href], [tabindex='0']");
 	else if (fk === "drawer-close") target = drawer.querySelector("[data-fk='drawer-close']");
 	else if (fk) target = document.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
 	if (narrow && ui.sel && target?.matches(".place .token__main")) target = app.querySelector(".assigning button") || target;
@@ -415,10 +498,11 @@ function render () {
 			else if (r.top < cr.top) rc.scrollBy({top: r.top - cr.top - 12, behavior});
 		} else if (!target.closest(".flow")) target.scrollIntoView({block: "nearest", behavior});
 	} else if (focus && (document.activeElement === document.body || !document.activeElement?.isConnected)) {
-		const el = document.querySelector(`[data-fk="${CSS.escape(focus.fk)}"]`);
+		const el = document.querySelector(`[data-fk="${CSS.escape(focus.fk)}"]`) ??
+			(ae.closest(".top__access") ? app.querySelector(".top__access button") || app.querySelector(".top__journey") : null);
 		if (el && !el.disabled) {
 			el.focus({preventScroll: true});
-			if (focus.value != null && el.matches("input, textarea") && el.value !== focus.value && (el.type !== "number" || focus.fk.startsWith("set-p-"))) el.value = focus.value;
+			if (focus.value != null && el.matches("input, textarea") && el.value !== focus.value && (el.type !== "number" || focus.fk.startsWith("set-p-") || ae.value !== ae.defaultValue)) el.value = focus.value;
 		}
 	}
 
@@ -487,7 +571,7 @@ function trapPopTab (ev) {
 	const pop = popLayer.querySelector(".popover");
 	if (!pop || !pop.contains(ev.target)) return false;
 	const items = [...pop.querySelectorAll("button:not(:disabled), input:not([type='file']), select, textarea, a[href], [tabindex='0'], input[type='file']")]
-		.filter(el => (el.tabIndex >= 0 && el.offsetParent !== null) || el.matches("input[type='file']"));
+		.filter(el => !el.disabled && ((el.tabIndex >= 0 && el.offsetParent !== null) || el.matches("input[type='file']")));
 	if (!items.length) return false;
 	const at = items.indexOf(ev.target);
 	const next = ev.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : (at === items.length - 1 ? 0 : at + 1);
@@ -512,13 +596,13 @@ function onKeyDown (ev) {
 		if (typing) tgt.blur();
 		return;
 	}
-	if (party.choice()?.paused) return;
+	if (!typing && ev.key === "?") { ev.preventDefault(); if (ui.drawer === "help") closeDrawer(); else openDrawer("help"); return; }
+	if (!e.canEdit() || party.choice()?.paused) return;
 	if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "z") {
 		if (typing) return;
 		ev.preventDefault(); doUndo(); return;
 	}
 	if (typing || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-	if (ev.key === "?") { ev.preventDefault(); if (ui.drawer === "help") closeDrawer(); else openDrawer("help"); return; }
 	if (ui.drawer || ui.pop) return;
 	if (ev.shiftKey) return; /* Shift+letters belong to the browser and the site, not to the tracker */
 	if (!rootEl()?.contains(tgt) && tgt !== document.body) return;
@@ -557,6 +641,9 @@ export function initChrome () {
 	drawer.inert = true;
 	popLayer = h("div", {class: "poplayer"});
 	root.append(scrim, drawer, popLayer);
+	root.addEventListener("submit", ev => {
+		if (!e.canEdit() && !ev.target.closest("dialog")) { ev.preventDefault(); ev.stopPropagation(); }
+	}, true);
 	hooks.render = render;
 
 	document.addEventListener("pointerdown", (ev) => {
@@ -572,7 +659,7 @@ export function initChrome () {
 
 	try {
 		ui.firstVisit = !localStorage.getItem(HELP_SEEN_KEY);
-		if (ui.firstVisit) localStorage.setItem(HELP_SEEN_KEY, "1");
+		if (ui.firstVisit && e.canEdit()) localStorage.setItem(HELP_SEEN_KEY, "1");
 	} catch { /* Storage blocked: help is still available on demand. */ }
 	render();
 	setInterval(() => { if (!ui.pop && !ui.spot && !ui.drawer && !document.activeElement?.matches?.("input, textarea, select")) schedule(); }, 60000);

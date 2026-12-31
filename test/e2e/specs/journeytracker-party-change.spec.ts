@@ -1,6 +1,6 @@
 import {expect, test} from "@playwright/test";
 import {JourneyRollsPage} from "../pages/JourneyRollsPage";
-import {backup, closeMorning, damage, fk, holdJourneyWrite, journeyPlayer, JT, openJourney, openLegacyPair, readJourney, restore} from "../utils/partyJourney";
+import {backup, closeMorning, damage, fk, holdJourneyWrite, journeyPlayer, JT, openJourney, openLegacyPair, readJourney, replacePartyOutOfBand} from "../utils/partyJourney";
 import {openTracker, PT_STORAGE, seed, watchErrors} from "../utils/partyTracker";
 
 test.beforeEach(async ({context}) => {
@@ -180,7 +180,7 @@ test("a different live party waits through play, a journey switch and reload wit
 	const ivy = {id: "ivy", n: "Ivy", hp: {c: 20, m: 20, t: 0}};
 	saved[PT_STORAGE].characters = [ivy];
 	await pt.goto("/index.html");
-	await restore(pt, saved);
+	await replacePartyOutOfBand(pt, saved[PT_STORAGE]);
 	await openTracker(pt);
 	await expect(fk(jt, "sync-btn")).toContainText("Last known party · 2");
 	const prompt = jt.getByRole("region", {name: "Party change"});
