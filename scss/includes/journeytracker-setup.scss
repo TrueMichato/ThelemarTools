@@ -87,6 +87,17 @@
 		white-space: nowrap;
 	}
 
+	#jt-root .next__party {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--jt-s-2);
+		grid-column: 1 / -1;
+		min-width: 0;
+		color: var(--jt-text-2);
+		font-size: var(--jt-f-m);
+	}
+
 	// ---- A hero who left the party mid-day ----
 	#jt-root .token.is-gone .token__main {
 		border-style: dashed;
@@ -390,8 +401,10 @@
 
 	#jt-root .imp__form {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--jt-s-3);
 		padding: var(--jt-s-5);
+		overflow-wrap: anywhere;
 	}
 
 	#jt-root .imp__h {
@@ -410,6 +423,16 @@
 
 	#jt-root .imp__note {
 		font-size: var(--jt-f-sm);
+	}
+
+	#jt-root .imp__effect span {
+		display: block;
+		margin-top: var(--jt-s-1);
+	}
+
+	#jt-root :is(.imp, .imp-report, .imp-offer) .btn {
+		white-space: normal;
+		max-width: 100%;
 	}
 
 	#jt-root .imp__list {
@@ -521,9 +544,20 @@
 
 	#jt-root .imp-report__body {
 		display: grid;
-		flex: 1;
+		grid-template-columns: minmax(0, 1fr);
+		flex: 1 1 360px;
 		gap: var(--jt-s-2);
 		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	#jt-root .imp-report__trip {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: var(--jt-s-2);
+		font-size: var(--jt-f-sm);
 	}
 
 	#jt-root .imp-report__details > summary {

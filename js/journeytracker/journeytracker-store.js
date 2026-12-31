@@ -44,12 +44,13 @@ export function createJourneyStore ({backend, id, state, assertOwner, withIndexL
 
 	// A rename, import or deletion touches several v1 keys. Compensate only our exact writes,
 	// still under the same locks. Never replace an unexpected value, even during recovery.
-	async function commit (changes) {
+	async function commit (changes, validate) {
 		const written = [];
 		if (changes.length > 1) {
 			for (const [k, before] of changes) if (!same(await backend.pGet(k), before)) throw conflict();
 		}
 		try {
+			if (validate) await validate();
 			for (const [k, before, after] of changes) {
 				if (!same(await backend.pGet(k), before)) throw conflict();
 				if (same(before, after)) continue;
@@ -58,6 +59,7 @@ export function createJourneyStore ({backend, id, state, assertOwner, withIndexL
 				await write(k, after);
 				if (!same(await backend.pGet(k), after)) throw new Error("The browser did not verify the save.");
 			}
+			if (validate) await validate();
 			await assertOwner();
 		} catch (err) {
 			let failed;
@@ -77,14 +79,14 @@ export function createJourneyStore ({backend, id, state, assertOwner, withIndexL
 		}
 	}
 
-	const shared = fn => trackWrite(withIndexLock(async () => {
+	const shared = (fn, validate) => trackWrite(withIndexLock(async () => {
 		await assertOwner();
 		const before = await backend.pGet(INDEX_KEY);
 		const index = normaliseIndex(before);
 		const changes = [];
 		await fn(index, changes);
 		if (!same(index, before)) changes.push([INDEX_KEY, before, index]);
-		await commit(changes);
+		await commit(changes, validate);
 		return index;
 	}));
 
@@ -151,10 +153,19 @@ export function createJourneyStore ({backend, id, state, assertOwner, withIndexL
 			if (index.current === target) index.current = id;
 			changes.push([journeyKey(target), snapshot.state, null]);
 		}),
-		// New IDs have temporary record grants; only a pristine current journey may reuse this grant.
-		async pAdd (items, {record, nextRecord, manual, nextManual} = {}) {
+		pDismissImport: check => trackWrite(withIndexLock(async () => {
+			await assertOwner();
+			const record = await backend.pGet(DM_IMPORT_KEY);
+			if (record?.offered) return;
+			await commit([[DM_IMPORT_KEY, record, {imported: {}, ...record, offered: true}]], check);
+		})),
+		// New IDs have temporary record grants. A saved journey, even a blank one, is never a placeholder.
+		async pAdd (items, {record, nextRecord, manual, nextManual, validate} = {}) {
+			const reuse = items.find(item => item.id === id);
 			const index = await shared((index, changes) => {
 				requireRow(index, id);
+				if (reuse && (id !== MAIN_ID || accepted != null || index.ids.length !== 1)) throw conflict();
+				if (nextRecord && !reuse) changes.push([key, accepted, accepted]);
 				for (const item of items) {
 					const name = item.state.journeyName || "";
 					if (item.id === id) requireRow(index, id).name = name;
@@ -164,10 +175,11 @@ export function createJourneyStore ({backend, id, state, assertOwner, withIndexL
 					}
 					changes.push([journeyKey(item.id), item.id === id ? accepted : null, item.state]);
 				}
-				if (nextManual) changes.push([MANUAL_KEY, manual, nextManual]);
+				if (manual !== undefined || nextManual) changes.push([MANUAL_KEY, manual, nextManual ?? manual]);
 				if (nextRecord) changes.push([DM_IMPORT_KEY, record, nextRecord]);
-			});
-			if (items.some(item => item.id === id) || nextManual) onSaved();
+			}, validate);
+			if (reuse) accepted = reuse.state;
+			if (reuse || nextManual) onSaved();
 			return index;
 		},
 	};

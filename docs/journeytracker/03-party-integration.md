@@ -89,28 +89,19 @@ The old Journey Tracker panel (`PANEL_TYP_JOURNEY_TRACKER`, type **23**) saved i
 
 ### When it happens
 
-- **Automatically, once:** on an editor's initial load, if `journeyTracker.v1.dmImport` doesn't say `offered`, the page looks for old journeys. Viewers never run the migration or mark it offered.
-- **On demand:** Journeys popover → **Import from DM Screen…**.
+1. **Open the selected trip.** An editor sees **Review import** and **Not now** only if used panels are available and there is no earlier decision. The offer does not open a dialog, change the party or interrupt play. Ignoring it leaves it available on reload. Empty panels, viewers and browsers without editing support make no import decisions.
+2. **Review the sources.** Whether there is one trip or several, choose by name, save slot, panel or tab, and day. Changing the selection updates the preview of changes to the shared manual party. **Not now** or cancelling review (including Escape) saves only the decision. Return at any time through the journey name → **Import from DM Screen…**.
+3. **Confirm the copy.** The current trip stays open with its history and Undo. The exception is an unused first slot: when opening without a requested ID, with only `main` listed and no saved state, the first selection can fill that slot. A saved blank, an edited trip or another listed ID rules this out. The report identifies each source, conversion notes and anything unmapped. **Open imported journey** switches to that specific ID, even if two names match. The switcher also lists the copies.
 
-`planImport` decides how:
+`planImport` returns `none` or `picker`. `journeyTracker.v1.dmImport.offered` records a decision, not discovery. The `imported` map links each **source path** (for example `sls/1/ps/0/a/2` — slot, panel, tab) to its saved journey ID. A source whose copy is still listed is skipped. Older decisions remain valid.
 
-| Mode | When | What happens |
-|---|---|---|
-| `none` | No used panels (or all already imported) | Nothing; on demand, a toast explains why |
-| `silent` | Exactly one | Imported without asking |
-| `picker` | Several | A dialog lets the DM pick; "Not now" still counts as offered |
-
-- Panels that were never used are skipped, so an empty leftover panel never triggers an import.
-- Already-imported panels are remembered by their **source path** in the board (for example `sls/1/ps/0/a/2` — slot, panel, tab) in `journeyTracker.v1.dmImport.imported`, so nothing is imported twice.
-- If the current journey is still pristine, the first import replaces it instead of adding a new journey.
-- The converter can use a live roster for **open** checks only. An earlier segment is closed when the save shows a later segment or camp in progress.
-- A report banner lists what came over, where from, notes, and anything that couldn't be mapped.
+No index lock is held during review. Confirmation takes the new IDs' editing grants and the short index lock, rechecks the current save, selected panels, party and import record, and preserves unrelated index entries and the latest selection. A changed source, stale party, competing import or failed save stops the operation. **Retry** checks again; failed writes use the [same verified rollback](./01-journey-tracker.md#storage) as other multi-key changes. A review in progress blocks handoff; a new editor checks for undecided offers after loading.
 
 ### What the converter does (`migrateJourney`)
 
 `extractDmScreenJourneys` walks the board's slots, panels, tabs and exiled panels (and legacy saves without slots). For each journey, `migrateJourney` builds a fresh new-format state:
 
-- **Players:** Party Tracker heroes and manual heroes are carried over; manual ones are matched into the new manual party by id, then by name (`adoptManualPlayers`), and the untouched default party is replaced.
+- **Players:** A selected live party is read, never edited. Otherwise `planManualImport` uses `adoptManualPlayers` to match heroes by ID, then by name, and add missing heroes in selection order. Existing manual heroes keep their stats. Only an unused first journey with no saved manual list can replace the example heroes; an import with no heroes never clears them.
 - **Rolls:** called totals stay final. Manual heroes had no bonus, so their raw d20 is the total. A synced hero's raw d20 can use a matching live bonus on an open step; without a match it stays unmapped. Closed checks without a recorded bonus retain the die, not a guessed total, even if that hero is still in the roster.
 - **Incomplete history:** earlier steps keep recorded identities (including departed job owners), rolls and Risk entries. A saved Risk modifier at the roll is a checkpoint, not another change. Unknown DCs, party size and outcomes stay unknown. [Correcting a finished step](./01-journey-tracker.md#correcting-a-finished-step) may require an explicit ruling on the Risk to carry forward.
 - **Day, phase, segments, camp:** the current day carries over in the same phase. Segments beyond the area's count are not imported. Open steps drop assignments for heroes missing from the saved party. Two fire builders → the first is kept. The night's event goes on the first watch (the old tracker didn't record which).
@@ -121,4 +112,4 @@ The old Journey Tracker panel (`PANEL_TYP_JOURNEY_TRACKER`, type **23**) saved i
 
 ## The DM Screen Signpost
 
-`js/dmscreen/dmscreen-journeytracker-signpost.js` (`JourneyTrackerSignpost`) replaces the old panel. It is registered as `PanelContentManager_JourneyTracker` (type 23) so saved boards still load, but it is no longer in the DM Screen's add-panel menu. It shows "The Journey Tracker has moved to its own page", explains that the journey will be imported automatically and nothing has been deleted, and links to `journeytracker.html`. Its `getState()` returns the loaded state unchanged, so the old journey stays importable. The page is also linked from the site navigation (DM category).
+`js/dmscreen/dmscreen-journeytracker-signpost.js` (`JourneyTrackerSignpost`) replaces the old panel. It is registered as `PanelContentManager_JourneyTracker` (type 23) so saved boards still load, but it is no longer in the DM Screen's add-panel menu. It shows "The Journey Tracker has moved to its own page" and links to `journeytracker.html`. Its `getState()` returns the loaded state unchanged, so the old journey stays importable. The page is also linked from the site navigation (DM category).

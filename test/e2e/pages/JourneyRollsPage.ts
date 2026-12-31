@@ -1,5 +1,5 @@
 import {expect, type Page} from "@playwright/test";
-import {ROSTER_KEY} from "../utils/partyTracker";
+import {DM_STORAGE, ROSTER_KEY} from "../utils/partyTracker";
 import {JT} from "../utils/partyJourney";
 
 export class JourneyRollsPage {
@@ -86,7 +86,7 @@ export class JourneyRollsPage {
 		});
 	}
 
-	async failNextRead () {
+	async failNextRead (key = JT) {
 		await this.page.evaluate(key => {
 			const storage = (globalThis as typeof globalThis & {StorageUtil: {pGet: (k: string) => Promise<unknown>}}).StorageUtil;
 			const read = storage.pGet;
@@ -95,7 +95,49 @@ export class JourneyRollsPage {
 				storage.pGet = read;
 				throw new Error("Read interrupted");
 			};
-		}, JT);
+		}, key);
+	}
+
+	async failNextImportWrite () {
+		await this.page.evaluate(key => {
+			const storage = (globalThis as typeof globalThis & {StorageUtil: {pSet: (k: string, value: unknown) => Promise<void>}}).StorageUtil;
+			const write = storage.pSet;
+			storage.pSet = async (k, value) => {
+				if (k !== key) return write.call(storage, k, value);
+				storage.pSet = write;
+				throw new Error("No space for import");
+			};
+		}, `${JT}.dmImport`);
+	}
+
+	async holdImportDiscovery () {
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		await this.page.exposeFunction("holdImportRead", () => { started.resolve(); return release.promise; });
+		await this.page.addInitScript(key => {
+			window.addEventListener("load", () => {
+				const win = globalThis as typeof globalThis & {
+					StorageUtil: {pGet: (k: string) => Promise<unknown>},
+					holdImportRead: () => Promise<void>,
+				};
+				const storage = win.StorageUtil;
+				const read = storage.pGet;
+				storage.pGet = async k => {
+					if (k !== key) return read.call(storage, k);
+					storage.pGet = read;
+					await win.holdImportRead();
+					return read.call(storage, k);
+				};
+			}, {capture: true, once: true});
+		}, DM_STORAGE);
+		return {started: started.promise, release: release.resolve};
+	}
+
+	async replaceImportInput (key: string, data: unknown) {
+		await this.page.evaluate(({key, data}) => {
+			const storage = (globalThis as typeof globalThis & {StorageUtil: {pSet: (k: string, value: unknown) => Promise<void>}}).StorageUtil;
+			return storage.pSet(key, data);
+		}, {key, data});
 	}
 
 	async checkWhy (text: RegExp, anchor = "spot-why") {

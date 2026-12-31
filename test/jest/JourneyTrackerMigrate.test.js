@@ -8,6 +8,7 @@ import {
 	extractDmScreenJourneys,
 	migrateJourney,
 	planImport,
+	planManualImport,
 	reconcileImportedRisk,
 } from "../../js/journeytracker/journeytracker-migrate.js";
 
@@ -602,6 +603,19 @@ describe("adoptManualPlayers", () => {
 		expect(def.manual.map(r => r.id)).toEqual(["p1", "p2", "pt"]);
 		expect(def.added).toEqual(["Ann", "Bo", "Cara"]);
 	});
+
+	it("previews only new names by source, preserving existing stats and matching later assignments", () => {
+		const manual = [mine()[0]];
+		const a = {journey: migrateJourney(oldState())};
+		const b = {journey: camped()};
+		const {rows, nextManual} = planManualImport([a, b], manual);
+		expect(rows.map(r => r.added)).toEqual([["Bo"], ["Cara"]]);
+		expect(nextManual).toEqual([mine()[0], expect.objectContaining({id: "p2"}), expect.objectContaining({id: "pt"})]);
+		expect(rows[1].state.camp.fire.by).toBe("p2");
+		expect(manual).toEqual([mine()[0]]);
+		expect(planManualImport([a], nextManual).nextManual).toBeNull();
+		expect(planManualImport([{journey: migrateJourney({riskModifier: 1})}], manual, {replaceExamples: true}).nextManual).toBeNull();
+	});
 });
 
 describe("reconcileImportedRisk", () => {
@@ -647,12 +661,18 @@ describe("planImport", () => {
 		expect(planImport([ref("a", {}), ref("b", unused)]).mode).toBe("none");
 	});
 
-	it("one journey imports silently", () => {
+	it("one used journey still requires review", () => {
 		const plan = planImport([ref("a", oldState({riskModifier: 2, timeline: {journeyName: "Road", currentDayIndex: 1}})), ref("b", {})]);
-		expect(plan.mode).toBe("silent");
+		expect(plan.mode).toBe("picker");
 		expect(plan.items).toHaveLength(1);
 		expect(plan.items[0]).toMatchObject({sourcePath: "a", name: "Road", dayCount: 2, slotLabel: "Save slot 1"});
 		expect(plan.items[0].journey.state.v).toBe(STATE_VERSION);
+	});
+
+	it("qualifies namesakes by slot and panel without splitting user text on dashes", () => {
+		const slot = () => ({n: "West — winter", ps: [{t: 23, s: oldState({timeline: {journeyName: "Vale"}})}]});
+		const plan = planImport(extractDmScreenJourneys({sls: {1: slot(), 2: slot()}}));
+		expect(plan.items.map(it => it.location)).toEqual(["West — winter (slot 1) · panel 1", "West — winter (slot 2) · panel 1"]);
 	});
 
 	it("several journeys show a picker, in save order", () => {
@@ -664,7 +684,7 @@ describe("planImport", () => {
 	it("works end to end on a DM Screen save", () => {
 		const save = {sls: {1: {ps: [{t: DMSCREEN_JOURNEY_PANEL_TYPE, s: oldState({riskModifier: 3})}], ex: [{t: DMSCREEN_JOURNEY_PANEL_TYPE, s: {}}]}}};
 		const plan = planImport(extractDmScreenJourneys(save));
-		expect(plan.mode).toBe("silent");
+		expect(plan.mode).toBe("picker");
 		expect(engineFor(plan.items[0].journey).rmNow()).toBe(3);
 	});
 });

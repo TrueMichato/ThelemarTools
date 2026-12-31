@@ -12,7 +12,7 @@ import {renderDayEnd} from "./journeytracker-ui-dayend.js";
 import {lookPop} from "./journeytracker-ui-look.js";
 import {setupBody, journeysPop} from "./journeytracker-ui-setup.js";
 import {GUIDE, HELP_KEYS} from "./journeytracker-ui-copy.js";
-import {renderImportReport} from "./journeytracker-ui-import.js";
+import {renderImportOffer, renderImportReport} from "./journeytracker-ui-import.js";
 
 let scrim, drawer, popLayer;
 let drawerShown = null;
@@ -63,6 +63,7 @@ function renderAccess () {
 		unavailable: "View only",
 		error: "View only",
 		loading: "Opening journey…",
+		importing: "Reviewing DM Screen import…",
 		releasing: "Finishing edits…",
 		stopped: "View only",
 	};
@@ -82,7 +83,7 @@ function renderAccess () {
 const viewControls = new Set([
 	"journey-btn", "jr-export", "sync-btn", "open-area", "open-setup", "open-timeline", "theme-btn", "help-btn",
 	"drawer-close", "copy-md", "dl-md", "itinerary-btn", "dw-yesterday", "dw-area", "back-active", "pop-done",
-	"ledger-toggle", "ledger-day", "evening-toggle", "imp-dismiss",
+	"ledger-toggle", "ledger-day", "evening-toggle", "imp-dismiss", "dawn-setup",
 ]);
 function applyViewOnly () {
 	if (e.canEdit()) return;
@@ -438,12 +439,13 @@ function render () {
 	root.dataset.fire = night ? (fs.lit ? (fs.key === "critSuccess" ? "bright" : fs.key === "fail" ? "dim" : "lit") : "off") : "";
 	const choice = party.choice();
 	const banner = choice?.pending && !choice.kept ? partyChange(choice) : null;
-	const content = choice?.paused ? [renderImportReport(), banner] : [
+	const imports = [renderImportOffer(), renderImportReport()].filter(Boolean);
+	const content = choice?.paused ? [...imports, banner] : [
 		...renderFlow(narrow, narrow && dawn && ui.itineraryOpen ? restCard() : null),
-		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, renderImportReport(), renderDawn(narrow, openTimelineDay)), renderRiskCol()) : h("div", {class: "layout"},
+		dawn ? h("div", {class: "layout layout--dawn"}, h("div", {class: "maincol"}, imports, renderDawn(narrow, openTimelineDay)), renderRiskCol()) : h("div", {class: "layout"},
 			h("div", {class: "maincol"},
 				banner,
-				renderImportReport(),
+				imports,
 				renderBanner(bi),
 				dayEnd ? renderDayEnd() : null,
 				renderNightEvent(),

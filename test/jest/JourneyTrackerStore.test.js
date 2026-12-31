@@ -161,6 +161,59 @@ test("index operations retain siblings, reject a stale delete and never recreate
 	await expect(pReadJourney(backend, "other")).rejects.toThrow(/deleted/);
 });
 
+test("declining touches only the offer record and retains earlier decisions", async () => {
+	const {backend, data, open} = fixtures();
+	const {store, onSaved} = await open();
+	data[DM_IMPORT_KEY] = {imported: {earlier: "other"}, extra: 42};
+	await store.pDismissImport();
+	await store.pDismissImport();
+	expect(backend.pSet.mock.calls).toEqual([[DM_IMPORT_KEY, {offered: true, imported: {earlier: "other"}, extra: 42}]]);
+	expect(onSaved).not.toHaveBeenCalled();
+});
+
+test("a saved blank, a sibling or a lost grant rules out reusing the initial slot", async () => {
+	const {backend, data, open} = fixtures();
+	const item = {id: "main", state: createJourneyState({journeyName: "Crossing"})};
+	const options = {nextRecord: {offered: true, imported: {panel: "main"}}};
+	const saved = await open();
+	data[INDEX_KEY].ids.pop();
+	await expect(saved.store.pAdd([item], options)).rejects.toThrow(/changed/);
+	delete data[key];
+	const fresh = await open();
+	data[INDEX_KEY].ids.push({id: "other", name: ""});
+	await expect(fresh.store.pAdd([item], options)).rejects.toThrow(/changed/);
+	data[INDEX_KEY].ids.pop();
+	fresh.release();
+	await expect(fresh.store.pAdd([item], options)).rejects.toThrow(/lost grant/);
+	expect(backend.pSet).not.toHaveBeenCalled();
+});
+
+test("two editors reviewing the same panel save only one copy and preserve the selected journey", async () => {
+	const {data, open} = fixtures();
+	const a = await open();
+	const b = await open("other");
+	const add = (view, id) => view.store.pAdd([{id, state: createJourneyState({journeyName: "Ford"})}], {
+		nextRecord: {offered: true, imported: {panel: id}},
+	});
+	await Promise.all([add(a, "first"), expect(add(b, "second")).rejects.toThrow(/changed/)]);
+	expect(data[INDEX_KEY]).toEqual({current: "main", ids: [{id: "main", name: ""}, {id: "other", name: ""}, {id: "first", name: "Ford"}]});
+	expect(data[journeyKey("second")]).toBeUndefined();
+	expect(data[DM_IMPORT_KEY].imported.panel).toBe("first");
+});
+
+test("a stale manual list blocks even a no-addition import, and a late source change rolls back the batch", async () => {
+	const {data, open} = fixtures();
+	const {store} = await open();
+	const item = {id: "extra", state: createJourneyState({journeyName: "Road"})};
+	const options = {nextRecord: {offered: true, imported: {panel: item.id}}};
+	data[MANUAL_KEY] = [{id: "m1", name: "Echo"}];
+	const before = structuredClone(data);
+	await expect(store.pAdd([item], {...options, manual: []})).rejects.toThrow(/changed/);
+	const validate = () => { if (data[DM_IMPORT_KEY]) throw new Error("Source changed"); };
+	await expect(store.pAdd([item], {...options, manual: data[MANUAL_KEY], nextManual: [...data[MANUAL_KEY], {id: "p1", name: "Ann"}], validate})).rejects.toThrow("Source changed");
+	expect(data).toEqual(before);
+});
+
 test("a failed migration index write rolls back only the exact imported rows and bookkeeping", async () => {
 	const {backend, data, open} = fixtures();
 	const {store, onSaved} = await open();
@@ -170,8 +223,8 @@ test("a failed migration index write rolls back only the exact imported rows and
 		if (k === INDEX_KEY) throw new Error("No space");
 		await write(k, value);
 	});
-	await expect(store.pAdd([{id: "main", state: createJourneyState({journeyName: "Road"})}, {id: "extra", state: createJourneyState()}],
-		{nextRecord: {offered: true, imported: {source: "main"}}, nextManual: []})).rejects.toThrow("No space");
+	await expect(store.pAdd([{id: "road", state: createJourneyState({journeyName: "Road"})}, {id: "extra", state: createJourneyState()}],
+		{nextRecord: {offered: true, imported: {source: "road"}}, nextManual: []})).rejects.toThrow("No space");
 	expect(data).toEqual(before);
 	expect(onSaved).not.toHaveBeenCalled();
 	data[DM_IMPORT_KEY] = {offered: true, imported: {source: "other"}};

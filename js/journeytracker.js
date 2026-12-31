@@ -1,12 +1,12 @@
 // One control per open journey. A load owns its engine, live party subscription and accepted save.
 import {createRecordControl, pWithRecordLocks} from "./shared/record-control.js";
 import {JourneyEngine, STATE_VERSION, createJourneyState} from "./journeytracker/journeytracker-engine.js";
-import {createJourneyStore, INDEX_KEY, DM_IMPORT_KEY, journeyKey, pReadIndex, pReadJourney} from "./journeytracker/journeytracker-store.js";
+import {createJourneyStore, INDEX_KEY, DM_IMPORT_KEY, MAIN_ID, journeyKey, pReadIndex, pReadJourney} from "./journeytracker/journeytracker-store.js";
 import {setEngine, party, hooks, schedule, toast, themeModel, themeRoot, ui} from "./journeytracker/journeytracker-ui-core.js";
 import {initChrome, downloadText, hasUnfinishedInput, pConfirmHandoff} from "./journeytracker/journeytracker-ui-render.js";
 import {createPartyAdapter, mapManual, defaultManualParty, MANUAL_KEY} from "./journeytracker/journeytracker-party.js";
-import {extractDmScreenJourneys, planImport, reconcileImportedRisk, adoptManualPlayers} from "./journeytracker/journeytracker-migrate.js";
-import {pPickImports, setImportReport} from "./journeytracker/journeytracker-ui-import.js";
+import {extractDmScreenJourneys, planImport, planManualImport, reconcileImportedRisk} from "./journeytracker/journeytracker-migrate.js";
+import {pPickImports, refreshImportOffer, setImportReport} from "./journeytracker/journeytracker-ui-import.js";
 import {h} from "./journeytracker/journeytracker-ui-dom.js";
 
 const root = themeRoot();
@@ -16,9 +16,10 @@ root.hidden = false;
 const formatDate = day => `Day ${day}`;
 const newId = () => `j${crypto.randomUUID()}`;
 const backend = globalThis.StorageUtil;
+const requested = new URL(location.href).searchParams.get("journey");
 let current = null;
 let openingSave = null;
-let busy = false;
+let busy = null;
 const pendingWrites = new Set();
 let operationError = "";
 
@@ -65,14 +66,18 @@ async function pLoad (slot, {isEditor, signal}) {
 		onSaved: () => { if (owns()) control.notifySaved(); },
 	});
 	const onChange = () => { if (isCurrent()) schedule(); };
-	view.engine = new JourneyEngine({
-		storage: store,
-		key: journeyKey(id),
-		state,
-		formatDate,
-		canEdit: () => isCurrent() && !busy && signal === control.getEditToken() && !signal.aborted,
-		onStorageError: onChange,
-	});
+	view.makeEngine = state => {
+		const engine = new JourneyEngine({
+			storage: store,
+			key: journeyKey(id),
+			state,
+			formatDate,
+			canEdit: () => isCurrent() && view.engine === engine && !busy && signal === control.getEditToken() && !signal.aborted,
+			onStorageError: onChange,
+		});
+		return engine;
+	};
+	view.engine = view.makeEngine(state);
 	view.adapter = createPartyAdapter({store, onChange});
 	slot.loading = view;
 	try {
@@ -97,11 +102,12 @@ function createSlot (id) {
 		kind: "journey",
 		id,
 		pLoad: data => pLoad(slot, data),
-		onChange: ({message}) => {
+		onChange: ({message, phase}) => {
 			slot.message = message;
 			if (slot === current) {
 				operationError = "";
 				schedule();
+				if (phase === "editor") void pDiscoverImports(slot);
 			}
 		},
 		hasPendingInput: () => hasPendingInput(slot),
@@ -130,6 +136,7 @@ async function pOpen (id) {
 		const url = new URL(location.href);
 		url.searchParams.set("journey", id);
 		history.replaceState(history.state, "", url);
+		if (slot.control.getEditToken()) void pDiscoverImports(slot);
 	} finally {
 		if (current !== slot) {
 			await slot.control.stop();
@@ -139,7 +146,7 @@ async function pOpen (id) {
 }
 
 // Prevent a second selection, takeover, or late file/dialog callback from replacing work mid-operation.
-async function pRun (fn, {switching = false} = {}) {
+async function pRun (fn, {switching = false, activity = "loading"} = {}) {
 	const slot = current;
 	const {view, control} = slot;
 	if (busy || (!switching && !view.engine.canEdit()) || ["requesting", "releasing", "loading"].includes(control.phase)) return;
@@ -147,7 +154,7 @@ async function pRun (fn, {switching = false} = {}) {
 	const check = () => {
 		if (slot !== current || view !== slot.view || view.signal.aborted || (!switching && control.getEditToken() !== view.signal)) throw new Error("The journey changed. Try again.");
 	};
-	busy = true;
+	busy = activity;
 	operationError = "";
 	schedule();
 	try {
@@ -155,19 +162,21 @@ async function pRun (fn, {switching = false} = {}) {
 		check();
 		await fn(slot, check);
 	} finally {
-		busy = false;
+		busy = null;
 		schedule();
 	}
 }
 
-async function pAdd (slot, items, options) {
+async function pSaveJourneys (slot, items, options) {
 	const ids = items.map(item => item.id).filter(id => id !== slot.id);
 	const add = () => slot.view.store.pAdd(items, options);
 	slot.view.index = ids.length ? await pWithRecordLocks({kind: "journey", ids}, add) : await add();
-	if (!items.length) return;
-	const id = items[0].id;
-	if (id !== slot.id) await pOpen(id);
-	else await pLoad(slot, {isEditor: true, signal: slot.view.signal});
+}
+
+async function pAdd (slot, state) {
+	const id = newId();
+	await pSaveJourneys(slot, [{id, state}]);
+	await pOpen(id);
 }
 
 function exportJson () {
@@ -204,7 +213,7 @@ hooks.journeys = {
 	},
 	pSwitch: id => pRun(() => pOpen(id), {switching: true}),
 	pNew: () => pRun(async slot => {
-		await pAdd(slot, [{id: newId(), state: createJourneyState()}]);
+		await pAdd(slot, createJourneyState());
 		toast("New journey — give it a name above.");
 	}),
 	pDelete: id => pRun(async (slot, check) => {
@@ -223,16 +232,18 @@ hooks.journeys = {
 		try { obj = JSON.parse(text); } catch { throw new Error("That file isn't valid JSON."); }
 		const state = obj?.state ?? obj;
 		if (state?.v !== STATE_VERSION || !Array.isArray(state?.segments)) throw new Error("That file isn't a Journey Tracker journey.");
-		await pAdd(slot, [{id: newId(), state}]);
+		await pAdd(slot, state);
 		toast(`Imported “${state.journeyName || "Untitled journey"}”.`);
 	}),
-	pImportDmScreen: () => pRun(pImportDmScreen),
+	offer: () => current.control.getEditToken() ? current.view.offer : null,
+	pImportDmScreen: () => pHandleImport(false),
+	pDismissImport: () => pHandleImport(true),
 	reportError,
 };
 
 hooks.access = () => {
 	const {control, view, message} = current;
-	const phase = busy ? "loading" : control.phase;
+	const phase = busy || control.phase;
 	return {
 		phase,
 		message: operationError || message,
@@ -249,39 +260,91 @@ hooks.access = () => {
 
 /* ---------- Bringing journeys over from the DM Screen ---------- */
 
-const isPristine = state => {
-	if (!state) return true;
-	const norm = st => {
-		const {party: _p, ...rest} = new JourneyEngine({state: st, formatDate}).s;
-		return JSON.stringify(rest);
-	};
-	return !state.party?.source && norm(state) === norm(createJourneyState());
-};
+const pSources = async () => extractDmScreenJourneys(await backend.pGet(globalThis.VeCt.STORAGE_DMSCREEN));
 
-async function pImportDmScreen (slot, check, auto = false) {
+async function pReadImports ({auto = false, players} = {}) {
 	const record = await backend.pGet(DM_IMPORT_KEY);
-	if (auto && record?.offered) return;
-	const nextRecord = {...record, offered: true, imported: {...record?.imported}};
-	const save = await backend.pGet(globalThis.VeCt?.STORAGE_DMSCREEN || "DMSCREEN_STORAGE");
-	const all = extractDmScreenJourneys(save);
-	const index = await pReadIndex(backend);
-	check();
-	const refs = all.filter(r => !index.ids.some(j => j.id === nextRecord.imported[r.sourcePath]));
-	const {engine, adapter, store} = slot.view;
+	if (auto && record?.offered) return null;
+	const [all, index] = await Promise.all([pSources(), pReadIndex(backend)]);
+	const refs = all.filter(r => !index.ids.some(j => j.id === record?.imported?.[r.sourcePath]));
+	const {items} = planImport(refs, {players});
+	return {record, index, refs, items, skipped: all.length !== refs.length};
+}
+
+// Only update the offer mount: a late read must not rebuild a field under the DM's fingers.
+async function pDiscoverImports (slot) {
+	const {view} = slot;
+	if (view.offer !== undefined) return;
+	view.offer = null;
+	view.discovering = true;
+	let offer;
+	try {
+		const plan = await pReadImports({auto: true});
+		offer = plan?.items.length ? {count: plan.items.length} : null;
+	} catch (err) {
+		offer = {error: err.message};
+	}
+	if (!view.discovering || slot !== current || view !== slot.view || view.signal !== slot.control.getEditToken()) return;
+	view.offer = offer;
+	refreshImportOffer();
+}
+
+async function pHandleImport (dismiss) {
+	const {view} = current;
+	if (!view.engine.canEdit()) return;
+	if (unfinished()) {
+		document.getElementById("jt-status").textContent = "Finish or cancel the open edit before reviewing DM Screen journeys.";
+		return;
+	}
+	let decision = {dismiss};
+	try {
+		await pRun(async (slot, check) => {
+			view.discovering = false;
+			view.offer = null;
+			if (!dismiss) decision = await pImportDmScreen(slot, check);
+			if (decision.dismiss) await view.store.pDismissImport(check);
+		}, {activity: "importing"});
+		if (view !== current.view || view.signal !== current.control.getEditToken()) return;
+		ui.focusNext = decision.focus || "journey-btn";
+		schedule();
+	} catch (err) {
+		if (view !== current.view || view.signal !== current.control.getEditToken()) return;
+		view.offer = {error: err.message, dismiss: decision.dismiss};
+		ui.focusNext = "imp-retry";
+		schedule();
+	}
+}
+
+async function pImportDmScreen (slot, check) {
+	const view = slot.view;
+	const {engine, adapter, store} = view;
 	const choice = adapter.choice();
 	const players = adapter.status().source === "roster" && !choice.pending ? engine.players : null;
-	const plan = planImport(refs, players ? {players} : {});
-	const manual = !players && plan.items.length ? await backend.pGet(MANUAL_KEY) : null;
+	const {record, index, refs, items, skipped} = await pReadImports({players});
 	check();
-	const chosen = plan.mode === "picker" ? await pPickImports(plan.items) : null;
+	if (!items.length) {
+		toast(skipped ? "Everything from the DM Screen is already here." : "There are no Journey Tracker journeys in the DM Screen to import.");
+		return {};
+	}
+	const reuse = !requested && slot.id === MAIN_ID && index.ids.length === 1 && index.ids[0].id === MAIN_ID && store.accepted() == null && !engine.undoDepth();
+	const manual = players ? undefined : await backend.pGet(MANUAL_KEY) ?? null;
+	if (manual != null && !Array.isArray(manual)) throw new Error("The saved manual party is unreadable.");
+	const replaceExamples = reuse && manual == null;
+	const preview = selected => players
+		? {rows: selected.map(item => ({item, state: item.journey.state})), nextManual: null}
+		: planManualImport(selected, manual ?? defaultManualParty(), {replaceExamples});
+	const checkParty = () => {
+		check();
+		if (!adapter.isCurrentChoice(choice)) throw new Error("The party changed. Review the import again.");
+	};
+	checkParty();
+	const selected = await pPickImports(items, {preview, reuse, replaceExamples, live: !!players});
 	check();
-	const items = plan.mode === "picker" ? plan.items.filter(it => chosen?.includes(it.sourcePath)) : plan.items;
-	if (items.length && choice !== adapter.choice()) throw new Error("The party changed. Reopen the DM Screen import to review the new party.");
-	let nextManual;
-	const done = [];
-	for (const item of items) {
+	if (!selected) return {dismiss: true};
+	const {rows, nextManual} = preview(selected);
+	const nextRecord = {...record, offered: true, imported: {...record?.imported}};
+	const done = rows.map(({item, state, added}, i) => {
 		const {journey} = item;
-		let state = journey.state;
 		const notes = [];
 		if (players) {
 			state.party = {source: "roster", ids: journey.players.map(p => p.id)};
@@ -289,37 +352,45 @@ async function pImportDmScreen (slot, check, auto = false) {
 			const missing = journey.players.filter(p => !players.some(r => r.id === p.id)).map(p => p.name);
 			if (missing.length) notes.push(`Not in the Party Tracker's party: ${missing.join(", ")}. Their assignments are kept but hidden until they're back.`);
 		} else {
-			const base = nextManual ?? manual ?? defaultManualParty();
-			const adopted = adoptManualPlayers(state, journey.players, base, {isDefault: !nextManual && !manual});
-			state = adopted.state;
-			state.party = {source: "manual", ids: adopted.manual.map(p => p.id)};
-			if (JSON.stringify(base) !== JSON.stringify(adopted.manual)) nextManual = adopted.manual;
-			reconcileImportedRisk(state, journey.riskModifier, adopted.manual.map(mapManual));
-			if (adopted.added.length) notes.push(`Added to the manual party: ${adopted.added.join(", ")}.`);
+			const list = nextManual ?? manual ?? defaultManualParty();
+			state.party = {source: "manual", ids: list.map(p => p.id), manualDefault: !nextManual && !manual};
+			reconcileImportedRisk(state, journey.riskModifier, list.map(mapManual));
+			if (added.length) notes.push(`Added to the manual party: ${added.join(", ")}.`);
 		}
-		const id = !done.length && isPristine(store.accepted()) ? slot.id : newId();
+		const id = !i && reuse ? slot.id : newId();
 		nextRecord.imported[item.sourcePath] = id;
-		done.push({item, id, state, notes});
-	}
-	check();
-	await pAdd(slot, done, {record, nextRecord, manual, nextManual});
-	if (!done.length) {
-		if (!auto && plan.mode === "none") toast(all.length > refs.length ? "Everything from the DM Screen is already here." : "There are no Journey Tracker journeys in the DM Screen to import.");
-		return;
+		return {item, id, state, notes};
+	});
+	const validate = async () => {
+		const latest = await pSources();
+		checkParty();
+		for (const {sourcePath} of selected) {
+			const source = list => list.find(ref => ref.sourcePath === sourcePath);
+			if (JSON.stringify(source(refs)) !== JSON.stringify(source(latest))) throw new Error("The DM Screen journey changed. Review the import again.");
+		}
+	};
+	await pSaveJourneys(slot, done, {record, nextRecord, manual, nextManual, validate});
+	if (nextManual) adapter.acceptImportedManual(nextManual);
+	if (reuse) {
+		view.engine = view.makeEngine(store.accepted());
+		adapter.setEngine(view.engine);
+		show(slot);
 	}
 	const names = done.map(d => d.item.name);
+	const qualify = (d, label) => done.length === 1 ? label : `${d.item.name} (${d.item.location}): ${label}`;
 	setImportReport({
 		names,
+		trips: done.map(({item, id}) => ({id, name: item.name, location: item.location, day: item.dayCount})),
 		from: done.map(d => `“${d.item.name}” came from ${d.item.label}${d.item.dayCount > 1 ? ` (Day ${d.item.dayCount})` : ""}.`),
-		notes: [...new Set(done.flatMap(d => [...d.notes, ...d.item.journey.notes]))],
-		unmapped: done.flatMap(d => d.item.journey.unmapped.map(u => (done.length > 1 ? {...u, label: `${d.item.name}: ${u.label}`} : u))),
+		notes: [...new Set(done.flatMap(d => [...d.notes, ...d.item.journey.notes].map(t => qualify(d, t))))],
+		unmapped: done.flatMap(d => d.item.journey.unmapped.map(u => ({...u, label: qualify(d, u.label)}))),
 	});
 	toast(done.length === 1 ? `Imported “${names[0]}” from the DM Screen.` : `Imported ${done.length} journeys from the DM Screen.`);
+	return {focus: reuse ? "imp-details" : `imp-open-${done[0].id}`};
 }
 
 async function pBoot () {
 	const index = await pReadIndex(backend);
-	const requested = new URL(location.href).searchParams.get("journey");
 	if (requested && !index.ids.some(row => row.id === requested)) throw new Error("That journey is no longer listed in this browser.");
 	await pOpen(requested || index.current);
 	globalThis.addEventListener("pagehide", () => current.view.adapter.suspend());
@@ -331,7 +402,6 @@ async function pBoot () {
 	});
 	globalThis.styleSwitcher?.addFnOnChangeTheme(schedule);
 	initChrome();
-	if (current.control.getEditToken()) await pRun((slot, check) => pImportDmScreen(slot, check, true)).catch(reportError);
 }
 
 function boot () {
