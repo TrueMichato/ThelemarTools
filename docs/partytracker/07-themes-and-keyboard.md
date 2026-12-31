@@ -43,6 +43,8 @@ Shortcuts never fire while you are typing in a field, or while Ctrl, Cmd or Alt 
 
 ### Page keys
 
+**Skip to the party** moves focus past the site navigation. On a narrow screen, **Menu** shows or hides the site links without hiding search. Outside a text field, **Shift+F** focuses site search. When a query is present, Tab reaches **Clear search** before **Submit search**. Clearing returns focus to the search field.
+
 | Key | Action | Handled by |
 |---|---|---|
 | `1`–`5` | Lens: Combat, Exploration, Social, Travel, Skills (not while Settings is open) | Shell |

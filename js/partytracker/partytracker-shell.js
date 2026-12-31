@@ -138,7 +138,7 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 	const downSlot = h("span", {class: "top__down", id: "pt-down"});
 	const lensSeg = h("div", {class: "seg", id: "pt-lens", role: "group", "aria-label": "Lens: which stat columns to show"});
 	const helpBtn = h("button", {type: "button", class: "btn btn--ghost btn--icon", id: "pt-help-btn", "aria-label": "Tips (?)", title: "Tips (?)", "aria-keyshortcuts": "?", "aria-expanded": "false", "aria-controls": MOUNTS.help, onclick: () => toggleHelp()}, icon("help"));
-	const settingsBtn = h("button", {type: "button", class: "btn", id: "pt-settings-btn", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": MOUNTS.settings, onclick: () => (isSettingsOpen() ? closeSettings() : openSettings())}, icon("sliders"), "Settings");
+	const settingsBtn = h("button", {type: "button", class: "btn", id: "pt-settings-btn", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": MOUNTS.settings, onclick: evt => (isSettingsOpen() ? closeSettings() : openSettings(evt.currentTarget))}, icon("sliders"), "Settings");
 	const addBtn = h("button", {type: "button", class: "btn btn--primary", id: "pt-add-btn", disabled: true, onclick: () => actions.onAdd?.()}, icon("plus"), "Add character");
 	const header = h("header", {class: "top", id: "pt-top"},
 		h("div", {class: "top__id"}, h("h1", {}, "Party"), meta, downSlot),
@@ -278,9 +278,9 @@ export const createShell = ({root, themeModel, themes, storage = globalThis.loca
 		const top = Math.max(16, Math.round(header.getBoundingClientRect().bottom + 8));
 		root.style.setProperty("--pt-overlay-top", `${top}px`);
 	};
-	const openSettings = () => {
+	const openSettings = (opener = doc.activeElement) => {
 		if (isSettingsOpen()) return;
-		settingsOpener = doc.activeElement;
+		settingsOpener = opener;
 		placeOverlay();
 		settings.hidden = false;
 		settingsBtn.setAttribute("aria-expanded", "true");

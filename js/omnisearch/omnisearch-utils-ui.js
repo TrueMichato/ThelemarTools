@@ -146,6 +146,7 @@ export class OmnisearchUtilsUi {
 
 		return `<hr class="ve-hr-2">
 		<div class="ve-mb-1">The following hotkeys are available:</div>
+		<div class="ve-pl-80p ve-mb-2">${getPtKeys([{keys: ["Shift", "F"], description: "Focus search when not typing in a field"}])}</div>
 		<div class="ve-ml-2 ve-mb-1"><i>When search input is focused:</i></div>
 		<div class="ve-pl-80p ve-mb-2">${getPtKeys(keysInput)}</div>
 		<div class="ve-ml-2 ve-mb-1"><i>When result link is focused:</i></div>

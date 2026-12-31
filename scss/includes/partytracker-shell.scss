@@ -490,12 +490,15 @@ $root: "#pt-root";
 
 	#{$root} .empty {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		justify-items: center;
 		gap: 12px;
+		width: 100%;
 		max-width: 520px;
 		margin: auto;
 		padding: 48px 24px;
 		text-align: center;
+		overflow-wrap: anywhere;
 
 		h2 {
 			font-size: var(--pt-f-lg);
@@ -512,7 +515,17 @@ $root: "#pt-root";
 		flex-wrap: wrap;
 		justify-content: center;
 		gap: 8px;
+		max-width: 100%;
 		margin-top: 8px;
+
+		.btn {
+			max-width: 100%;
+			height: auto;
+			min-height: 36px;
+			padding-block: 8px;
+			white-space: normal;
+			line-height: 1.25;
+		}
 	}
 
 	#{$root} .hint {
