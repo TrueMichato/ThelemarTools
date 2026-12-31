@@ -127,6 +127,7 @@ function makePage (state) {
 	page._spells = null;
 	page._playMode = {render: jest.fn(), _refreshOpenDrawer: jest.fn(), _logActivity: jest.fn()};
 	page.saveCharacter = jest.fn().mockResolvedValue(undefined);
+	page._saveCurrentCharacter = page.saveCharacter;
 	page._renderCompanions = jest.fn();
 	page._announceCompanionInteraction = jest.fn();
 	page._showCompanionOperationResult = jest.fn();

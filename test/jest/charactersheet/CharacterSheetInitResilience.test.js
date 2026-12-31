@@ -25,6 +25,7 @@ function getElement (id) {
 
 function makePage () {
 	const page = Object.create(CharacterSheetPage.prototype);
+	page._editing = {init: jest.fn()};
 	page._selCharacter = makeElement();
 	page._state = {
 		setMaxHpReduction: jest.fn(),

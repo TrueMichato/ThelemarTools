@@ -24,7 +24,7 @@ const actor = (classes, pool = spells) => {
 	return state;
 };
 const reload = (state, classes, pool) => {
-	const exported = CharacterSheetExport.prototype._getCharacterExportData.call({_state: state});
+	const exported = CharacterSheetExport.prototype._getCharacterExportData.call({_page: {getState: () => state}, _state: state});
 	const loaded = actor(classes, pool);
 	loaded.fromJSON(JSON.parse(JSON.stringify(exported)));
 	return loaded;

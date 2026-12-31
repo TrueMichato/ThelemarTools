@@ -2,6 +2,7 @@ import fs from "node:fs";
 import {jest} from "@jest/globals";
 
 import "./setup.js";
+import {grantSheetEditor} from "./sheetControlFixture.js";
 import "../../../js/charactersheet/charactersheet-class-utils.js";
 import "../../../js/charactersheet/charactersheet-progression.js";
 import "../../../js/charactersheet/charactersheet-state.js";
@@ -356,7 +357,7 @@ function makeProgressionPage (state, pickerPromise = Promise.resolve(null)) {
 		showDiceResult: jest.fn(),
 		pAnimateDamageDice: jest.fn(async () => {}),
 	});
-	return page;
+	return grantSheetEditor(page);
 }
 
 function makeDeferred () {
