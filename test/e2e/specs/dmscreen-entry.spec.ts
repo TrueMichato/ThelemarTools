@@ -112,8 +112,8 @@ test("DM Screen preserves a saved wide board, active tab and both legacy tracker
 	const panel = {x: 1, y: 0, w: 2, h: 2, t: 23, a: tabs, b: 1};
 	await dm.open(390, 844, {mv: 1, sla: "1", w: 3, h: 2, sls: {1: {ps: [panel], ex: []}}});
 	await expect(dm.board.getByRole("link", {name: "Open the Journey Tracker"})).toBeVisible();
-	await expect(dm.board).toContainText("Import from DM Screen");
-	await expect(dm.board).not.toContainText("imported automatically");
+	await expect(dm.board.getByText(/bring this journey over, choose Import from DM Screen/)).toBeVisible();
+	await expect(dm.board).not.toContainText(/journey from this panel will be imported automatically/i);
 	await expect(dm.start).toHaveCount(0);
 	await expect(dm.addPanels).toHaveCount(2);
 	const addTab = dm.board.getByRole("button", {name: "Add tab, row 1, column 2"});

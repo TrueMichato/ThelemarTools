@@ -476,6 +476,7 @@ async function checkJourney (page, from) {
 	await page.locator("[data-fk=next-btn]").waitFor();
 	await page.locator("#jt-root[data-jt-role=editor]").waitFor();
 	await checkFreshResources(page, [`${base}js/shared/record-control.js`, `${base}js/journeytracker/journeytracker-store.js`]);
+	if (from === "journeytracker") await expect(page.locator("[data-fk=imp-review]")).toBeVisible();
 	const {route, hero, skill} = await page.evaluate(async () => {
 		const {e} = await import("./js/journeytracker/journeytracker-ui-core.js");
 		const hero = e.players[0];
@@ -483,7 +484,6 @@ async function checkJourney (page, from) {
 	});
 	assert.equal(skill, "stealth");
 	if (from === "journeytracker") {
-		await expect(page.locator("[data-fk=imp-review]")).toBeVisible();
 		assert.equal(route, "North");
 		assert.equal(new URL(page.url()).searchParams.get("journey"), "main");
 		await page.locator("[data-fk=imp-review]").click();
