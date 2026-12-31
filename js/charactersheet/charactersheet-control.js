@@ -6,7 +6,7 @@ import {CharacterSheetModal} from "./charactersheet-modal.js";
 const INSPECT = [
 	"#charsheet-sel-character", "#charsheet-btn-characters", "#charsheet-btn-more",
 	"#charsheet-btn-export", "#charsheet-control", "#charsheet-tabs",
-	".charsheet__level-entry-edit", "summary", "a[data-vet-page]",
+	"#charsheet-box-ac", "#charsheet-box-speed", "a[data-vet-page]",
 ].join(", ");
 
 export class CharacterSheetControl {
@@ -28,6 +28,13 @@ export class CharacterSheetControl {
 			const control = this.active;
 			if (this.page._characterSaveStatus === "error") {
 				await this.page._saveCurrentCharacter({ownerSignal: control?.getEditToken()});
+			} else if (this.unavailable && control?.getEditToken()) {
+				try {
+					await this.requireStorage();
+					this.render();
+				} catch (error) {
+					this.page._reportCharacterStorageError("Storage is still unavailable. Export your edits before leaving.", error);
+				}
 			} else if (this.page._recoveryConflict && control?.getEditToken()) await this._pResolveRecovery();
 			else if (control?.phase === "requesting") control.cancel();
 			else if (control?.phase === "viewer") await control.takeOver();
@@ -37,6 +44,7 @@ export class CharacterSheetControl {
 		const guard = event => {
 			const target = event.target;
 			if (target.closest(INSPECT)) return;
+			if (!target.closest("input, button, select, textarea, a") && target.closest(".charsheet__section--hp, summary")) return;
 			if (this.token()) {
 				if (event.type === "input") this.unfinished = target;
 				if (event.type === "change" && target === this.unfinished) this.unfinished = null;
@@ -63,8 +71,14 @@ export class CharacterSheetControl {
 	}
 
 	async requireStorage () {
-		this.unavailable = !await this.canPersist();
-		if (this.unavailable) throw new Error("Editing needs Web Locks and durable browser storage. Restore access, then retry.");
+		try {
+			if (!await this.canPersist()) throw new Error("Editing needs Web Locks and durable browser storage. Restore access, then retry.");
+			this.unavailable = false;
+		} catch (error) {
+			this.unavailable = true;
+			this.render();
+			throw error;
+		}
 	}
 
 	track (promise) {
@@ -86,7 +100,7 @@ export class CharacterSheetControl {
 			|| page._damageIntakeAmount || page._state._data._pendingZeroHpIntervention
 			|| page._respec?._engine?.isDirty || page._respec?._engine?.isMutationPending
 			|| page._quickBuild?.isActive || page._playMode?._openDrawer || page._rest?._isRestPending
-			|| document.querySelector(".ve-ui-modal__scroller, .pm-modal-overlay, .pm-context-menu, .cs-post-roll-offer, .charsheet-mobile__context-menu"));
+			|| document.querySelector(".ve-ui-modal__scroller, .pm-modal-overlay, .pm-context-menu, .cs-post-roll-offer, .charsheet-mobile__context-menu.charsheet-mobile--visible"));
 	}
 
 	async _pResolveRecovery () {
@@ -103,14 +117,15 @@ export class CharacterSheetControl {
 		});
 		if (!confirmed || !this.owns(token, id)) return;
 		try {
-			await page._pWithCharacterStorageLock(async () => {
+			await this.track(page._pWithCharacterStorageLock(async () => {
+				await this.requireStorage();
 				const rows = await page._pReadCharacterRoster();
-				if (!this.owns(token, id) || JSON.stringify(rows.find(row => row.id === id)) !== JSON.stringify(page._activeCharacterRecord)) {
+				if (token !== this.active.getEditToken() || !this.owns(token, id) || JSON.stringify(rows.find(row => row.id === id)) !== JSON.stringify(page._activeCharacterRecord)) {
 					throw new Error("The saved character changed.");
 				}
 				page._clearActiveCharacterMirror(id, {expectedSnapshot: mirror});
 				if (page._readActiveCharacterMirror(id, {isStrict: true})) throw new Error("The recovery copy changed.");
-			});
+			}));
 			if (this.owns(token, id)) await page._pLoadCharacter(id);
 		} catch (error) {
 			page._reportCharacterStorageError("Could not verify both copies. Reload before choosing again.", error);
@@ -157,7 +172,8 @@ export class CharacterSheetControl {
 		const page = this.page;
 		const previous = this.active;
 		if (this.id === id && previous?.getEditToken()) {
-			return pLoad({signal: previous.getEditToken(), isEditor: true, activate: () => {}, isCurrent});
+			const signal = previous.getEditToken();
+			return pLoad({signal, isEditor: true, activate: () => {}, isCurrent: () => isCurrent() && this.owns(signal, id)});
 		}
 		const selection = this.switching = {};
 		this.render();
@@ -166,8 +182,14 @@ export class CharacterSheetControl {
 		const control = this.create({
 			kind: "sheet",
 			id,
-			onChange: ({message}) => {
-				if (this.active !== control) return;
+			onChange: ({phase, message}) => {
+				if (this.active !== control) {
+					if (phase === "error" && current()) {
+						this.message = message;
+						this.render();
+					}
+					return;
+				}
 				this.message = message;
 				this.render();
 			},
@@ -193,7 +215,7 @@ export class CharacterSheetControl {
 						isEditor,
 						signal,
 						isRefresh: true,
-						isCurrentLoad: () => !signal.aborted && this.active === control && !this.switching && page._characterLoadGeneration === loadGeneration,
+						isCurrentLoad: () => !signal.aborted && this.active === control && (!this.switching || this.switching === selection) && page._characterLoadGeneration === loadGeneration,
 					});
 				}
 				if (!current() || signal.aborted) return false;
@@ -224,7 +246,7 @@ export class CharacterSheetControl {
 		}
 	}
 
-	async withTargets (ids, fn) {
+	async withTargets (ids, fn, afterWrite) {
 		const token = this.token();
 		const generation = this.page._characterLoadGeneration;
 		const inactive = [...ids].filter(id => id !== this.id);
@@ -234,11 +256,15 @@ export class CharacterSheetControl {
 			}
 		};
 		check();
-		const run = () => this.page._pWithCharacterStorageLock(async () => {
-			await this.requireStorage();
-			check();
-			return fn(check);
-		});
+		const run = async () => {
+			const result = await this.page._pWithCharacterStorageLock(async () => {
+				await this.requireStorage();
+				check();
+				return fn(check);
+			});
+			await afterWrite?.();
+			return result;
+		};
 		return this.track(inactive.length ? this.withLocks({kind: "sheet", ids: inactive}, run) : run());
 	}
 
@@ -257,6 +283,14 @@ export class CharacterSheetControl {
 		}
 	}
 
+	// Restore only our own overrides before the new actor's synchronous render,
+	// so that render can decide which controls are intrinsically disabled.
+	prepareRender () {
+		if (!this.root) return;
+		this.observer.disconnect();
+		this._enableEdits();
+	}
+
 	render () {
 		if (!this.root) return;
 		const page = this.page;
@@ -267,17 +301,18 @@ export class CharacterSheetControl {
 		const recovery = !!page._recoveryConflict && phase === "editor";
 		const labels = {editor: "Editing", viewer: "View only", requesting: "View only", loading: "Opening character…", releasing: "Finishing saves…", error: "View only", unavailable: "View only", stopped: "View only"};
 		const actions = {viewer: "Take over editing", requesting: "Cancel request", error: "Retry", unavailable: "Retry"};
-		const message = this.unavailable ? "Browser storage or locking is unavailable. Export your edits or restore access and retry."
-			: recovery ? "A recovery copy could not be matched. Download it before choosing which copy to keep."
-				: conflict ? "The saved copy changed or could not be verified. Export your edits before reloading."
-					: failed ? "Save failed. Retry or export your edits before leaving." : this.message;
+		const message = page._characterRosterStatus === "error" ? "Could not read saved characters. Retry before editing."
+			: this.unavailable ? "Browser storage or locking is unavailable. Export your edits or restore access and retry."
+				: recovery ? "A recovery copy could not be matched. Download it before choosing which copy to keep."
+					: conflict ? "The saved copy changed or could not be verified. Export your edits before reloading."
+						: failed ? "Save failed. Retry or export your edits before leaving." : this.message;
 		this.status.textContent = [conflict || recovery || this.unavailable ? "Saving paused" : labels[phase], message].filter(Boolean).join(". ");
-		this.action.textContent = recovery ? "Download recovery…" : conflict ? "" : failed && phase === "editor" ? "Retry save" : actions[phase] || "";
+		this.action.textContent = recovery ? "Download recovery…" : conflict ? "" : failed && phase === "editor" ? "Retry save" : this.unavailable ? "Retry" : actions[phase] || "";
 		this.action.hidden = !this.action.textContent;
-		this.download.hidden = !page._currentCharacterId || (editable && !failed);
+		this.download.hidden = !page._currentCharacterId || (editable && !failed) || (!failed && !page._readableRecord);
 		this.root.dataset.csRole = editable ? "editor" : phase === "editor" ? "viewer" : phase;
 		this.observer.disconnect();
-		if (editable || phase === "loading" || phase === "releasing") this._enableEdits();
+		if (editable) this._enableEdits();
 		else {
 			this._disableEdits();
 			this.observer.observe(this.root, {childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"]});

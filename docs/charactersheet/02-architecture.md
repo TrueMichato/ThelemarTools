@@ -140,7 +140,7 @@ ItemsPage / SpellsPage
   → CharacterSheetItemTransfer / CharacterSheetSpellTransfer
   → CharacterSheetEntityTransfer (shared transport)
   → durable per-character transfer record
-  → CharacterSheetPage load/live notification
+  → CharacterSheetPage editor-only load/live notification
   → entity adapter normalization
   → CharacterSheetState.addItem() / addSpell()
   → save character
@@ -152,6 +152,12 @@ editing `charsheet-characters` from another page could be overwritten by an
 already-open sheet with older in-memory state. Transfer IDs are recorded on the
 character until acknowledgement, making consumption idempotent across refreshes,
 retries, and interrupted saves.
+
+`CharacterSheetControl` binds the Page to `js/shared/record-control.js` for
+one character ID at a time. Viewers load a projection only. The editor checks
+its grant and load generation after transfer I/O and again before acknowledging
+the queue. A handoff starts from a fresh read; changing the device's last-opened
+ID never changes the authority of an existing tab.
 
 `CharacterSheetEntityTransfer` owns locking, persisted queue mutation,
 `BroadcastChannel` notification, snapshot rollback, applied-ID tracking,
