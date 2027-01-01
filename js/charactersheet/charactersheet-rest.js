@@ -2944,6 +2944,12 @@ class CharacterSheetRest {
 			return;
 		}
 
+		const missing = this._state.getForkedTongueMissingCount?.() || 0;
+		if (missing > 0) {
+			await this._pOpenForkedTongueLearnMissingModal(missing);
+			return;
+		}
+
 		const swappable = this._state.getForkedTongueSwappableLanguages?.() || [];
 		if (!swappable.length) {
 			JqueryUtil.doToast({type: "warning", content: "Forked Tongue: no swappable spoken languages to swap yet."});
@@ -3008,6 +3014,66 @@ class CharacterSheetRest {
 		footer.appendChild(btnConfirm);
 		body.appendChild(footer);
 
+		modalInner.appendChild(body);
+	}
+
+	/**
+	 * Learn the Forked Tongue swappable languages the character is entitled to but never chose
+	 * (e.g. Moloch's Blessing's extra language or the 9th-level one on a Quick Build). Learning
+	 * them does not use the once-per-long-rest swap.
+	 * @param {number} missing how many languages are still owed.
+	 * @returns {Promise<void>}
+	 */
+	async _pOpenForkedTongueLearnMissingModal (missing) {
+		const candidates = this._getForkedTongueReplacementCandidates();
+		if (!candidates.length) {
+			JqueryUtil.doToast({type: "warning", content: "Forked Tongue: no available TGTT languages left to learn."});
+			return;
+		}
+		const nSelects = Math.min(missing, candidates.length);
+
+		const {eleModalInner: modalInner, doClose} = await CharacterSheetModal.pGetShow({
+			title: "👅 Forked Tongue — Learn Languages",
+			isMinHeight0: true,
+			isWidth100: true,
+		});
+
+		const body = e_({outer: `<div class="charsheet__rest-modal">
+			<div class="charsheet__rest-section">
+				<p class="ve-muted ve-small mb-2">You know ${this._state.getForkedTongueSwappableLanguages().length} of ${this._state.getForkedTongueMaxSwappable()} Forked Tongue spoken languages. Choose ${nSelects} more (this doesn't use your long-rest swap):</p>
+			</div>
+		</div>`});
+		const sels = [...new Array(nSelects)].map((_, i) => {
+			const sel = e_({tag: "select", clazz: "form-control input-sm charsheet__forked-tongue-learn-select mb-1"});
+			candidates.forEach(lang => sel.appendChild(e_({tag: "option", val: lang, txt: lang})));
+			sel.value = candidates[i];
+			body.querySelector(".charsheet__rest-section").appendChild(sel);
+			return sel;
+		});
+
+		const btnCancel = e_({tag: "button", clazz: "ve-btn ve-btn-default", txt: "Cancel", click: () => doClose(false)});
+		const btnConfirm = e_({tag: "button", clazz: "ve-btn ve-btn-primary", txt: "Learn Languages"});
+		btnConfirm.onClick(() => {
+			const picks = sels.map(s => s.value).filter(Boolean);
+			if (new Set(picks.map(p => p.toLowerCase())).size !== picks.length) {
+				JqueryUtil.doToast({type: "warning", content: "Choose different languages."});
+				return;
+			}
+			const learned = picks.filter(lang => this._state.addForkedTongueSwappableLanguage?.(lang));
+			if (!learned.length) {
+				JqueryUtil.doToast({type: "warning", content: "Forked Tongue: unable to learn those languages."});
+				return;
+			}
+			this._page.saveCharacter();
+			this._page.renderCharacter();
+			doClose(true);
+			JqueryUtil.doToast({type: "success", content: `Forked Tongue: learned ${learned.join(", ")}.`});
+		});
+
+		const footer = e_({tag: "div", clazz: "ve-flex-v-center ve-flex-h-right", attrs: {style: "gap: 8px; margin-top: 12px;"}});
+		footer.appendChild(btnCancel);
+		footer.appendChild(btnConfirm);
+		body.appendChild(footer);
 		modalInner.appendChild(body);
 	}
 

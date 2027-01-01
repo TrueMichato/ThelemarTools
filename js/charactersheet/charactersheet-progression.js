@@ -3802,6 +3802,7 @@ class CharacterSheetProgression {
 					page?.getOptionalFeatures?.() || [],
 					gain.featureTypes || [],
 					gain.progressionSource || subclass?.source || classData.source,
+					{subclass},
 				);
 				const eligibleOptions = CharacterSheetClassUtils.getEligibleOptionalFeatures(progressionOptions, {
 					featureTypes: gain.featureTypes || [],

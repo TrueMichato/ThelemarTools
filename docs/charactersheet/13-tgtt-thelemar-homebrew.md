@@ -317,6 +317,42 @@ skill modifiers are repaired against the current TGTT definitions on load and
 again when the brew catalog is registered after an initial page load;
 unattributed/manual modifiers are never repurposed.
 
+### Illrigger (TGTT-IllR) and Hellspeaker
+
+The TGTT Illrigger is a `_copy` of *The Illrigger Revised*. Seals, Interdict
+boons, Infernal Conduit, Forked Tongue, Lies and the Hellspeaker's Moloch
+features are tracked on the Combat tab's Interdiction panel and Features tab.
+
+- **Invoke Hell (TGTT)** regains one use on a short rest and all uses on a long
+  rest (`resource.shortRestRecovery = 1`). The upstream single-use Invoke Hell
+  still refills on a short rest. Older saves are repaired on load.
+- **Moloch's Interdiction** grants Red Cant, Slippery Ploy and Incontrovertible
+  for free. Level Up, Quick Build and the progression picker hide them from a
+  Hellspeaker's counted boon picks (`filterOptionalFeaturesForProgressionSource`
+  takes an optional `{subclass}`). A save that already picked one is flagged
+  "Duplicate pick — replace on level-up" (`getRedundantInterdictBoonPicks()`).
+- **Forked Tongue** owes 2 languages at 1st level, +1 from Moloch's Blessing and
+  +1 at 9th level. The feature summary shows "X of Y chosen — choose N more"
+  (`getForkedTongueMissingCount()`), and *Use Forked Tongue* opens a learn flow
+  for the missing ones before offering the once-per-long-rest swap.
+- **Soul's Doom**: the Place Seal dialog offers a bonus-action Soul's Doom mark.
+  Marked placements show a badge, survive Move Seals, and add +PB once to each
+  burn. Damage from other sources still needs the player to add it.
+- **Superior Interdict**: `burnSeals()` reports `ignoresResistance`, and the burn
+  toast says so. The DM applies the bypass to the target.
+- **Dis's Onslaught**: placing a seal reminds the player about the extra weapon
+  attack; the attack itself is rolled normally.
+- In combat, the panel's Place Seal respects the once-per-turn limit and asks
+  for confirmation before placing a second seal in the same round.
+- Legacy parsed "Hellish Avenger" conditional damage rows are removed on load;
+  the 2d8 fire rider comes from the feature calculation only.
+
+DM-adjudicated: Turncoat, Honey-Sweet Blades, Charm Enemy and Quid Pro Quo
+outcomes, Let's Make a Deal's ally effect, the Intransigent aura, Blood Price
+(spend the Hit Die manually), Suggestive Words, and the seals' 1-minute
+duration. Lies matches its weapon by name; the chosen melee weapon type is not
+checked against the attack's item.
+
 ---
 
 ## Subclasses

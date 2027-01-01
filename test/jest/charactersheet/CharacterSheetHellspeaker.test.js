@@ -8,6 +8,7 @@
 
 import "./setup.js";
 import "../../../js/charactersheet/charactersheet-state.js";
+import "../../../js/charactersheet/charactersheet-class-utils.js";
 
 const CharacterSheetState = globalThis.CharacterSheetState;
 
@@ -108,6 +109,38 @@ describe("Illrigger Hellspeaker (Moloch)", () => {
 			expect(pool).toBeTruthy();
 			expect(pool.max).toBe(3);
 			expect(pool.recharge).toBe("short");
+		});
+
+		it("TGTT Invoke Hell regains ONE use on a short rest and all on a long rest", () => {
+			addTgttIllrigger(state, 15);
+			state.ensureInvokeHellPool();
+			const pool = () => state.getResources().find(r => r.name === "Invoke Hell");
+			pool().current = 0;
+			expect(state.onShortRest().ok).toBe(true);
+			expect(pool().current).toBe(1);
+			expect(state.onShortRest().ok).toBe(true);
+			expect(pool().current).toBe(2);
+			pool().current = 0;
+			expect(state.onLongRest().ok).toBe(true);
+			expect(pool().current).toBe(3);
+		});
+
+		it("repairs a saved TGTT pool that refilled completely on a short rest", () => {
+			addTgttIllrigger(state, 15);
+			state.addResource({name: "Invoke Hell", max: 3, current: 0, recharge: "short"});
+			state.ensureInvokeHellPool();
+			state.onShortRest();
+			expect(state.getResources().find(r => r.name === "Invoke Hell").current).toBe(1);
+		});
+
+		it("IllriggerRevised Invoke Hell still refills its single use on a short rest", () => {
+			addHellspeaker(state, 15, {cha: 16});
+			state.ensureInvokeHellPool();
+			const pool = () => state.getResources().find(r => r.name === "Invoke Hell");
+			pool().current = 0;
+			state.onShortRest();
+			expect(pool().current).toBe(1);
+			expect(pool().shortRestRecovery ?? null).toBe(null);
 		});
 	});
 
@@ -280,6 +313,125 @@ describe("Illrigger Hellspeaker (Moloch)", () => {
 		it("raises it to 4 once the L9 Forked Tongue improvement also applies", () => {
 			addHellspeaker(state, 9, {cha: 16});
 			expect(state.getForkedTongueMaxSwappable()).toBe(4);
+		});
+
+		it("reports unchosen swappable languages so builds that skipped the grant can fill them", () => {
+			addHellspeaker(state, 15, {cha: 16});
+			state.addForkedTongueSwappableLanguage("Clairnian");
+			state.addForkedTongueSwappableLanguage("Hubian");
+			expect(state.getForkedTongueMissingCount()).toBe(2);
+			const summary = state.getFeatureEffectSummary({name: "Forked Tongue", source: "IllriggerRevised"});
+			expect(summary).toMatch(/2 of 4/);
+			expect(state.addForkedTongueSwappableLanguage("Stygian")).toBe(true);
+			expect(state.addForkedTongueSwappableLanguage("Jotunn")).toBe(true);
+			expect(state.getForkedTongueMissingCount()).toBe(0);
+			expect(state.addForkedTongueSwappableLanguage("Gob")).toBe(false);
+		});
+	});
+
+	// ----------------------------------------------------------------------
+	// Moloch's Interdiction free boons are not counted picks
+	// ----------------------------------------------------------------------
+	describe("Moloch's Interdiction boon picks", () => {
+		const boon = (name, subclass) => ({
+			name,
+			source: "IllriggerRevised",
+			featureType: ["ItdBoon"],
+			prerequisite: [{level: {level: 7, class: {name: "Illrigger", source: "IllriggerRevised"}, ...(subclass ? {subclass: {name: subclass, source: "IllriggerRevised"}} : {})}}],
+		});
+		const pool = [
+			boon("Red Cant", "Hellspeaker"),
+			boon("Slippery Ploy", "Hellspeaker"),
+			boon("Incontrovertible (Passive)", "Hellspeaker"),
+			boon("Veil of Lies", "Shadowmaster"),
+			boon("Unleash Hell"),
+		];
+		const Utils = () => globalThis.CharacterSheetClassUtils;
+
+		it("hides the Hellspeaker's always-known boons from a Hellspeaker's counted boon picks", () => {
+			const names = Utils().filterOptionalFeaturesForProgressionSource(pool, ["ItdBoon"], "TGTT-IllR", {subclass: {name: "Hellspeaker", shortName: "Hellspeaker", source: "TGTT-IllR"}})
+				.map(o => o.name);
+			expect(names).toEqual(["Veil of Lies", "Unleash Hell"]);
+		});
+
+		it("keeps those boons for other subclasses, whose free boons the sheet does not derive", () => {
+			const names = Utils().filterOptionalFeaturesForProgressionSource(pool, ["ItdBoon"], "TGTT-IllR", {subclass: {name: "Shadowmaster", shortName: "Shadowmaster", source: "TGTT-IllR"}})
+				.map(o => o.name);
+			expect(names).toHaveLength(5);
+		});
+
+		it("flags a saved counted pick that duplicates a Moloch's Interdiction free boon", () => {
+			addHellspeaker(state, 13, {cha: 16});
+			state.addFeature({name: "Slippery Ploy", source: "IllriggerRevised", optionalFeatureTypes: ["ItdBoon"], description: "When a creature targets you..."});
+			state.addFeature({name: "Soul's Doom", source: "IllriggerRevised", optionalFeatureTypes: ["ItdBoon"], description: "When you use a bonus action..."});
+			expect(state.getRedundantInterdictBoonPicks().map(b => b.name)).toEqual(["Slippery Ploy"]);
+		});
+	});
+
+	// ----------------------------------------------------------------------
+	// Seal riders: Soul's Doom, Superior Interdict
+	// ----------------------------------------------------------------------
+	describe("seal placement riders", () => {
+		const addBoon = (name) => state.addFeature({name, source: "IllriggerRevised", optionalFeatureTypes: ["ItdBoon"], description: "Boon."});
+
+		it("Soul's Doom scorched seals add the proficiency bonus to each burn", () => {
+			addHellspeaker(state, 15, {cha: 16}); // PB 5
+			addBoon("Soul's Doom");
+			const placed = state.placeSeal("Ogre", {soulsDoom: true});
+			expect(placed.soulsDoom).toBe(true);
+			const burn = state.burnSeals(placed.id, 1, "fire");
+			expect(burn.soulsDoomBonus).toBe(5);
+			expect(burn.dice).toBe("3d6 + 5");
+		});
+
+		it("ordinary placements (or characters without Soul's Doom) add nothing", () => {
+			addHellspeaker(state, 15, {cha: 16});
+			const unmarked = state.placeSeal("Orc", {force: true});
+			expect(state.burnSeals(unmarked.id, 1, "fire").dice).toBe("3d6");
+			const noBoon = state.placeSeal("Troll", {force: true, soulsDoom: true});
+			expect(noBoon.soulsDoom).toBeFalsy();
+		});
+
+		it("moving scorched seals keeps the Soul's Doom mark", () => {
+			addHellspeaker(state, 15, {cha: 16});
+			addBoon("Soul's Doom");
+			const placed = state.placeSeal("Dying goblin", {soulsDoom: true});
+			const moved = state.moveSeals(placed.id, "Next goblin");
+			expect(moved.soulsDoom).toBe(true);
+		});
+
+		it("Superior Interdict marks seal damage as ignoring resistance", () => {
+			addHellspeaker(state, 15, {cha: 16});
+			const placed = state.placeSeal("Fire elemental", {force: true});
+			expect(state.burnSeals(placed.id, 1, "fire").ignoresResistance).toBe(true);
+		});
+	});
+
+	// ----------------------------------------------------------------------
+	// Stale parser rows for Hellish Avenger
+	// ----------------------------------------------------------------------
+	describe("Hellish Avenger stale damage rows", () => {
+		it("drops saved 'once per turn' damage rows so only the scaling rider applies", () => {
+			state._data.abilities.cha = 16;
+			state.addClass({name: "Illrigger", source: "TGTT-IllR", level: 15, subclass: {name: "Hellspeaker", shortName: "Hellspeaker", source: "TGTT-IllR"}});
+			state.addFeature({name: "Hellish Avenger", source: "TGTT-IllR", description: "Once per turn when you hit a creature with a weapon attack, you can deal an extra 1d8 fire damage."});
+			const json = state.toJson();
+			const featureId = json.features.find(f => f.name === "Hellish Avenger").id;
+			json.namedModifiers.push(
+				{id: "legacy-1", name: "Hellish Avenger: once per turn", type: "damage", value: 0, enabled: false, conditional: "once per turn", sourceFeatureId: featureId},
+				{id: "legacy-2", name: "Hellish Avenger: once per turn", type: "damage", value: 0, enabled: false, conditional: "once per turn", bonusDie: "1d8", sourceType: "classFeature", sourceFeatureId: featureId},
+			);
+			const restored = new CharacterSheetState();
+			restored.loadFromJson(json);
+			expect(restored.aggregateModifiers("damage").conditionalsAvailable.filter(c => /Hellish Avenger/.test(c.name))).toEqual([]);
+			expect(restored.getFeatureCalculations().weaponDamageRiders.find(r => r.id === "hellishAvenger").dice).toBe("2d8");
+		});
+
+		it("does not mint a parsed damage row when the feature is added", () => {
+			state.addClass({name: "Illrigger", source: "TGTT-IllR", level: 5});
+			state.addFeature({name: "Hellish Avenger", source: "TGTT-IllR", description: "Once per turn when you hit a creature with a weapon attack, you can deal an extra 1d8 fire damage."});
+			expect((state._data.namedModifiers || []).filter(m => m.type === "damage" && /Hellish Avenger/.test(m.name || ""))).toEqual([]);
+			expect(state.getFeatureCalculations().weaponDamageRiders.find(r => r.id === "hellishAvenger").dice).toBe("1d8");
 		});
 	});
 });
