@@ -1,4 +1,4 @@
-import {getAvailableRoles, getItemKind, isEligible, projectMaterialAxes, projectUpgradeStats, UPGRADE_BONUSES} from "../itembuilder/itembuilder-composition-rules.js";
+import {getAvailableRoles, getItemKind, getShieldMaterialProfile, isEligible, projectMaterialAxes, projectUpgradeStats, UPGRADE_BONUSES} from "../itembuilder/itembuilder-composition-rules.js";
 import {getAggregatedUpgradeEffects, getEligibleUpgrades, getGemstoneDescriptor, isSocketable} from "../itembuilder/itembuilder-upgrade-rules.js";
 import {getItemReference} from "../itembuilder/itembuilder-identity.js";
 
@@ -67,6 +67,7 @@ export function projectComposition ({item, material, role, upgrades = [], gemsto
 		for (const key of axesKeys) {
 			if (Number.isSafeInteger(material[key])) axes[key] = material[key];
 		}
+		if (getItemKind(item) === "shield") axes.shieldAcBonus = getShieldMaterialProfile(material, {role})?.acBonus;
 	}
 	const catalog = upgrades.filter(value => applies("upgrade", value)).map(value => {
 		const definition = {...getItemReference(value), upgradeType: value.upgradeType};
@@ -85,6 +86,10 @@ export function projectComposition ({item, material, role, upgrades = [], gemsto
 	}
 	const projected = projectUpgradeStats(projectMaterialAxes(base, axes), effects);
 	const changes = [];
+	if (axes.shieldAcBonus) {
+		const before = Number(base.ac ?? base.acBonus ?? 2);
+		if (Number.isSafeInteger(before)) changes.push({key: "shieldAc", before, after: before + axes.shieldAcBonus});
+	}
 	for (const key of ["dmg1", "dmg2", "ac", "critThreshold", ...UPGRADE_BONUSES]) {
 		if (item[key] != null && base[key] == null) continue;
 		const before = base[key] ?? (key === "critThreshold" ? 20 : 0);

@@ -239,8 +239,31 @@ This category exists because the `modifier` sweep is structurally blind to it. S
 | `note` | Free prose the author attached to the material. |
 
 Most effects accept an `appliesTo` gate so one material can behave differently on a weapon
-than on a shield. **Darkmetal's `+1 AC` is gated to `["shield"]`** — it is not a
-free +1 on armour.
+than on a shield. For example, Quiverium's reduction applies to armor and shields,
+but does not apply when used as a weapon.
+
+### Shields
+
+Use the primary structural material. Rigid materials add **+1** to a shield's usual AC
+contribution at Protection 18–20, or **+2** at 21+. This stacks with the shield's own magical
+bonus and doesn't consume Magic Capacity. Body armor still uses Protection as base AC.
+The eight materials marked `shieldFlexible: true` add no shield AC. In combat they can
+be donned or doffed through Inventory using an Action or a Bonus Action. They still occupy
+a hand for weapon grip; their Somatic exception is shown in the material rules because
+the sheet does not enforce occupied hands when casting.
+
+Numerical density 15–<30 requires Strength 15; 30+ requires Strength 17. If any inventory
+shield exceeds the character's Strength, the Speed breakdown applies one −10 ft. shield
+penalty, even if the shield is not equipped. Variable or missing density creates no
+requirement. This is separate from the body-armor penalty.
+
+An equipped material shield exposes an improvised **Shield Bash** in Attacks. Its
+1d4 Bludgeoning base uses Strength and adds proficiency only when the character is
+proficient with improvised weapons. Damage, Critical, and Penetration affect the bash
+alone. Penetration needs the DM's miss margin and confirmation about magical AC; it can
+deal piercing damage without making the attack a hit. Typed incoming damage uses an
+equipped shield's authored absorption where applicable; storing, expiring, and spending
+the prevented damage remains manual.
 
 ### Authored effect notes
 
@@ -1433,8 +1456,9 @@ one in context.
 
 The sheet tracks **no target AC**. Penetration therefore shows as `Pen N` on the attack row,
 and after a roll the sheet offers a *Penetrating Blow* button that asks for the miss margin
-and reports whether the reduced AC would have been beaten. Fully automatic resolution
-would require a target-AC field and is out of scope.
+and, if relevant, whether the target's AC was magical. A qualifying miss deals piercing
+damage equal to the attack's ability modifier, without triggering on-hit effects. Fully
+automatic resolution would require a target-AC field and is out of scope.
 
 ## Settings
 

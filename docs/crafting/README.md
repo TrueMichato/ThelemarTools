@@ -20,4 +20,4 @@ tools for the questions those books make hardest to answer.
 - **Corrections**: `data/crafting-effect-overrides.json`.
 - **Source books**: Hamund's Harvesting Handbook I/II/III, Hamund's Herbalism Handbook,
   Arcadia Issue 8, Arcadia Issue 11, The Complete Crafter, Traveler's Guide to Thelemar.
-- **Scale**: ~1,875 materials, ~456 craftables, 53 rules, 128 item materials.
+- **Scale**: ~1,875 materials, ~456 craftables, 54 rules, 128 item materials.

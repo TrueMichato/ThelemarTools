@@ -5162,6 +5162,7 @@ Renderer.utils = class {
 			case "@action": out.page = UrlUtil.PG_ACTIONS; break;
 			case "@language": out.page = UrlUtil.PG_LANGUAGES; break;
 			case "@charoption": out.page = UrlUtil.PG_CHAR_CREATION_OPTIONS; break;
+			case "@itemMaterial":
 			case "@craftingMaterial":
 			case "@craftingRecipe":
 			case "@craftingRule": out.page = UrlUtil.PG_CRAFTING; break;
@@ -6207,6 +6208,12 @@ Renderer.tag = class {
 		page = UrlUtil.PG_CRAFTING;
 	};
 
+	static TagItemMaterial = class extends this._TagPipedDisplayTextThird {
+		tagName = "itemMaterial";
+		defaultSource = "TGTT";
+		page = UrlUtil.PG_CRAFTING;
+	};
+
 	static TagCraftingRecipe = class extends this._TagPipedDisplayTextThird {
 		tagName = "craftingRecipe";
 		defaultSource = "HHHVI";
@@ -6530,6 +6537,7 @@ Renderer.tag = class {
 		new this.TagFeat(),
 		new this.TagHazard(),
 		new this.TagItem(),
+		new this.TagItemMaterial(),
 		new this.TagItemProperty(),
 		new this.TagItemMastery(),
 		new this.TagLanguage(),
@@ -12669,7 +12677,8 @@ Renderer.item = class {
 		const itemTypeAbv = itemType ? DataUtil.itemType.unpackUid(itemType).abbreviation : null;
 
 		// armor
-		if (item.ac != null) {
+		const ac = itemTypeAbv === Parser.ITM_TYP_ABV__SHIELD ? item._compositionShieldAc ?? item.ac : item.ac;
+		if (ac != null) {
 			const dexterityMax = (itemTypeAbv === Parser.ITM_TYP_ABV__MEDIUM_ARMOR && item.dexterityMax === undefined)
 				? 2
 				: item.dexterityMax;
@@ -12678,9 +12687,9 @@ Renderer.item = class {
 			const prefix = itemTypeAbv === Parser.ITM_TYP_ABV__SHIELD ? "+" : "";
 			const suffix = isAddDex ? ` + Dex${dexterityMax ? ` (max ${dexterityMax})` : ""}` : "";
 
-			damageParts.push(`AC ${prefix}${item.ac}${suffix}`);
+			damageParts.push(`AC ${prefix}${ac}${suffix}`);
 		}
-		if (item.acSpecial != null) damageParts.push(item.ac != null ? item.acSpecial : `AC ${item.acSpecial}`);
+		if (item.acSpecial != null) damageParts.push(ac != null ? item.acSpecial : `AC ${item.acSpecial}`);
 
 		// damage
 		if (item.dmg1) {

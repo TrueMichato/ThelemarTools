@@ -195,9 +195,9 @@ class DataTypeLoaderItemUpgrade extends DataTypeLoaderSingleSource {
 	_filename = "itemupgrades.json";
 }
 
-/** All three crafting props share one generated data file. */
+/** The crafting props share one generated data file. */
 class DataTypeLoaderCrafting extends DataTypeLoaderSingleSource {
-	static PROPS = ["craftingMaterial", "craftingRecipe", "craftingRule"];
+	static PROPS = ["craftingMaterial", "craftingRecipe", "craftingRule", "itemMaterial"];
 	static PAGE = UrlUtil.PG_CRAFTING;
 
 	_filename = "crafting.json";
@@ -1280,6 +1280,7 @@ export class DataLoader {
 		"craftingMaterial": UrlUtil.PG_CRAFTING,
 		"craftingRecipe": UrlUtil.PG_CRAFTING,
 		"craftingRule": UrlUtil.PG_CRAFTING,
+		"itemMaterial": UrlUtil.PG_CRAFTING,
 		"facility": UrlUtil.PG_BASTIONS,
 		"classFeature": UrlUtil.PG_CLASS_SUBCLASS_FEATURES,
 		"subclassFeature": UrlUtil.PG_CLASS_SUBCLASS_FEATURES,

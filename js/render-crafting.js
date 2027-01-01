@@ -1,4 +1,5 @@
 import {SITE_STYLE__CLASSIC} from "./consts.js";
+import {getShieldMaterialProfile} from "./itembuilder/itembuilder-composition-rules.js";
 import {RenderPageImplBase} from "./render-page-base.js";
 
 /**
@@ -279,6 +280,7 @@ class _RenderItemMaterialImpl extends RenderPageImplBase {
 		["Object AC", this._getObjectAcHtml(ent)],
 		["Roles", (ent.roles || []).map(Parser.itemMaterialRoleToFull).join(", ") || null],
 		["Applies To", (ent.appliesTo || []).map(Parser.itemMaterialAppliesToFull).join(", ") || null],
+		["Shield", this._getShieldHtml(ent, renderer)],
 		["Elemental Plane", ent.elementalPlane || null],
 	])}
 
@@ -304,6 +306,16 @@ class _RenderItemMaterialImpl extends RenderPageImplBase {
 			</div>`)
 			.join("");
 		return `<tr><td colspan="6" class="ve-pt-2"><div class="crafting__axes">${cells}</div></td></tr>`;
+	}
+
+	_getShieldHtml (ent, renderer) {
+		const profile = getShieldMaterialProfile(ent);
+		if (!profile || !(profile.acBonus || profile.flexible || profile.strength)) return null;
+		return [
+			renderer.render("{@craftingRule Shield Materials|TGTT|Shield rules}"),
+			profile.flexible ? "Flexible (Bonus Action to don or doff; Somatic components allowed)" : `Rigid${profile.acBonus ? ` (+${profile.acBonus} AC)` : ""}`,
+			profile.strength ? `Strength ${profile.strength}` : null,
+		].filter(Boolean).join("; ");
 	}
 
 	_getRuleLabel (key) {

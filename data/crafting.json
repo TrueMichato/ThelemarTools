@@ -91986,7 +91986,7 @@
 			"ruleCategory": "materials",
 			"entries": [
 				"Each positive point lowers the attack roll needed for a critical hit by 1; each negative point raises it by 1. A natural 20 still automatically hits.",
-				"Apply Critical only to weapons. Start from the weapon's current critical threshold, subtract the material's Critical value, and keep the final threshold between 2 and 20."
+				"Apply Critical to weapons and shield bashes. Start from the attack's current critical threshold, subtract the material's Critical value, and keep the final threshold between 2 and 20."
 			]
 		},
 		{
@@ -92107,7 +92107,7 @@
 			"ruleCategory": "materials",
 			"entries": [
 				"If nonzero, this is the base AC of armor made primarily from the material, before any allowed Dexterity modifier or shield. 0 leaves normal AC unchanged.",
-				"Protection applies only when the material forms the armor's protective body. It does not replace a shield's bonus or alter the normal Dexterity limit of the armor unless another material effect explicitly says so."
+				"Protection applies when the material forms the armor's protective body. It does not alter the normal Dexterity limit unless a material effect says otherwise. On a shield, Protection can add to the shield's usual AC bonus instead of replacing it."
 			]
 		},
 		{
@@ -94953,6 +94953,249 @@
 			]
 		},
 		{
+			"name": "Shield Materials",
+			"source": "TGTT",
+			"page": 0,
+			"ruleCategory": "materials",
+			"entries": [
+				"Rigid materials add AC by Protection. Flexible materials allow Bonus Action donning and doffing and Somatic components. Heavy materials can reduce Speed while carried.",
+				"Use the material that forms most of the shield's structure.",
+				{
+					"type": "list",
+					"items": [
+						"{@b Rigid.} Add 1 to the shield's usual AC bonus at Protection 18\u201320, or 2 at Protection 21 or higher. Lower Protection adds nothing.",
+						"{@b Flexible.} A flexible material never adds AC. You can don or doff the shield as a Bonus Action and perform Somatic components with the hand bearing it.",
+						"{@b Heavy.} A density of 15 or higher requires Strength 15; a density of 30 or higher requires Strength 17. If you do not meet the requirement, your Speed is reduced by 10 feet while you carry the shield. A variable or unknown density does not determine a Strength requirement.",
+						"{@b Shield bashes.} An improvised shield bash starts at {@damage 1d4} Bludgeoning damage. Apply the material's Damage, Critical, and Penetration to the bash, not to the shield's AC.",
+						"{@b Other rules.} Magic Capacity, Object AC, and independent material effects still apply. For example, Quiverium adds AC and absorbs damage."
+					]
+				},
+				"Materials not shown in the reference table add no shield AC, are not flexible, and have no shield Strength requirement.",
+				{
+					"type": "table",
+					"colLabels": [
+						"Material",
+						"Protection",
+						"Type",
+						"Extra Shield AC",
+						"Strength Required"
+					],
+					"colStyles": [
+						"col-4",
+						"col-2 text-center",
+						"col-2",
+						"col-2 text-center",
+						"col-2 text-center"
+					],
+					"rows": [
+						[
+							"{@itemMaterial Adamant|TGTT}",
+							"22",
+							"Rigid",
+							"+2",
+							"17"
+						],
+						[
+							"{@itemMaterial Adamantine|TGTT}",
+							"21",
+							"Rigid",
+							"+2",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Crown Gold|TGTT}",
+							"13",
+							"Rigid",
+							"\u2014",
+							"15"
+						],
+						[
+							"{@itemMaterial Darkeline|TGTT}",
+							"20",
+							"Rigid",
+							"+1",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Darkmetal|TGTT}",
+							"19",
+							"Rigid",
+							"+1",
+							"15"
+						],
+						[
+							"{@itemMaterial Dragon Bone|TGTT}",
+							"19",
+							"Rigid",
+							"+1",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Dragon Scales|TGTT}",
+							"18",
+							"Rigid",
+							"+1",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Dragonhide|TGTT}",
+							"18",
+							"Flexible",
+							"\u2014",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Galvorline|TGTT}",
+							"18",
+							"Flexible",
+							"\u2014",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Galvorn|TGTT}",
+							"17",
+							"Flexible",
+							"\u2014",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Ghostplate|TGTT}",
+							"17",
+							"Flexible",
+							"\u2014",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Gold|TGTT}",
+							"13",
+							"Rigid",
+							"\u2014",
+							"15"
+						],
+						[
+							"{@itemMaterial Heart Stone|TGTT}",
+							"25",
+							"Rigid",
+							"+2",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Hushmetal|TGTT}",
+							"21",
+							"Rigid",
+							"+2",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Mineralite|TGTT}",
+							"19",
+							"Rigid",
+							"+1",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Mithraline|TGTT}",
+							"19",
+							"Flexible",
+							"\u2014",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Mithril|TGTT}",
+							"18",
+							"Flexible",
+							"\u2014",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Nightgalvorn|TGTT}",
+							"17",
+							"Flexible",
+							"\u2014",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Paradox Metal|TGTT}",
+							"20",
+							"Rigid",
+							"+1",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Platinline|TGTT}",
+							"0",
+							"Rigid",
+							"\u2014",
+							"15"
+						],
+						[
+							"{@itemMaterial Platinum|TGTT}",
+							"0",
+							"Rigid",
+							"\u2014",
+							"15"
+						],
+						[
+							"{@itemMaterial Quiverium|TGTT}",
+							"20",
+							"Rigid",
+							"+1",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Quiverline|TGTT}",
+							"21",
+							"Rigid",
+							"+2",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Ravenmail|TGTT}",
+							"17",
+							"Flexible",
+							"\u2014",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Rootstone|TGTT}",
+							"18",
+							"Rigid",
+							"+1",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Staradamant|TGTT}",
+							"23",
+							"Rigid",
+							"+2",
+							"17"
+						],
+						[
+							"{@itemMaterial Stillmetal|TGTT}",
+							"21",
+							"Rigid",
+							"+2",
+							"15"
+						],
+						[
+							"{@itemMaterial Stormquiver|TGTT}",
+							"20",
+							"Rigid",
+							"+1",
+							"\u2014"
+						],
+						[
+							"{@itemMaterial Thirstmetal|TGTT}",
+							"19",
+							"Rigid",
+							"+1",
+							"\u2014"
+						]
+					]
+				}
+			]
+		},
+		{
 			"name": "Simple Recipe",
 			"source": "Arcadia11",
 			"page": 26,
@@ -95390,13 +95633,6 @@
 						"bludgeoning",
 						"piercing",
 						"slashing"
-					]
-				},
-				{
-					"type": "bonusAc",
-					"value": 2,
-					"appliesTo": [
-						"shield"
 					]
 				},
 				{
@@ -96597,13 +96833,6 @@
 					"value": -1
 				},
 				{
-					"type": "bonusAc",
-					"value": 1,
-					"appliesTo": [
-						"shield"
-					]
-				},
-				{
 					"type": "addProperty",
 					"properties": [
 						"H"
@@ -96984,13 +97213,6 @@
 			],
 			"effects": [
 				{
-					"type": "bonusAc",
-					"value": 1,
-					"appliesTo": [
-						"shield"
-					]
-				},
-				{
 					"type": "draconicResonanceSlot",
 					"count": 1
 				}
@@ -97050,6 +97272,7 @@
 			"source": "TGTT",
 			"page": 0,
 			"materialCategory": "organic",
+			"shieldFlexible": true,
 			"density": null,
 			"densityVaries": true,
 			"damage": 0,
@@ -97471,6 +97694,7 @@
 			"source": "TGTT",
 			"page": 0,
 			"materialCategory": "constructed",
+			"shieldFlexible": true,
 			"density": 5.7,
 			"damage": 0,
 			"protection": 18,
@@ -97551,6 +97775,7 @@
 			"source": "TGTT",
 			"page": 0,
 			"materialCategory": "metal",
+			"shieldFlexible": true,
 			"density": 7.2,
 			"damage": 0,
 			"protection": 17,
@@ -97625,6 +97850,7 @@
 			"source": "TGTT",
 			"page": 0,
 			"materialCategory": "constructed",
+			"shieldFlexible": true,
 			"density": 5.9,
 			"damage": 0,
 			"protection": 17,
@@ -97681,7 +97907,8 @@
 						"thunder"
 					],
 					"appliesTo": [
-						"armor"
+						"armor",
+						"shield"
 					]
 				},
 				{
@@ -97690,7 +97917,11 @@
 				},
 				{
 					"type": "note",
-					"text": "Ghostplate reduces the Bludgeoning and Thunder damage its wearer takes by 3 and stores the damage it prevents, up to 20 points. Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy as extra Thunder damage equal to the energy stored. Stored energy fades after 1 minute."
+					"text": "Store up to 20 points of damage prevented by Ghostplate. Once per turn on a melee hit, you can release the stored energy as extra Thunder damage. Stored energy fades after 1 minute.",
+					"appliesTo": [
+						"armor",
+						"shield"
+					]
 				}
 			],
 			"entries": [
@@ -98100,12 +98331,24 @@
 			],
 			"effects": [
 				{
-					"type": "note",
-					"text": "Hushmetal armor or a Hushmetal shield reduces the Bludgeoning and Thunder damage its wearer takes by 3 and stores the damage it prevents, up to 20 points. Stored energy fades after 1 minute."
+					"type": "damageReduction",
+					"value": 3,
+					"damageTypes": [
+						"bludgeoning",
+						"thunder"
+					],
+					"appliesTo": [
+						"armor",
+						"shield"
+					]
 				},
 				{
 					"type": "note",
-					"text": "Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy as extra Thunder damage equal to the energy stored. If they release 10 or more, one spell of 3rd level or lower affecting the target also ends."
+					"text": "Store up to 20 points of damage prevented by Hushmetal. Stored energy fades after 1 minute. Once per turn on a melee hit, you can release it as extra Thunder damage. If you release 10 or more, one spell of 3rd level or lower affecting the target also ends.",
+					"appliesTo": [
+						"armor",
+						"shield"
+					]
 				},
 				{
 					"type": "note",
@@ -98903,6 +99146,7 @@
 			"source": "TGTT",
 			"page": 0,
 			"materialCategory": "constructed",
+			"shieldFlexible": true,
 			"density": 1.59,
 			"damage": 0,
 			"protection": 19,
@@ -98974,6 +99218,7 @@
 			"source": "TGTT",
 			"page": 0,
 			"materialCategory": "metal",
+			"shieldFlexible": true,
 			"density": 0.17,
 			"damage": 0,
 			"protection": 18,
@@ -99187,6 +99432,7 @@
 			"source": "TGTT",
 			"page": 0,
 			"materialCategory": "constructed",
+			"shieldFlexible": true,
 			"density": null,
 			"densityVaries": true,
 			"damage": 0,
@@ -100064,6 +100310,7 @@
 			"source": "TGTT",
 			"page": 0,
 			"materialCategory": "constructed",
+			"shieldFlexible": true,
 			"density": 3.69,
 			"damage": 0,
 			"protection": 17,
@@ -100945,7 +101192,7 @@
 				},
 				{
 					"type": "note",
-					"text": "Staradamant is too heavy for armor worn by anything smaller than a giant. It is used for shields, gates, anvils, and vault doors. A Staradamant shield grants 1 more AC than an ordinary shield of its type."
+					"text": "Staradamant is too heavy for armor worn by anything smaller than a giant. It is used for shields, gates, anvils, and vault doors."
 				}
 			],
 			"entries": [
@@ -100955,7 +101202,7 @@
 					"type": "list",
 					"items": [
 						"Objects made of Staradamant are immune to nonmagical damage.",
-						"Staradamant is too heavy for armor worn by anything smaller than a giant. It is used for shields, gates, anvils, and vault doors. A Staradamant shield grants 1 more AC than an ordinary shield of its type."
+						"Staradamant is too heavy for armor worn by anything smaller than a giant. It is used for shields, gates, anvils, and vault doors. A Staradamant shield adds 2 AC to its usual bonus and requires Strength 17."
 					]
 				}
 			],

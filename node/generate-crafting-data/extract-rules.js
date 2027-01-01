@@ -1,3 +1,4 @@
+import {getShieldMaterialProfile} from "../../js/itembuilder/itembuilder-composition-rules.js";
 import {entriesToText} from "./crafting-utils.js";
 import {getCompleteCrafterMaterialEntries} from "./extract-complete-crafter.js";
 
@@ -70,6 +71,7 @@ const RULE_ALLOWLIST_BY_SOURCE = {
 		"Item Material Property: Penetration": "materials",
 		"Item Material Property: Magic Capacity": "materials",
 		"Item Material Property: Color": "materials",
+		"Shield Materials": "materials",
 	},
 };
 
@@ -88,6 +90,27 @@ function _getRuleEntries (rule) {
 	return MiscUtil.getWalker().walk(MiscUtil.copyFast(rule.entries), {
 		string: str => PARTS_BY_CREATURE_LINKS.get(str) ?? str,
 	});
+}
+
+function _getShieldMaterialTable (materials) {
+	const rows = [];
+	for (const material of materials || []) {
+		const profile = getShieldMaterialProfile(material);
+		if (!profile || !(profile.acBonus || profile.flexible || profile.strength)) continue;
+		rows.push([
+			`{@itemMaterial ${material.name}|${material.source}}`,
+			String(material.protection ?? "\u2014"),
+			profile.flexible ? "Flexible" : "Rigid",
+			profile.acBonus ? `+${profile.acBonus}` : "\u2014",
+			profile.strength ? `${profile.strength}` : "\u2014",
+		]);
+	}
+	return {
+		type: "table",
+		colLabels: ["Material", "Protection", "Type", "Extra Shield AC", "Strength Required"],
+		colStyles: ["col-4", "col-2 text-center", "col-2", "col-2 text-center", "col-2 text-center"],
+		rows: rows.sort(([a], [b]) => a.localeCompare(b)),
+	};
 }
 
 /**
@@ -110,7 +133,9 @@ export function extractCraftingRules (books) {
 				ruleCategory: allowlist?.[rule.name] || RULE_NAME_TO_CATEGORY[rule.name.toLowerCase()] || "crafting",
 				ruleType: rule.ruleType,
 				...(rule.otherSources ? {otherSources: rule.otherSources} : {}),
-				entries: _getRuleEntries(rule),
+				entries: key === "thelemar" && rule.name === "Shield Materials"
+					? [..._getRuleEntries(rule), _getShieldMaterialTable(bookData.itemMaterial)]
+					: _getRuleEntries(rule),
 			});
 		}
 

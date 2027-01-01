@@ -100,6 +100,39 @@ describe("post-attack roll offers at the real attack boundary", () => {
 
 	afterAll(() => { globalThis.e_ = elementFactory; });
 
+	it.each([
+		[2, false, false, "3 piercing damage. The attack still misses; no on-hit effects apply."],
+		[2, false, true, "No penetration against magical Armor Class."],
+		[2, false, null, null],
+		[2, true, true, "3 piercing damage. The attack still misses; no on-hit effects apply."],
+		[3, false, false, "beyond Penetration 2. No penetration."],
+	])("resolves shield Penetration with miss margin %i, magical override %s, and answer %s", async (margin, ignoresMagic, magicAnswer, expected) => {
+		const state = new CharacterSheetState();
+		state.setAbilityBase("str", 16);
+		const material = {name: "Bash Alloy", source: "HB", penetration: 2, effects: ignoresMagic ? [{type: "penetrationIgnoresMagicalAc"}] : []};
+		state.setItemMaterialCatalog([material]);
+		state.addItem({name: "Shield", source: "HB", type: "S|XPHB", ac: 2, material: {name: material.name, source: material.source}}, 1, true);
+		const attack = state.getShieldBashAttack();
+		const combat = makeCombat(state, attack);
+		const resultEl = globalThis.e_();
+		const rollFollowup = CharacterSheetModal.buildRollFollowup({label: attack.name, total: 13, naturalRoll: 10});
+		jest.spyOn(CharacterSheetModal, "pGetUserNumber").mockResolvedValue(margin);
+		const magic = jest.spyOn(CharacterSheetModal, "pGetUserBoolean").mockResolvedValue(magicAnswer);
+		const toast = jest.spyOn(JqueryUtil, "doToast").mockImplementation(() => {});
+
+		expect(combat._offerPenetratingBlow({resultEl, attack, rollFollowup})).toBe(true);
+		const [offer] = resultEl.children;
+		await offer.querySelector(".charsheet__penetration-btn")._handlers.click();
+		if (margin <= 2 && !ignoresMagic) expect(magic).toHaveBeenCalledWith(expect.objectContaining({rollFollowup}));
+		else expect(magic).not.toHaveBeenCalled();
+		if (expected) expect(toast).toHaveBeenCalledWith(expect.objectContaining({content: expect.stringContaining(expected)}));
+		else {
+			expect(toast).not.toHaveBeenCalled();
+			expect(offer.remove).not.toHaveBeenCalled();
+		}
+		expect(combat._postAttackOffer).toBeUndefined();
+	});
+
 	it("keeps the real Spectral Chains + Cruel natural-19 critical roll readable without opening optional choices", async () => {
 		const {state, attack} = makeChainsState();
 		const combat = makeCombat(state, attack);

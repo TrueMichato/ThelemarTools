@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import {jest} from "@jest/globals";
 import "../../js/parser.js";
 import "../../js/utils.js";
 import "../../js/utils-config.js";
@@ -22,6 +23,7 @@ const EXPECTED_RULE_NAMES = {
 	penetration: "Item Material Property: Penetration",
 	magicCapacity: "Item Material Property: Magic Capacity",
 	color: "Item Material Property: Color",
+	shield: "Shield Materials",
 };
 
 beforeAll(() => {
@@ -52,7 +54,7 @@ function getExpectedTarget (rule) {
 
 describe("TGTT item-material property rule references", () => {
 	it("maps every shared Parser rule to a real generated craftingRule entity", () => {
-		expect(Parser.ITEM_MATERIAL_RULES).toHaveLength(7);
+		expect(Parser.ITEM_MATERIAL_RULES.map(it => it.key)).toEqual(Object.keys(EXPECTED_RULE_NAMES));
 
 		for (const rule of Parser.ITEM_MATERIAL_RULES) {
 			const expected = getExpectedTarget(rule);
@@ -74,6 +76,22 @@ describe("TGTT item-material property rule references", () => {
 			const hoverHtml = Renderer.hover.getFnRenderCompact(expected.page)(entity);
 			expect(hoverHtml).toContain(expected.name);
 			expect(hoverHtml).toContain(rule.summary);
+		}
+	});
+
+	it("renders the shield reference's material links to real Crafting entities", async () => {
+		const rule = CRAFTING_DATA.craftingRule.find(it => it.name === EXPECTED_RULE_NAMES.shield && it.source === "TGTT");
+		const html = Renderer.hover.getFnRenderCompact(UrlUtil.PG_CRAFTING)(rule);
+		const target = {name: "Staradamant", source: "TGTT"};
+		const hash = UrlUtil.URL_TO_HASH_BUILDER.itemMaterial(target);
+		expect(html).toContain(`href="crafting.html#${hash}"`);
+		expect(html).toContain(`data-vet-hash="${hash}"`);
+		const loadCatalog = jest.spyOn(DataUtil.craftingMaterial, "loadJSON").mockResolvedValue(CRAFTING_DATA);
+		try {
+			const entity = await DataLoader.pCacheAndGet(UrlUtil.PG_CRAFTING, target.source, hash, {isRequired: true});
+			expect(entity).toMatchObject({...target, __prop: "itemMaterial"});
+		} finally {
+			loadCatalog.mockRestore();
 		}
 	});
 

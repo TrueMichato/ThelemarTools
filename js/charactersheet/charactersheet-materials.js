@@ -388,6 +388,7 @@ class CharacterSheetMaterials {
 	static isWeapon = MaterialRules.isWeapon;
 	static isArmor = MaterialRules.isArmor;
 	static isShield = MaterialRules.isShield;
+	static getShieldAcParts = MaterialRules.getShieldAcParts;
 
 	/** The `appliesTo` bucket an item falls into, for gating material effects. */
 	static getItemKind = MaterialRules.getItemKind;
@@ -519,6 +520,7 @@ class CharacterSheetMaterials {
 
 		for (const fx of material.effects) {
 			if (!CharacterSheetMaterials._effectApplies(fx, kind)) continue;
+			if (MaterialRules.isLegacyShieldProtectionEffect(material, fx)) continue;
 			// The affinity and instability descriptions always come through so the UI can show a
 			// dormant affinity and explain *why* it is dormant; only the mechanics are gated.
 			const isDescriptive = fx.type === "condensateAffinity" || fx.type === "condensateInstability";
@@ -723,6 +725,28 @@ class CharacterSheetMaterials {
 		return CharacterSheetMaterials.axisValue(material.penetration) || 0;
 	}
 
+	static getShieldProfile (item, material, opts = {}) {
+		if (!CharacterSheetMaterials.isShield(item) || !material) return null;
+		return MaterialRules.getShieldMaterialProfile(material, {
+			role: item.material?.role,
+			protection: opts.protection ?? material.protection,
+		});
+	}
+
+	static projectShieldBash (item, material, opts = {}) {
+		const degradation = opts.isSkipDegradation ? null : CharacterSheetMaterials.getDegradationStatus(item, material);
+		const {dmg1, critThreshold} = MaterialRules.projectMaterialAxes({weapon: true, dmg1: "1d4"}, {
+			damage: CharacterSheetMaterials.axisValue(material.damage) + (degradation?.damageStepDelta || 0),
+			critical: degradation?.zeroedAxes?.includes("critical") ? 0 : CharacterSheetMaterials.axisValue(material.critical),
+		}, CharacterSheetMaterials.stepDamageDie);
+		return {
+			damage: dmg1,
+			critThreshold,
+			penetration: CharacterSheetMaterials.axisValue(material.penetration) || 0,
+			penetrationIgnoresMagicalAc: CharacterSheetMaterials.getMaterialEffects(item, material).penetrationIgnoresMagicalAc,
+		};
+	}
+
 	// ==========================================
 	// Item projection
 	// ==========================================
@@ -743,14 +767,16 @@ class CharacterSheetMaterials {
 		const kind = CharacterSheetMaterials.getItemKind(item);
 		const fx = CharacterSheetMaterials.getMaterialEffects(item, mat);
 		const degradation = opts.isSkipDegradation ? null : CharacterSheetMaterials.getDegradationStatus(item, mat);
+		const protection = degradation?.zeroedAxes?.includes("protection") ? 0 : CharacterSheetMaterials.axisValue(mat.protection);
 
 		// --- Damage: signed steps along the progression ---
 		// A degraded edge subtracts further steps, so the two are summed before stepping —
 		// stepping twice would round through the ladder's off-ladder rungs differently.
 		const out = MaterialRules.projectMaterialAxes(item, {
 			damage: CharacterSheetMaterials.axisValue(mat.damage) + (degradation?.damageStepDelta || 0),
-			protection: degradation?.zeroedAxes?.includes("protection") ? 0 : CharacterSheetMaterials.axisValue(mat.protection),
+			protection,
 			critical: degradation?.zeroedAxes?.includes("critical") ? 0 : CharacterSheetMaterials.axisValue(mat.critical),
+			shieldAcBonus: CharacterSheetMaterials.getShieldProfile(item, mat, {protection})?.acBonus,
 		}, CharacterSheetMaterials.stepDamageDie);
 
 		// --- Penetration ---
@@ -1088,6 +1114,10 @@ class CharacterSheetMaterials {
 		if ((!kind || kind === "armor") && CharacterSheetMaterials.axisValue(material.protection)) {
 			bits.push({key: "protection", text: `Protection ${material.protection}`});
 		}
+		const shield = CharacterSheetMaterials.getShieldProfile(item, material);
+		if (shield?.acBonus) bits.push({key: "shield", text: `Shield AC +${shield.acBonus}`});
+		if (shield?.flexible) bits.push({key: "shield", text: "Flexible shield"});
+		if (shield?.strength) bits.push({key: "shield", text: `Shield STR ${shield.strength}`});
 		if (!kind || kind === "weapon") push("critical", "Critical", material.critical, {plus: true});
 		if (!item || CharacterSheetMaterials.isWeapon(item)) push("penetration", "Penetration", material.penetration, {plus: true});
 		if (material.magicCapacity != null) {
@@ -1511,6 +1541,12 @@ class CharacterSheetMaterials {
 		if (!mat) return [];
 		const fx = CharacterSheetMaterials.getMaterialEffects(item, mat);
 		const notes = [];
+		const shield = CharacterSheetMaterials.getShieldProfile(item, mat, {
+			protection: item._materialDegradation?.zeroedAxes?.includes("protection") ? 0 : mat.protection,
+		});
+		if (shield?.acBonus) notes.push({label: mat.name, description: `+${shield.acBonus} to this shield's normal AC bonus`, type: "passive"});
+		if (shield?.flexible) notes.push({label: mat.name, description: "Don or doff as a Bonus Action. The shield hand can perform Somatic components.", type: "passive"});
+		if (shield?.strength) notes.push({label: mat.name, description: `Strength ${shield.strength} required; Speed reduced by 10 ft. while carrying it if your Strength is lower.`, type: "passive"});
 		const unusedAuthored = {...fx.effectNotes};
 		const unusedQualifiers = {...fx.effectQualifiers};
 
@@ -1670,13 +1706,14 @@ class CharacterSheetMaterials {
 		const canReprice = !!price && !price.isPriceless && price.unit === "lb" && typeof price.gp === "number";
 		const canReweigh = typeof material.density === "number";
 
+		const shieldAc = kind === "shield" ? MaterialRules.getShieldAcParts(item, after) : null;
 		return {
 			name: material.name || "",
 			category: CharacterSheetMaterials.CATEGORY_LABELS[material.materialCategory] || material.materialCategory || "",
 			rarity: (Parser.ITEM_RARITIES || ["none", "common", "uncommon", "rare", "very rare", "legendary", "artifact"])
 				.indexOf(material.rarity || "none"),
 			damage: kind === "weapon" ? dieStepOf(after.dmg1) : null,
-			ac: kind === "armor" ? (after.ac ?? null) : kind === "shield" ? (after.acBonus ?? null) : null,
+			ac: shieldAc ? shieldAc.ac + shieldAc.materialBonus : kind === "armor" ? (after.ac ?? null) : null,
 			critical: kind === "weapon" ? axisMetric(material.critical) : null,
 			penetration: kind === "weapon" ? axisMetric(material.penetration) : null,
 			// Unlimited outranks every finite capacity and a suppressor sits below every
@@ -1751,7 +1788,13 @@ class CharacterSheetMaterials {
 		cmp("Damage Dice", base.dmg1, after.dmg1);
 		cmp("Damage Dice (versatile)", base.dmg2, after.dmg2);
 		cmp("Base AC", base.ac, after.ac);
-		cmp("Shield bonus", base.acBonus, after.acBonus, v => (v == null ? "\u2014" : `+${v}`));
+		if (CharacterSheetMaterials.isShield(base)) {
+			const shield = MaterialRules.getShieldAcParts(base, after);
+			cmp("Shield bonus", shield.ac, shield.ac + shield.materialBonus, v => `+${v}`);
+			const profile = CharacterSheetMaterials.getShieldProfile(base, material);
+			if (profile?.strength) cmp("Shield Str. requirement", null, profile.strength);
+			if (profile?.flexible) cmp("Don or doff", "Action", "Action or Bonus Action");
+		}
 		cmp("Crit threshold", base.critThreshold || 20, after.critThreshold || 20);
 		cmp("Penetration", base.penetration || 0, after.penetration || 0);
 		cmp("Weight", base.weight, after.weight, v => (v == null ? "\u2014" : `${v} lb.`));

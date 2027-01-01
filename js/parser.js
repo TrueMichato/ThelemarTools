@@ -2512,6 +2512,13 @@ Parser.ITEM_MATERIAL_RULES = [
 		reference: {name: "Item Material Property: Color", source: "TGTT"},
 		isSigned: false,
 	},
+	{
+		key: "shield",
+		full: "Shield Materials",
+		summary: "Rigid materials add AC by Protection. Flexible materials allow Bonus Action donning and doffing and Somatic components. Heavy materials can reduce Speed while carried.",
+		reference: {name: "Shield Materials", source: "TGTT"},
+		isSigned: false,
+	},
 ];
 
 Parser.ITEM_MATERIAL_RULE_BY_KEY = Object.fromEntries(Parser.ITEM_MATERIAL_RULES.map(it => [it.key, it]));

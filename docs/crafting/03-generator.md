@@ -165,7 +165,7 @@ and `A or B or C` alternative sets.
 ```
 craftingMaterial  1875
 craftingRecipe    456
-craftingRule      53
+craftingRule      54
 itemMaterial      128
 draconicResonance 18
 

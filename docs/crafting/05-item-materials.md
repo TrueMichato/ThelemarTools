@@ -171,14 +171,14 @@ npm run gen:crafting     # or `npm run gen`
 Expected counts in the run report:
 
 ```
-craftingMaterial 1875 / craftingRecipe 456 / craftingRule 53 / itemMaterial 128 / draconicResonance 18
+craftingMaterial 1875 / craftingRecipe 456 / craftingRule 54 / itemMaterial 128 / draconicResonance 18
 ```
 
-## The nine Thelemar reference rules
+## The Thelemar material reference rules
 
 Not every Thelemar rule belongs on the crafting hub, so `RULE_ALLOWLIST_BY_SOURCE.thelemar`
 in `node/generate-crafting-data/extract-rules.js` is the *only* gate between the brew's
-`variantrule` entries and the page. Nine are material references and are allowlisted into
+`variantrule` entries and the page. Ten are material references and are allowlisted into
 the `materials` category:
 
 | Rule | Contains |
@@ -188,6 +188,7 @@ the `materials` category:
 | **Item Material Property: Density** | Density units, category baselines, explicit multipliers, and *Varies*. |
 | **Item Material Property: Damage Dice** | Signed steps and the complete eleven-step Weapon Damage Progression. |
 | **Item Material Property: Protection** | Base armor AC and the boundary between material protection, Dexterity, and shields. |
+| **Shield Materials** | Rigid AC bonuses, flexible handling, density-based Strength, shield bashes, and a table generated from the `itemMaterial` catalog. Qualifying material entries link back to this rule. |
 | **Item Material Property: Critical** | Signed critical-threshold movement and its 2–20 bounds. |
 | **Item Material Property: Penetration** | Penetrating Blow resolution and the magical-AC exception. |
 | **Item Material Property: Magic Capacity** | Capacity, overload checks, infinity, and suppression. |

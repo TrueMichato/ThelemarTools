@@ -1,6 +1,6 @@
 import {CharacterSheetMaterials} from "../charactersheet/charactersheet-materials.js";
 import {getItemReference as _ref, packItemUid} from "./itembuilder-identity.js";
-import {formatDamageDie as _formatDamageDie, increaseDamageDie, parseDamageDie as _parseDamageDie, projectUpgradeStats} from "./itembuilder-composition-rules.js";
+import {formatDamageDie as _formatDamageDie, getLegacyShieldProtectionBonus, getShieldAcParts, increaseDamageDie, parseDamageDie as _parseDamageDie, projectUpgradeStats} from "./itembuilder-composition-rules.js";
 import {
 	getAggregatedUpgradeEffects,
 	getEligibleUpgrades,
@@ -10,6 +10,7 @@ import {
 
 const _VERSION = 1;
 const _GENERATED_ENTRY_PREFIX = "Item Builder:";
+const _SHIELD_PROTECTION_ENTRY = `${_GENERATED_ENTRY_PREFIX} Shield Protection`;
 const _DIE_ORDER = [4, 6, 8, 10, 12];
 const _ITEM_COLLECTION_PROPS = [
 	"entries",
@@ -327,6 +328,10 @@ export class ItemBuilderCore {
 		projected._compositionRaw = _copy(canonicalLean);
 		projected._composition = composition;
 		projected._compositionSearch = composition.search;
+		if (CharacterSheetMaterials.isShield(canonicalLean)) {
+			const {ac, materialBonus} = getShieldAcParts(canonicalLean, projected);
+			if (materialBonus) projected._compositionShieldAc = ac + materialBonus;
+		}
 		return projected;
 	}
 
@@ -586,6 +591,8 @@ export class ItemBuilderCore {
 		const upgrades = (out.appliedUpgrades || []).map(ref => _findByRef(catalogs.upgrades, ref) || ref).filter(Boolean);
 		const gemstoneRef = out.socketedGemstones?.[0];
 		const gemstone = gemstoneRef ? (_findByRef(catalogs.upgrades, gemstoneRef) || gemstoneRef) : null;
+		const shieldProtectionBonus = CharacterSheetMaterials.getShieldProfile(out, material)?.acBonus;
+		const hadShieldAcBonus = Object.hasOwn(out, "acBonus");
 
 		if (material) {
 			out = CharacterSheetMaterials.applyToItem(out, material, {isSkipDegradation: true});
@@ -631,6 +638,13 @@ export class ItemBuilderCore {
 
 		const authoredEntries = (out.entries || []).filter(entry => !(entry?.name || "").startsWith(_GENERATED_ENTRY_PREFIX));
 		out.entries = [...authoredEntries, ..._getGeneratedEntries({material, upgrades, gemstone, upgradeCatalog: catalogs.upgrades})];
+		if (shieldProtectionBonus) {
+			out.entries.push({
+				type: "entries",
+				name: _SHIELD_PROTECTION_ENTRY,
+				entries: [`+${shieldProtectionBonus} AC from Protection${hadShieldAcBonus ? "" : " (no separate base AC bonus)"}.`],
+			});
+		}
 		if (!out.entries.length) delete out.entries;
 		return out;
 	}
@@ -721,7 +735,7 @@ export class ItemBuilderCore {
 			}
 		}
 
-		const materialCritical = CharacterSheetMaterials.axisValue(material?.critical) || 0;
+		const materialCritical = itemKind === "weapon" ? CharacterSheetMaterials.axisValue(material?.critical) || 0 : 0;
 		if (materialCritical || upgradeEffects.critThresholdReduction) {
 			const observed = Number(original.critThreshold);
 			if (Number.isFinite(observed)) {
@@ -926,13 +940,14 @@ export class ItemBuilderCore {
 	}
 
 	static _getAuthoredItemFromMaterialized ({normalized, preset, legacyResolution, catalogs}) {
+		const previewBase = preset || {
+			type: normalized.materialized.item?.type,
+			weapon: normalized.materialized.item?.weapon,
+			armor: normalized.materialized.item?.armor,
+			shield: normalized.materialized.item?.shield,
+		};
 		const materialized = this.normalizeDraft({
-			item: preset || {
-				type: normalized.materialized.item?.type,
-				weapon: normalized.materialized.item?.weapon,
-				armor: normalized.materialized.item?.armor,
-				shield: normalized.materialized.item?.shield,
-			},
+			item: previewBase,
 			preset: normalized.preset,
 			material: normalized.materialized.material,
 			upgrades: normalized.materialized.upgrades,
@@ -942,25 +957,37 @@ export class ItemBuilderCore {
 		const original = normalized.materialized.item || {};
 		const authored = _copy(normalized.item);
 		const resetProps = new Set();
-
-		for (const prop of new Set([...Object.keys(preset || {}), ...Object.keys(projectedPreset)])) {
-			if (_isEqual(projectedPreset[prop], preset?.[prop])) continue;
-			if (!_isEqual(original[prop], projectedPreset[prop])) continue;
-			if (!_isEqual(authored[prop], original[prop])) continue;
-			if (preset?.[prop] === undefined) delete authored[prop];
-			else authored[prop] = _copy(preset[prop]);
-			resetProps.add(prop);
-		}
-
-		authored.entries = (authored.entries || []).filter(entry => !(entry?.name || "").startsWith(_GENERATED_ENTRY_PREFIX));
 		const oldMaterial = legacyResolution.material;
-		const oldUpgrades = legacyResolution.upgrades.filter(Boolean);
-		const oldUpgradeEffects = getAggregatedUpgradeEffects({appliedUpgrades: oldUpgrades}, {catalog: []});
 		const materialContext = {...original, material: normalized.materialized.material};
 		const oldMaterialEffects = oldMaterial
 			? CharacterSheetMaterials.getMaterialEffects(materialContext, oldMaterial)
 			: null;
 		const itemKind = CharacterSheetMaterials.getItemKind({...preset, ...original});
+		const shieldProtectionEntry = original.entries?.find(entry => entry?.name === _SHIELD_PROTECTION_ENTRY);
+		const [, stampedBonus, stampedAbsent] = /^\+([12]) AC from Protection( \(no separate base AC bonus\))?\.$/.exec(shieldProtectionEntry?.entries?.[0]) || [];
+		const oldMaterialAcBonus = (oldMaterialEffects?.bonusAc || 0)
+			+ (itemKind === "shield" ? Number(stampedBonus ?? getLegacyShieldProtectionBonus(oldMaterial)) : 0);
+
+		// Invert the historical stamped format, not today's Protection projection.
+		if (itemKind === "shield") {
+			if (oldMaterialAcBonus) projectedPreset.acBonus = (Number(preset?.acBonus) || 0) + oldMaterialAcBonus;
+			else if (preset?.acBonus != null) projectedPreset.acBonus = preset.acBonus;
+			else delete projectedPreset.acBonus;
+		}
+
+		for (const prop of new Set([...Object.keys(previewBase), ...Object.keys(projectedPreset)])) {
+			if (prop === "acBonus" && stampedBonus) continue;
+			if (_isEqual(projectedPreset[prop], materialized.item[prop])) continue;
+			if (!_isEqual(original[prop], projectedPreset[prop])) continue;
+			if (!_isEqual(authored[prop], original[prop])) continue;
+			if (previewBase[prop] === undefined) delete authored[prop];
+			else authored[prop] = _copy(previewBase[prop]);
+			resetProps.add(prop);
+		}
+
+		authored.entries = (authored.entries || []).filter(entry => !(entry?.name || "").startsWith(_GENERATED_ENTRY_PREFIX));
+		const oldUpgrades = legacyResolution.upgrades.filter(Boolean);
+		const oldUpgradeEffects = getAggregatedUpgradeEffects({appliedUpgrades: oldUpgrades}, {catalog: []});
 
 		const subtractNumeric = (prop, delta) => {
 			if (!delta || resetProps.has(prop) || !Object.hasOwn(authored, prop)) return;
@@ -972,7 +999,8 @@ export class ItemBuilderCore {
 		subtractNumeric("bonusWeaponDamage", (oldMaterialEffects?.bonusWeaponDamage || 0) + oldUpgradeEffects.bonusWeaponDamage);
 		subtractNumeric("bonusSpellAttack", oldUpgradeEffects.bonusSpellAttack);
 		subtractNumeric("bonusSpellSaveDc", oldUpgradeEffects.bonusSpellSaveDc);
-		subtractNumeric("acBonus", oldMaterialEffects?.bonusAc || 0);
+		subtractNumeric("acBonus", oldMaterialAcBonus);
+		if (stampedAbsent && authored.acBonus === 0) delete authored.acBonus;
 		subtractNumeric("dexterityMax", oldMaterialEffects?.armorDexCapDelta || 0);
 		if (
 			oldMaterialEffects?.armorStrengthRequirementDelta
@@ -981,7 +1009,7 @@ export class ItemBuilderCore {
 
 		if (!resetProps.has("critThreshold") && Object.hasOwn(authored, "critThreshold")) {
 			const value = Number(authored.critThreshold);
-			const materialCritical = CharacterSheetMaterials.axisValue(oldMaterial?.critical) || 0;
+			const materialCritical = itemKind === "weapon" ? CharacterSheetMaterials.axisValue(oldMaterial?.critical) || 0 : 0;
 			if (Number.isFinite(value)) authored.critThreshold = value + materialCritical + oldUpgradeEffects.critThresholdReduction;
 		}
 
