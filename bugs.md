@@ -458,6 +458,28 @@ artifacts; the combined full-repository gates are scheduled by the orchestrator.
 
 ## Closed Bugs
 
+### Round 75 - Alvar (Nahalud Illrigger 15) defenses, sword, items, and class audit
+
+- **Species vulnerability (S1, `4c72e1c12`):** structured race `vulnerable`
+  (Nahalud radiant) now reaches the shared defense breakdown, so the badge shows in
+  Combat/Overview and intake doubles radiant damage.
+- **Sword math and grip (S2, `eed097efd`):** Overview/Play quick rolls now share
+  Combat's damage expression (Superior upgrade step was missing). 2H is disabled
+  with a reason while a shield is equipped instead of appearing selected. A
+  corroborated legacy `Custom` True Name variant is recognised (5d6 seals, second
+  seal on confirmed natural 18–20). Lies matches the chosen base weapon type and
+  requires melee.
+- **Non-weapon magic items (S3, `800dd5087`):** Mind Shielding honours explicit
+  no-attunement, Moorchlyne Blue Cube +1 Int/Wis/Cha saves (madness opt-in), #518
+  timed +2 Cha (cap 22), Cape Dimension Door recharges at dawn, Prismatic Pendant
+  player-triggered reaction resistance, Hjartarydi's Belt Charmed/Frightened
+  opt-in advantage, Radiant Resistance potion only on consumption.
+- **Illrigger/Hellspeaker (S4, `7a7e62457`):** TGTT Invoke Hell regains one use on
+  short rest; Moloch's free boons are no longer offered as counted picks and
+  existing duplicates are flagged; Forked Tongue reports and offers missing
+  languages; duplicate Hellish Avenger 1d8 row removed; Soul's Doom tracked on
+  seals; Superior Interdict burns ignore resistance. No Illrigger E2E spec exists.
+
 ### Round 74 - Sheet parity, encounter rules, and creature editing
 
 - **Spell rarity (S1, `d2377bef1`):** exact trimmed, case-insensitive
