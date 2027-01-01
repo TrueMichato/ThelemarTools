@@ -3169,6 +3169,16 @@ explicit normalized `false` preserves materialized waivers such as the Ioun
 Blade's bond-borne waiver. Never let a carried
 effect activate unrelated equipped-only effects on the same item.
 
+Item-triggered ongoing effects use ordinary custom active states. A clock
+effect stores `metadata.itemEffectExpiresMinute` and expires when the
+shared game clock advances; do not also convert it to combat rounds.
+Prismatic Resistance instead uses the existing combat state countdown
+and manual dismissal when turns are tracked externally. The item's
+charge/action is committed only after the player declares the damage type
+and the current action and item are revalidated. Neither path writes
+directly to the cached item defense collection. Do not project unconsumed
+potion defenses as worn-item traits.
+
 The curated registry matches exact source-qualified item/variant identity.
 Warning's DMG initiative effect is carried; XDMG's is additionally conditional
 on the weapon being within reach. Its DMG `conditionImmunity:surprised` effect

@@ -3146,6 +3146,22 @@ export class CharacterSheetPlayMode {
 		return true;
 	}
 
+	_canUseGearConsumable (item) {
+		return item.consumable || item.type === "P" || item.type === "SC" || !!CharacterSheetState.getConsumedPotionResistance(item);
+	}
+
+	async _pUseGearConsumable (item, onUse) {
+		if (CharacterSheetState.getConsumedPotionResistance(item)) {
+			const used = await this._page._inventory?._useConsumable?.(item.id);
+			if (!used) return;
+		} else {
+			if (!this._state.consumeItem?.(item.id)) return;
+			this._logActivity("potion", `Used ${item.name}`);
+		}
+		onUse?.();
+		this._openDrawerByType("gear");
+	}
+
 	_renderItemRow (parent, item) {
 		const row = this._ce("div", "pm-item", parent);
 
@@ -3167,7 +3183,7 @@ export class CharacterSheetPlayMode {
 		const metaWrap = this._ce("span", "pm-item__meta", row);
 
 		// Attunement toggle (if item supports it)
-		if (item.reqAttune || item.attuned) {
+		if ((item.requiresAttunement ?? item.reqAttune) || item.attuned) {
 			const attuneBtn = this._ce("span", `pm-item__attune ${item.attuned ? "pm-item__attune--active" : ""}`, metaWrap);
 			this._setIcon(attuneBtn, "cantrip", {on: item.attuned});
 			attuneBtn.title = item.attuned ? "Unattune" : "Attune";
@@ -3268,14 +3284,12 @@ export class CharacterSheetPlayMode {
 		});
 
 		// Consumable use button (potions, scrolls)
-		if (item.consumable || item.type === "P" || item.type === "SC") {
+		if (this._canUseGearConsumable(item)) {
 			const useBtn = this._ce("button", "pm-item__use-btn", row);
 			useBtn.textContent = "Use";
 			useBtn.addEventListener("click", (e) => {
 				e.stopPropagation();
-				this._state.consumeItem?.(item.id);
-				this._logActivity("potion", `Used ${item.name}`);
-				this._openDrawerByType("gear");
+				this._pUseGearConsumable(item);
 			});
 		}
 
@@ -3305,8 +3319,8 @@ export class CharacterSheetPlayMode {
 				{label: item.name, icon: "inventory", disabled: true},
 				{separator: true},
 				{label: item.equipped ? "Unequip" : "Equip", icon: "shield", onClick: () => { this._state.setItemEquipped?.(item.id, !item.equipped); this._openDrawerByType("gear"); }},
-				...(item.reqAttune || item.attuned ? [{label: item.attuned ? "Unattune" : "Attune", icon: "cantrip", onClick: () => { if (this._toggleItemAttunement(item)) this._openDrawerByType("gear"); }}] : []),
-				...(item.consumable || item.type === "P" || item.type === "SC" ? [{label: "Use Item", icon: "potion", onClick: () => { this._state.consumeItem?.(item.id); this._logActivity("potion", `Used ${item.name}`); this._openDrawerByType("gear"); }}] : []),
+				...((item.requiresAttunement ?? item.reqAttune) || item.attuned ? [{label: item.attuned ? "Unattune" : "Attune", icon: "cantrip", onClick: () => { if (this._toggleItemAttunement(item)) this._openDrawerByType("gear"); }}] : []),
+				...(this._canUseGearConsumable(item) ? [{label: "Use Item", icon: "potion", onClick: () => this._pUseGearConsumable(item)}] : []),
 				{label: "Item Details", icon: "info", onClick: () => this._showItemInfoModal(item)},
 				{label: "Add Note", icon: "edit", onClick: () => this._showEntityNoteModal("item", item.id, item.name, () => this._openDrawerByType("gear"))},
 			]);
@@ -4890,7 +4904,7 @@ export class CharacterSheetPlayMode {
 		}
 
 		// Attunement note
-		if (item.reqAttune || item.attunement) {
+		if (item.requiresAttunement ?? (item.reqAttune || item.attunement)) {
 			const attuneNote = this._ce("div", "pm-modal__subtitle", panel);
 			attuneNote.replaceChildren(this._icon("spell"), document.createTextNode(` ${typeof item.reqAttune === "string" ? item.reqAttune : (item.attunement || "Requires attunement")}`));
 		}
@@ -4971,7 +4985,7 @@ export class CharacterSheetPlayMode {
 				this._openDrawerByType("gear");
 			});
 		}
-		if (item.reqAttune || item.attuned) {
+		if ((item.requiresAttunement ?? item.reqAttune) || item.attuned) {
 			const attuneToggle = this._ce("button", `pm-modal__btn ${item.attuned ? "pm-modal__btn--confirm" : "pm-modal__btn--cancel"}`, toggleRow);
 			this._setIconLabel(attuneToggle, "cantrip", item.attuned ? " Attuned" : " Unattuned");
 			attuneToggle.addEventListener("click", () => {
@@ -4990,15 +5004,10 @@ export class CharacterSheetPlayMode {
 
 		// Footer buttons
 		const btnRow = this._ce("div", "pm-modal__buttons pm-modal__buttons--wrap", panel);
-		if (item.consumable || item.type === "P" || item.type === "SC") {
+		if (this._canUseGearConsumable(item)) {
 			const useBtn = this._ce("button", "pm-modal__btn pm-modal__btn--confirm", btnRow);
 			item.type === "P" ? this._setIconLabel(useBtn, "potion", " Drink") : item.type === "SC" ? this._setIconLabel(useBtn, "notes", " Cast") : (useBtn.textContent = "Use");
-			useBtn.addEventListener("click", () => {
-				this._state.consumeItem?.(item.id);
-				this._logActivity("potion", `Used ${item.name}`);
-				overlay.remove();
-				this._openDrawerByType("gear");
-			});
+			useBtn.addEventListener("click", () => this._pUseGearConsumable(item, () => overlay.remove()));
 		}
 		const noteBtn = this._ce("button", "pm-modal__btn pm-modal__btn--cancel", btnRow);
 		this._setIconLabel(noteBtn, "edit", " Note");

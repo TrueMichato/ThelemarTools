@@ -1,5 +1,17 @@
 # Ioun Stones — Sheet Support and Effect-Implementation Audit
 
+The Moorchlyne **Blue Cube (#035)** gives +1 to Intelligence, Wisdom,
+and Charisma saving throws while bonded and orbiting. Select its madness
+advantage in the saving throw prompt only when the DM says the save
+concerns madness. The **Small Pink and Green Sphere (#518)** has a
+**Boost Charisma** power: use a Bonus Action and its daily charge to
+increase Charisma by 2, up to 22, for a rolled `2d6 × 10` game minutes.
+Advance elapsed game time from Item Powers; the effect is also dismissible.
+Declare dawn to restore the charge. These two Moorchlyne stones use
+intrinsic, slot-free bonds even with Thelemar rules disabled. The Thelemar
+toggle extends that policy to official stones; it does not create these
+two stones' intrinsic bonds. — Sheet Support and Effect-Implementation Audit
+
 Covers the `MECIounStones` homebrew (*Quann'Ra-Tioll Moorchlyne's Most Excellent
 Compilation of All the Realms Known Ioun Stones*): 600 numbered stones plus 82
 Super-Charged variants and 3 loose items — **685 items** in

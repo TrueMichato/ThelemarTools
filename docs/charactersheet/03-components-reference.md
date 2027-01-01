@@ -709,6 +709,32 @@ declaring unused time. Dawn is a separately confirmed event affecting every
 dawn-recharging item; do not declare the same dawn twice. The sheet does not
 track altitude or adjudicate the boots' 30-foot-per-round descent.
 
+**Cape of the Mountebank (XDMG).** Wear the cape and invoke **Dimension
+Door** from Item Powers. It is an XPHB Magic action, uses no spell slot, and
+returns at declared dawn, not on a long rest. The table handles teleport
+placement and the smoke left behind.
+
+**Prismatic protection and resistance potions.** Before recording eligible
+damage, open the equipped Pendant's **Prismatic Resistance** power and
+choose the triggering type: acid, cold, fire, lightning, or poison. It
+spends one charge and your Reaction, then applies resistance to that type,
+including to the triggering damage if you record the damage afterward.
+With the sheet tracking combat, it expires after the end of your next turn
+(two **Next Round** advances from activation). If the table tracks turns
+elsewhere, dismiss the effect at that boundary in Active Combat Effects.
+The Pendant restores its charges on a long rest, not at dawn or on a short
+rest. Resistance potions do not protect you while carried or equipped.
+Confirming **Use** on a recognized potion consumes one dose and tracks its
+resistance on the game clock (60 minutes for the Potion of Radiant Resistance).
+
+**Save bonuses and protections.** The +2 Ring of Protection requires
+both wearing and attunement for its +2 to AC and saves. Hjartarydi's Belt
+offers Charmed and Frightened advantage choices on saving throws, not
+standing advantage. Ring of Mind Shielding protections require wearing
+and any attunement specified by the owned item, including an explicit
+custom waiver. Telepathy with consent, making the ring imperceptible,
+and handling a soul in the ring are table rulings, not damage immunities.
+
 ### Key Methods
 
 ```javascript

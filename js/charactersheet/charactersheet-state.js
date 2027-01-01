@@ -4928,6 +4928,10 @@ class CharacterSheetState {
 	static _normalizeInventoryItemBonuses (item) {
 		if (!item || typeof item !== "object") return item;
 		item.requiresAttunement = item.requiresAttunement ?? item.reqAttune ?? false;
+		if (item.recharge == null && CharacterSheetState._isPrismaticPendant(item)) item.recharge = "restLong";
+		if (item.name === "Ioun Stone #035, Blue Cube" && item.source?.toLowerCase() === "meciounstones") {
+			for (const key of ["bonusSavingThrowInt", "bonusSavingThrowWis", "bonusSavingThrowCha"]) item[key] ||= 1;
+		}
 		for (const prop of [
 			"bonusAc",
 			"bonusSpellAttack",
@@ -14158,7 +14162,7 @@ class CharacterSheetState {
 		// their bonus is applied after the cap clamp — never limited by the normal ceiling.
 		// Read the active-state customEffects directly (not via getActiveStateEffects) because
 		// getAbilityScore is a hot path and must not recurse through the effect collector.
-		computed += this._getAbilityScoreBonusFromStatesRaw(ability);
+		computed += this._getAbilityScoreBonusFromStatesRaw(ability, computed);
 
 		// Ability-score damage (manual model). Applied LAST and floored at 0 — unlike the
 		// natural minimum of 3 an ability normally has, ability *damage* can reduce a score
@@ -14180,16 +14184,23 @@ class CharacterSheetState {
 	 * cheap and recursion-free for the getAbilityScore hot path. Only Order of the Mutant's
 	 * mutagen state currently emits these.
 	 * @param {string} ability
+	 * @param {number} currentScore
 	 * @returns {number}
 	 * @private
 	 */
-	_getAbilityScoreBonusFromStatesRaw (ability) {
+	_getAbilityScoreBonusFromStatesRaw (ability, currentScore) {
 		let bonus = 0;
+		const capped = [];
 		for (const state of this._data.activeStates || []) {
 			if (!state.active) continue;
 			for (const e of state.customEffects || []) {
-				if (e.type === "abilityScoreBonus" && e.ability === ability) bonus += Number(e.value) || 0;
+				if (e.type !== "abilityScoreBonus" || e.ability !== ability) continue;
+				if (Number.isFinite(e.maximum)) capped.push(e);
+				else bonus += Number(e.value) || 0;
 			}
+		}
+		for (const effect of capped.sort((a, b) => a.maximum - b.maximum)) {
+			bonus += Math.max(0, Math.min(Number(effect.value) || 0, effect.maximum - currentScore - bonus));
 		}
 		return bonus;
 	}
@@ -40899,6 +40910,12 @@ class CharacterSheetState {
 				newMinute,
 			});
 			const itemPowers = this._advanceItemPowerTime();
+			for (const state of [...this._data.activeStates]) {
+				const expires = state.metadata?.itemEffectExpiresMinute;
+				if (state.active && Number.isSafeInteger(expires) && expires <= newMinute) {
+					this._deactivateStateInstance(state, {reason: "duration"});
+				}
+			}
 			return {
 				ok: true,
 				code: "game-time-advanced",
@@ -44453,6 +44470,54 @@ class CharacterSheetState {
 			.replace(/^-+|-+$/g, "");
 	}
 
+	static _isPrismaticPendant (item) {
+		return item?.name === "Pendant of Prismatic Protection" && item.source?.toLowerCase() === "monstersofdrakkenheim";
+	}
+
+	static isPotionItem (item) {
+		return ["p", "potion"].includes(String(item?.typeCode || item?.type || "").split("|")[0].toLowerCase());
+	}
+
+	static getConsumedPotionResistance (item) {
+		if (!CharacterSheetState.isPotionItem(item)) return null;
+		const text = CharacterSheetState._getItemEntryText(item.entries, {skipTables: true});
+		const match = text.match(/\bwhen you drink (?:this|the) potion,\s*you (?:have|gain) resistance to ([a-z]+) damage for (\d+) (minute|hour)s?\./i);
+		const source = String(item.source || "").toUpperCase();
+		const referenced = ["DMG", "XDMG"].includes(source)
+			&& Array.isArray(item.entries) && item.entries.includes(`{#itemEntry Potion of Resistance|${source}}`);
+		const damageType = String(match?.[1] || (referenced && item.resist?.length === 1 ? item.resist[0] : "")).toLowerCase();
+		const minutes = match ? Number(match[2]) * (match[3].toLowerCase() === "hour" ? 60 : 1) : 60;
+		if (!Object.values(Parser.DMGTYPE_JSON_TO_FULL).some(type => type.toLowerCase() === damageType)
+			|| !Number.isSafeInteger(minutes) || minutes <= 0) return null;
+		return {damageType, minutes};
+	}
+
+	_applyItemActivationEffect ({name, sourceKey, effect, minutes = null, rounds = null}) {
+		const duration = minutes != null ? `${minutes} minutes` : "Until the end of your next turn";
+		const id = this.activateState("custom", {
+			name,
+			sourceFeatureId: `item-effect:${sourceKey}`,
+			customEffects: [effect],
+			duration,
+			metadata: minutes != null ? {itemEffectExpiresMinute: this.getGameTimeMinutes() + minutes} : null,
+		});
+		const state = this._data.activeStates.find(it => it.id === id);
+		if (!state) return;
+		if (rounds != null) {
+			state.roundsRemaining = rounds;
+			state.durationTracking = {preserveRoundsAcrossCombat: true};
+		} else {
+			// Elapsed time uses the game clock, not a second independent round counter.
+			state.roundsRemaining = null;
+		}
+	}
+
+	_getTimedItemEffectRemaining (itemId) {
+		const active = this._data.activeStates.find(state => state.active && state.sourceFeatureId === `item-effect:${itemId}`);
+		const expires = active?.metadata?.itemEffectExpiresMinute;
+		return Number.isSafeInteger(expires) ? Math.max(0, expires - this.getGameTimeMinutes()) : null;
+	}
+
 	static _getItemRawEntryText (entry) {
 		if (entry == null) return "";
 		if (typeof entry === "string") return entry;
@@ -44566,6 +44631,7 @@ class CharacterSheetState {
 	});
 
 	static ITEM_MECHANIC_TEMPLATES = Object.freeze({
+		typedModifier: ({type, value, name, conditional}) => ({type, value, name, conditional}),
 		senseBonus: ({sense, value, name}) => ({
 			type: `senseBonus:${sense}`,
 			value,
@@ -44704,6 +44770,55 @@ class CharacterSheetState {
 				isReferenceOnly: false,
 				replacesPowerIds: ["reference:pearl-of-power:other", "reference:pearl-of-power:action"],
 				description: "While the attuned pearl is on your person, take a Magic action to recover one expended spell slot of level 3 or lower. Once until the next dawn.",
+			}],
+		},
+		{
+			names: ["Cape of the Mountebank"],
+			sources: ["XDMG"],
+			powers: [{
+				id: "spell:dimension-door:xphb:daily",
+				name: "Dimension Door",
+				kind: "spell",
+				actionType: "action",
+				actionLabel: "Magic action",
+				spellName: "Dimension Door",
+				spellSource: "XPHB",
+				usesMax: 1,
+				usesKey: "daily:1",
+				usageType: "dawn",
+				description: "Cast Dimension Door while wearing the cape, once until dawn. Resolve the smoke at the space you left with the DM.",
+			}],
+		},
+		{
+			names: ["Ioun Stone #035, Blue Cube"],
+			sources: ["MECIounStones"],
+			effects: [{template: "typedModifier", type: "save:advantage:madness", value: 1, name: "Blue Cube", conditional: "against madness"}],
+		},
+		{
+			names: ["Ioun Stone #518, Small Pink and Green Sphere"],
+			sources: ["MECIounStones"],
+			powers: [{
+				id: "boost:ioun-stone-518",
+				name: "Boost Charisma",
+				actionType: "bonus",
+				chargesCost: 1,
+				rechargeOnRest: false,
+				timedAbilityBoost: {ability: "cha", value: 2, maximum: 22, diceCount: 2, diceSides: 6, minutesPerPip: 10},
+				replacesPowerIds: ["ability:stone-effect", "reference:ioun-stone-518-small-pink-and-green-sphere:bonus"],
+				description: "Spend a Bonus Action and the stone's daily charge to increase Charisma by 2 (maximum 22) for 2d6 × 10 minutes.",
+			}],
+		},
+		{
+			names: ["Pendant of Prismatic Protection"],
+			sources: ["MonstersOfDrakkenheim"],
+			powers: [{
+				id: "resistance:prismatic-pendant",
+				name: "Prismatic Resistance",
+				actionType: "reaction",
+				chargesCost: 1,
+				reactionResistance: ["acid", "cold", "fire", "lightning", "poison"],
+				replacesPowerIds: ["reference:pendant-of-prismatic-protection:reaction"],
+				description: "Before applying the triggering damage, declare its type. Spend one charge and your Reaction to resist that type through the end of your next turn.",
 			}],
 		},
 		{
@@ -45684,6 +45799,13 @@ class CharacterSheetState {
 		}
 		const text = CharacterSheetState._getItemEntryText(item?.entries);
 		for (const sentence of CharacterSheetState._getPassiveClauses(text).split(/(?<=[.;])\s+/)) {
+			const conditionList = sentence.match(/^(?:while (?:you (?:are )?)?(?:wearing|wear|holding|hold|wielding|wield|(?:have|keep) the \w+ equipped)\b[^,;]*,\s*)you (?:have|gain) advantage on saving throws against (?:the )?((?:charmed|frightened)(?:\s+(?:and|or)\s+(?:charmed|frightened))?) conditions?\b(?: while (?:you (?:are )?)?(?:wearing|wear|holding|hold|wielding|wield) [^.;]+)?[.;]?$/i);
+			if (conditionList) {
+				for (const condition of conditionList[1].toLowerCase().match(/\b(?:charmed|frightened)\b/g) || []) {
+					const type = `save:advantage:${condition}`;
+					if (!hasType(type)) effects.push({type, value: 1, name: item.name, conditional: `against ${condition}`});
+				}
+			}
 			for (const match of sentence.matchAll(/\b(?:you have|you gain|grants you)\s+(advantage|disadvantage)\s+on\s+(?:your\s+)?initiative(?:\s+rolls?)?\b/gi)) {
 				const gates = [...sentence.matchAll(/\b(?:if|unless|when|while|until)\b.*?(?=\b(?:if|unless|when|while|until)\b|[.,;]|$)/gi)];
 				if (gates.some(gate => !CharacterSheetState._RE_ITEM_BASELINE_CONDITION.test(gate[0].trim()))) continue;
@@ -45867,7 +45989,8 @@ class CharacterSheetState {
 				const requiresEquipped = power.requiresEquipped !== false;
 				const isActive = (!requiresEquipped || !!item.equipped) && (!item.requiresAttunement || !!item.attuned);
 				const timing = power.timeBank || power.durationMinutes ? this._getItemPowerTiming(item, power) : null;
-				const isPowerActive = timing ? timing.isActive : !!item.itemPowerStates?.[power.id]?.active;
+				const effectMinutes = power.timedAbilityBoost ? this._getTimedItemEffectRemaining(item.id) : null;
+				const isPowerActive = timing ? timing.isActive : effectMinutes > 0 || !!item.itemPowerStates?.[power.id]?.active;
 				const isTogglingOff = !!power.isToggle && isPowerActive;
 				if (activeOnly && !isActive) continue;
 				const chargesCurrent = item.chargesCurrent ?? item.charges ?? 0;
@@ -45876,13 +45999,15 @@ class CharacterSheetState {
 					: null;
 				const resource = power.resourceName ? this.getResource(power.resourceName) : null;
 				const recoveryOptions = power.slotRecovery ? this._getItemSlotRecoveryOptions(power) : null;
-				const reactionUnavailableReason = power.forcedMovementReduction
+				const reactionUnavailableReason = power.forcedMovementReduction || power.reactionResistance
 					? this.isIncapacitated()
 						? "You cannot take a Reaction while incapacitated."
 						: !this.isActionTypeAvailable("reaction", {trackOnlyInCombat: true})
 							? "Your Reaction has already been used this turn."
 							: null
-					: null;
+					: power.timedAbilityBoost && (this.isIncapacitated() || !this.isActionTypeAvailable("bonus", {trackOnlyInCombat: true}))
+						? "You cannot take a Bonus Action now."
+						: null;
 				const unavailableReason = power.isReferenceOnly
 					? "Rules reference only; resolve this effect manually."
 					: requiresEquipped && !item.equipped
@@ -45917,6 +46042,7 @@ class CharacterSheetState {
 					resourceMax: resource?.max ?? null,
 					isActive: isPowerActive,
 					...(timing ? {minutesRemaining: timing.minutesRemaining, flightMinutesRemaining: timing.flightMinutesRemaining} : {}),
+					...(effectMinutes != null ? {minutesRemaining: effectMinutes} : {}),
 					...(recoveryOptions ? {recoveryOptions} : {}),
 					recharge: item.recharge || null,
 					isAvailable: !unavailableReason,
@@ -46182,7 +46308,7 @@ class CharacterSheetState {
 	 * Atomically validate and consume an item power's resource.
 	 * Spell/result resolution remains with the calling UI, but charge mutation has one owner.
 	 */
-	invokeItemPower (itemId, powerId, {confirmed = false, chargesCost = null, efaArmorer = null, slotRecovery = null, forcedMovement = null} = {}) {
+	invokeItemPower (itemId, powerId, {confirmed = false, chargesCost = null, efaArmorer = null, slotRecovery = null, forcedMovement = null, damageType = null} = {}) {
 		const power = this.getItemPower(itemId, powerId);
 		if (!power) return {ok: false, reason: "Item power not found."};
 		if (!power.isAvailable) return {ok: false, reason: power.unavailableReason};
@@ -46232,6 +46358,9 @@ class CharacterSheetState {
 				return {ok: false, reason: "Choose an eligible expended spell slot and confirm the pearl is on your person."};
 			}
 		}
+		if (power.reactionResistance && !power.reactionResistance.includes(damageType)) {
+			return {ok: false, reason: "Choose the eligible damage type that triggered your Reaction."};
+		}
 		const selectedChargesCost = isDeactivating ? 0 : chargesCost == null ? power.chargesCost : Number(chargesCost);
 		if (!isDeactivating && chargesCost != null && (!Number.isInteger(selectedChargesCost) || selectedChargesCost < (power.chargesCost || 0))) {
 			return {ok: false, reason: `Choose at least ${power.chargesCost || 0} charges for ${power.name}.`};
@@ -46248,8 +46377,9 @@ class CharacterSheetState {
 		if (!isDeactivating && power.resourceName && !this.useResourceCharge(power.resourceName, power.resourceCost ?? 1)) {
 			return {ok: false, reason: `Not enough ${power.resourceName} for ${power.name}.`};
 		}
-		if (movementResult && !this.consumeActionType("reaction", {trackOnlyInCombat: true})) {
-			return {ok: false, reason: "Your Reaction has already been used this turn."};
+		const activationAction = movementResult || power.reactionResistance ? "reaction" : power.timedAbilityBoost ? "bonus" : null;
+		if (activationAction && !this.consumeActionType(activationAction, {trackOnlyInCombat: true})) {
+			return {ok: false, reason: "The required action is no longer available."};
 		}
 		if (recoveredSlot) {
 			const {recoveredPool, recoveredLevel} = recoveredSlot;
@@ -46285,6 +46415,28 @@ class CharacterSheetState {
 			entry.item.itemPowerStates ||= {};
 			entry.item.itemPowerStates[power.id] = {active: !isDeactivating};
 		}
+		let activationMessage = null;
+		if (power.reactionResistance) {
+			this._applyItemActivationEffect({
+				name: `${power.itemName}: ${damageType} resistance`,
+				sourceKey: `${itemId}:${damageType}`,
+				effect: {type: "resistance", target: `damage:${damageType}`},
+				rounds: 2,
+			});
+			activationMessage = `Resist ${damageType} damage through the end of your next turn.`;
+		}
+		if (power.timedAbilityBoost) {
+			const {ability, value, maximum, diceCount, diceSides, minutesPerPip} = power.timedAbilityBoost;
+			const rolls = Array.from({length: diceCount}, () => Math.floor(Math.random() * diceSides) + 1);
+			const minutes = rolls.reduce((sum, roll) => sum + roll, 0) * minutesPerPip;
+			this._applyItemActivationEffect({
+				name: `${power.itemName}: ${power.name}`,
+				sourceKey: itemId,
+				effect: {type: "abilityScoreBonus", ability, value, maximum},
+				minutes,
+			});
+			activationMessage = `${power.name} by ${value} (maximum ${maximum}) for ${minutes} minutes (rolled ${rolls.join(" + ")}).`;
+		}
 		const result = {
 			ok: true,
 			power,
@@ -46294,6 +46446,7 @@ class CharacterSheetState {
 			resourceCurrent: power.resourceName ? this.getResource(power.resourceName)?.current ?? null : null,
 			chargesCost: selectedChargesCost,
 			isActive: power.isToggle || power.durationMinutes ? !isDeactivating : power.isActive,
+			...(activationMessage ? {message: activationMessage, actionConsumed: this.isInCombat()} : {}),
 			...(recoveredSlot ? {
 				recoveredSlot,
 				message: `Recovered one level ${recoveredSlot.recoveredLevel} ${recoveredSlot.recoveredPool === "pact" ? "Pact " : ""}spell slot${recoveredSlot.level > recoveredSlot.recoveredLevel ? ` from an expended level ${recoveredSlot.level} slot` : ""}.`,
@@ -47359,11 +47512,13 @@ class CharacterSheetState {
 
 		// Ring of Mind Shielding
 		if (name.includes("ring of mind shielding")) {
+			const text = CharacterSheetState._getItemEntryText(item.entries, {skipTables: true});
 			return {
 				telepathyImmune: true,
 				thoughtReadingImmune: true,
 				lieDetectionImmune: true,
 				alignmentDetectionImmune: true,
+				creatureTypeDetectionImmune: /\b(?:know|determine) your creature type\b/i.test(text),
 				soulTrapped: true,
 			};
 		}
@@ -50170,12 +50325,14 @@ class CharacterSheetState {
 			thoughtReadingImmune: {active: false, sources: []},
 			lieDetectionImmune: {active: false, sources: []},
 			alignmentDetectionImmune: {active: false, sources: []},
+			creatureTypeDetectionImmune: {active: false, sources: []},
 			soulTrapped: {active: false, itemId: null},
 		};
 
 		for (const item of this._data.inventory) {
-			const mental = item.item?.mentalProtection;
-			if (!mental || !item.equipped) continue;
+			if (!this._isItemEffectsActive(item)) continue;
+			const stored = item.item?.mentalProtection;
+			const mental = {...this._detectMentalProtection(item.item), ...stored};
 
 			if (mental.telepathyImmune) {
 				protections.telepathyImmune.active = true;
@@ -50192,6 +50349,10 @@ class CharacterSheetState {
 			if (mental.alignmentDetectionImmune) {
 				protections.alignmentDetectionImmune.active = true;
 				protections.alignmentDetectionImmune.sources.push(item.item.name);
+			}
+			if (mental.creatureTypeDetectionImmune) {
+				protections.creatureTypeDetectionImmune.active = true;
+				protections.creatureTypeDetectionImmune.sources.push(item.item.name);
 			}
 			if (mental.soulTrapped) {
 				protections.soulTrapped.active = true;
@@ -50218,7 +50379,7 @@ class CharacterSheetState {
 	 */
 	getSoulTrappingItems () {
 		return this._data.inventory.filter(i =>
-			i.item?.mentalProtection?.soulTrapped && i.equipped,
+			this._isItemEffectsActive(i) && (i.item?.mentalProtection ?? this._detectMentalProtection(i.item))?.soulTrapped,
 		);
 	}
 
@@ -82399,7 +82560,7 @@ class CharacterSheetState {
 		for (const state of this._data.activeStates) {
 			if (state.active && state.activatedAtRound == null) {
 				state.activatedAtRound = 1;
-				if (state.roundsRemaining == null && state.duration) {
+				if (state.roundsRemaining == null && state.duration && state.metadata?.itemEffectExpiresMinute == null) {
 					state.roundsRemaining = CharacterSheetState.parseDurationToRounds(state.duration);
 				}
 			}
