@@ -368,10 +368,15 @@ class _RenderItemMaterialImpl extends RenderPageImplBase {
 	}
 
 	_getColorHtml (ent) {
-		const color = ent.color?.css;
-		if (!color) return null;
-		if (!/^#[0-9a-f]{6}$/i.test(color)) return `${color}`.qq();
-		return `<span class="crafting__material-color"><span class="crafting__material-color-swatch" style="--crafting-material-color: ${color}" aria-hidden="true"></span><span>${color}</span></span>`;
+		const color = Renderer.crafting.getItemMaterialColorCss(ent);
+		if (!color) return ent.color?.css ? `${ent.color.css}`.qq() : null;
+		// 105 of the materials are gradients. Printing their CSS string told a reader nothing
+		// about how the metal looks, so every colour now renders as a swatch; a gradient's
+		// label lists its stops rather than repeating the CSS.
+		const stops = color.match(/#[0-9a-f]{3,8}/gi) || [];
+		const label = color.includes("gradient") ? stops.join(" \u2192 ") : color;
+		const swatch = Renderer.crafting.getItemMaterialSwatchHtml(ent, {className: "crafting__material-color-swatch"});
+		return `<span class="crafting__material-color">${swatch}<span class="ve-muted">${label}</span></span>`;
 	}
 
 	_getObjectAcHtml (ent) {

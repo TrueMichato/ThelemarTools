@@ -166,7 +166,7 @@ sweep is a place for claims to hide.**
 not that nobody got to it. Only seven types hold it, and the guard test caps that number — pushing
 past the cap fails CI and forces the question to be argued rather than assumed.
 
-#### `projection`  (15)
+#### `projection`  (16)
 
 | Effect type | What actually happens |
 |---|---|
@@ -185,6 +185,7 @@ past the cap fails CI and forces the question to be argued rather than assumed.
 | `rangeMultiplier` | Multiplies weapon range. |
 | `thrownRangeDelta` | Adjusts thrown range. |
 | `penetrationIgnoresMagicalAc` | Penetration applies against magical AC. |
+| `armorNoProficiencyRequired` | The projected armour carries `grantsProficiency` and its tier, so `hasArmorProficiency()` waives the non-proficiency penalties for that tier only (Galvorline). |
 
 #### `modifier`  (10)
 
@@ -220,13 +221,14 @@ past the cap fails CI and forces the question to be argued rather than assumed.
 This category exists because the `modifier` sweep is structurally blind to it. See
 [Cloudpearl](#cloudpearl-a-condensate-that-graduated) below.
 
-#### `power`  (3)
+#### `power`  (4)
 
 | Effect type | What actually happens |
 |---|---|
-| `grantsAction` | Becomes an item power in the Actions hub; activatable when the author declared an `actionType`, reference-only otherwise. A `requiresProperty` gate removes it entirely. |
+| `grantsAction` | Becomes an item power in the Actions hub; activatable when the author declared an `actionType` or a `uses` limit, reference-only otherwise. `uses` + `recharge` (`"long"` or `"day"`) make it a spendable power restored by the matching rest. A `requiresProperty` gate removes it entirely. |
 | `condensateAffinity` | Becomes an item power; reference-only when it is a table call. A material may pair it with a mechanical effect — Cloudpearl carries both, so the prose still renders *and* the number is applied. |
 | `condensateInstability` | Offered on its trigger, never auto-applied. |
+| `energyStore` | The item keeps the damage its own `damageReduction` prevented and releases it on a melee hit. See [Stored energy](#stored-energy). |
 
 #### `reference`  (5)
 
@@ -262,8 +264,58 @@ An equipped material shield exposes an improvised **Shield Bash** in Attacks. It
 proficient with improvised weapons. Damage, Critical, and Penetration affect the bash
 alone. Penetration needs the DM's miss margin and confirmation about magical AC; it can
 deal piercing damage without making the attack a hit. Typed incoming damage uses an
-equipped shield's authored absorption where applicable; storing, expiring, and spending
-the prevented damage remains manual.
+equipped shield's authored absorption where applicable. A Quiverium-family item stores what
+it prevented; see [Stored energy](#stored-energy).
+
+### Stored energy
+
+Quiverium, Ghostplate, Hushmetal and Stormquiver (cap 20) and Quiverline (cap 30) carry an
+`energyStore` effect: `{max, releaseDamageTypes, durationMinutes, rider?}`.
+
+- **Filling.** `applyDamageDefenses()` reports `prevented: [{name, itemId, amount}]` — the
+  reduction actually applied, allocated per source in order. `takeDamage()` passes it to
+  `_storeMaterialEnergy()`, so an item stores only what *its own* reduction stopped, capped
+  at `max`. A blow another item already absorbed stores nothing.
+- **Fading.** In combat the store fades 10 rounds after its most recent absorption; out of
+  combat it fades after `durationMinutes` of game time (rests advance game time, so they
+  clear it). Expiry is lazy — read on access, never by a timer.
+- **Releasing.** `releaseMaterialEnergy(itemId, {damageType})` empties the store, once per
+  combat round (the sheet's stand-in for "once per turn"). Stormquiver offers Lightning or
+  Thunder and requires the choice. Hushmetal's rider text is added when 10 or more is released.
+  The release is reported, not added to the damage roll automatically.
+- **Surfaces.** Each store appears as a "*Material* Stored Energy" power (`mat:energy`,
+  "X/Y stored", **Release**) in Item Powers and the Actions hub. After a melee hit, the attack
+  flow offers the release too. HP undo restores the stores with the rest of the snapshot.
+
+### Material uses
+
+A `grantsAction` with `uses` (Palladline Absorption, Speculum Reflection, Aureline
+Amplification, Thirstmetal Drink, Mineralite Mending) is spent through `invokeItemPower` and
+kept in the inventory row's `itemPowerUses[id]`. `restoreItemPowerUses("long")` restores `long`
+and `day` powers; `"dawn"` restores `day` only.
+
+### Hovers and swatches
+
+`Renderer.crafting.getItemMaterialSwatchHtml()` draws a material's `color.css` (hex or
+gradient, whitelisted by `getItemMaterialColorCss()`, so no other CSS reaches the style
+attribute) with inline styles, because hovers render on pages without the Crafting stylesheet.
+`getCompactRenderedString()` renders item materials as swatch, density, applies-to, axes and
+rules. On the sheet, `CharacterSheetMaterials.getMaterialHoverHtml()` links material names to
+that hover: the inventory badge, the item's material details, and the picker's applied
+material and "Full entry" link. Each picker row also shows a swatch and a two-line plain-text
+preview of the description inside its button, and an ⓘ hover onto the full entry beside it.
+The ⓘ sits beside the button rather than on the name so the name stays the row's tap target;
+the list's click handler ignores `[data-vet-page]`, so hovering or tapping it never expands the
+row.
+
+### Rules still left to the table
+
+Target-side riders (Bane Iron, Gravesilver, Rimesilver, Leadheart, Flaymetal), Cast Iron and
+Speculum breaking, automatic success against extreme cold (Emberdark, Hihi'irokane,
+Starscarlet), Shadow Bronze's dim-light Stealth, Argentline's extra die, Platinline's dispel,
+Mythmetal, Layered Steel, Collapsium exhaustion and Wyrmcased Steel's object AC remain authored
+notes. Instability on a natural 1 fires only for the attacking weapon, so it never triggers
+from armour or a shield.
 
 ### Authored effect notes
 
@@ -297,7 +349,7 @@ brew and fails any whose note names an action economy without declaring a matchi
 The implication runs one way only. Every power authored with an `action` or `reaction` cost
 describes only its **trigger** ("When an attack hits you…"), never the cost — their economy
 exists solely as structured data, and requiring the prose to repeat it would be wrong. The
-suite therefore pins *which* economies currently appear in prose (`bonus`, once) rather than
+suite therefore pins *which* economies currently appear in prose (`bonus` and `action`) rather than
 demanding that all of them do, so the asymmetry stays a recorded fact instead of an
 unexamined one.
 
@@ -1068,8 +1120,10 @@ The picker is built around **finding** rather than browsing:
   materials…` → `4 of 65`) is announced via `role="status"`.
 - Each material is a **native `<button>` disclosure row**. Clicking, or pressing Enter or
   Space, expands the before-after diff **inline underneath that row** — mouse, keyboard and
-  touch all drive the same single interaction. There is deliberately **no hover preview**:
-  it would thrash layout and could never work on a phone.
+  touch all drive the same single interaction. The row itself has no hover-to-expand
+  diff — that would thrash layout and could never work on a phone. The separate ⓘ beside
+  each row is the ordinary site hover onto the material's Crafting entry, and the row's
+  two-line description preview gives the same orientation without it.
 - **Apply lives only inside the expanded row**, so exactly one primary button is ever on
   screen. Selecting is a separate act from committing.
 - Materials are grouped by category in `<details>` sections. **One group is always open** —

@@ -28560,6 +28560,46 @@ color: var(--cs-text-primary, #f1f5f9);
 	border-top: 1px solid var(--cs-border-subtle, rgba(255, 255, 255, 0.06));
 }
 
+/* The ⓘ hover sits beside the row button rather than on the name, so the name
+   stays the row's tap target; the list's click handler ignores hover targets. */
+.charsheet__material-option {
+	display: flex;
+	align-items: flex-start;
+}
+
+.charsheet__material-option > .charsheet__material-option-btn {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.charsheet__material-option-info {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 28px;
+	min-height: 28px;
+	padding: 6px 4px;
+	color: var(--cs-text-muted, #94a3b8);
+}
+
+.charsheet__material-option-info .charsheet__material-link {
+	text-decoration: none;
+	cursor: help;
+}
+
+/* A two-line taste of the authored description: enough to tell Stormquiver from
+   Quiverium at a glance; the expanded panel carries the whole paragraph. */
+.charsheet__material-option-desc {
+	flex: 1 0 100%;
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+	-webkit-box-orient: vertical;
+	padding-left: 13px;
+}
+
 /* The row is a real <button>, so Enter, Space and touch all work without a
    hand-rolled key handler — and `aria-expanded` describes it for free. */
 .charsheet__material-option-btn {
@@ -28716,6 +28756,11 @@ color: var(--cs-text-primary, #f1f5f9);
    a real target rather than a smaller version of a mouse UI. */
 @media (pointer: coarse) {
 	.charsheet__material-option-btn {
+		min-height: 44px;
+	}
+
+	.charsheet__material-option-info {
+		min-width: 44px;
 		min-height: 44px;
 	}
 

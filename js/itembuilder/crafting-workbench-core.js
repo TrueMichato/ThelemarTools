@@ -43,6 +43,8 @@ const _ITEM_MATERIAL_EFFECT_TYPES = [
 	"noRangedDisadvantageInMelee",
 	"penetrationIgnoresMagicalAc",
 	"grantsAction",
+	"energyStore",
+	"armorNoProficiencyRequired",
 	"condensateAffinity",
 	"condensateInstability",
 	"draconicResonanceSlot",

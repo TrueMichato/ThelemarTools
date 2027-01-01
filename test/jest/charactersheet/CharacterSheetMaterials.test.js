@@ -888,7 +888,7 @@ describe("Item Materials", () => {
 			expect(CharacterSheetMaterials.getRiskFlag(spec({})).trigger).toBe("in use");
 		});
 
-		it("flags exactly the five degrading materials in the real catalog", () => {
+		it("flags exactly the six degrading materials in the real catalog", () => {
 			// This test read the hand-built `MATERIALS` fixture until it was measured. That
 			// fixture contains ZERO materials carrying a `degradation` block, so both of its
 			// assertions reduced to `0 === 0`: with `getRiskFlag` stubbed to return null for
@@ -900,13 +900,15 @@ describe("Item Materials", () => {
 			// value including zero without an assertion noticing. Adding a sixth degrading
 			// material is expected to fail here, and the fix is to update the number.
 			const degrading = REAL_MATERIALS.filter(m => m.degradation);
+			// Bell Metal joined as the sixth: "a Bell Metal weapon cracks as stone does on a
+			// natural 1" was prose until it was given Stone and Flint's structured block.
 			expect(degrading.map(m => m.name).sort()).toEqual([
-				"Duststone", "Obsidian", "Ordinary Glass", "Rimeglass", "Stone and Flint",
+				"Bell Metal", "Duststone", "Obsidian", "Ordinary Glass", "Rimeglass", "Stone and Flint",
 			]);
 
 			// Derived from the authored `degradation` block, never from a material's name.
 			const flagged = REAL_MATERIALS.filter(m => CharacterSheetMaterials.getRiskFlag(m));
-			expect(flagged.length).toBe(5);
+			expect(flagged.length).toBe(6);
 			expect(flagged.every(m => !!m.degradation)).toBe(true);
 			expect(flagged.map(m => m.name).sort()).toEqual(degrading.map(m => m.name).sort());
 		});

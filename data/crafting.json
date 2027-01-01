@@ -95945,8 +95945,11 @@
 			],
 			"effects": [
 				{
-					"type": "note",
-					"text": "Once per Long Rest, when a spell of 5th level or lower is cast through an Aureline spellcasting focus, it is cast as if with a spell slot one level higher, without expending the higher slot."
+					"type": "grantsAction",
+					"name": "Aureline Amplification",
+					"uses": 1,
+					"recharge": "long",
+					"note": "Once per Long Rest, when a spell of 5th level or lower is cast through an Aureline spellcasting focus, it is cast as if with a spell slot one level higher, without expending the higher slot."
 				}
 			],
 			"entries": [
@@ -96094,7 +96097,26 @@
 				}
 			],
 			"objectAcInferred": true,
-			"objectAc": 19
+			"objectAc": 19,
+			"degradation": {
+				"trigger": {
+					"on": "attackRoll",
+					"natural": [
+						1
+					]
+				},
+				"effect": {
+					"type": "damageStepDelta",
+					"value": -1
+				},
+				"stacking": true,
+				"destroys": false,
+				"repair": {
+					"method": "manual",
+					"tool": null
+				},
+				"note": "A Bell Metal weapon cracks as stone does: its Damage decreases by 1 additional step until it is repaired or replaced."
+			}
 		},
 		{
 			"name": "Bone and Horn",
@@ -96689,12 +96711,10 @@
 			],
 			"effects": [
 				{
-					"type": "note",
-					"text": "When a creature holding or wearing Cupreline takes Lightning damage, it can take a Reaction to halve that damage. The item then holds a charge for 1 minute."
-				},
-				{
-					"type": "note",
-					"text": "While charged, the next time the creature hits with a Cupreline weapon or deals damage with a spell cast through a Cupreline focus, one target takes an extra 1d8 Lightning damage and the charge is spent."
+					"type": "grantsAction",
+					"name": "Cupreline Grounding",
+					"actionType": "reaction",
+					"note": "When a creature holding or wearing Cupreline takes Lightning damage, it can take a Reaction to halve that damage. The item then holds a charge for 1 minute. While charged, the next time the creature hits with a Cupreline weapon or deals damage with a spell cast through a Cupreline focus, one target takes an extra 1d8 Lightning damage and the charge is spent."
 				}
 			],
 			"entries": [
@@ -97366,15 +97386,17 @@
 			"effects": [
 				{
 					"type": "note",
-					"text": "Dusk Electrum carries both condensates' affinities, but only one works at a time. As a Bonus Action, its user switches between them: the Sunprism's light and revealing of the Invisible, or the Voidglass's silence and Advantage on Stealth."
-				},
-				{
-					"type": "note",
 					"text": "Only the active affinity's instability applies."
 				},
 				{
 					"type": "note",
 					"text": "By electrum's rule, the two count as one effect against its Magic Capacity."
+				},
+				{
+					"type": "grantsAction",
+					"name": "Dusk Electrum Shift",
+					"actionType": "bonus",
+					"note": "Dusk Electrum carries both condensates' affinities, but only one works at a time. As a Bonus Action, its user switches between them: the Sunprism's light and revealing of the Invisible, or the Voidglass's silence and Advantage on Stealth."
 				}
 			],
 			"entries": [
@@ -97745,15 +97767,18 @@
 				},
 				{
 					"type": "note",
-					"text": "A creature can wear Galvorline armor without proficiency in its armor type."
-				},
-				{
-					"type": "note",
 					"text": "The wearer adds their full Dexterity modifier to AC whatever the armor type, and the armor has no Strength requirement."
 				},
 				{
 					"type": "note",
 					"text": "Galvorline armor never imposes Disadvantage on Dexterity (Stealth) checks."
+				},
+				{
+					"type": "armorNoProficiencyRequired",
+					"appliesTo": [
+						"armor"
+					],
+					"note": "A creature can wear Galvorline armor without proficiency in its armor type."
 				}
 			],
 			"entries": [
@@ -97916,12 +97941,17 @@
 					"text": "The wearer adds their full Dexterity modifier to AC whatever the armor type, and the armor has no Strength requirement and never imposes Disadvantage on Dexterity (Stealth) checks."
 				},
 				{
-					"type": "note",
-					"text": "Store up to 20 points of damage prevented by Ghostplate. Once per turn on a melee hit, you can release the stored energy as extra Thunder damage. Stored energy fades after 1 minute.",
+					"type": "energyStore",
+					"max": 20,
+					"releaseDamageTypes": [
+						"thunder"
+					],
+					"durationMinutes": 1,
 					"appliesTo": [
 						"armor",
 						"shield"
-					]
+					],
+					"note": "Store up to 20 points of damage prevented by Ghostplate. Once per turn on a melee hit, you can release the stored energy as extra Thunder damage. Stored energy fades after 1 minute."
 				}
 			],
 			"entries": [
@@ -98170,11 +98200,16 @@
 			"effects": [
 				{
 					"type": "note",
-					"text": "As a bonus action, the wielder of a Hard Mercury weapon can let it flow into any other simple or martial melee weapon that weighs no more than the original. It keeps its enchantments through the change."
+					"text": "Unlike free quicksilver, Hard Mercury is not poisonous while it is solid. If it is reduced to 0 Hit Points, it melts back into a toxic pool of quicksilver."
 				},
 				{
-					"type": "note",
-					"text": "Unlike free quicksilver, Hard Mercury is not poisonous while it is solid. If it is reduced to 0 Hit Points, it melts back into a toxic pool of quicksilver."
+					"type": "grantsAction",
+					"name": "Hard Mercury Flow",
+					"actionType": "bonus",
+					"appliesTo": [
+						"weapon"
+					],
+					"note": "As a bonus action, the wielder of a Hard Mercury weapon can let it flow into any other simple or martial melee weapon that weighs no more than the original. It keeps its enchantments through the change."
 				}
 			],
 			"entries": [
@@ -98344,15 +98379,24 @@
 				},
 				{
 					"type": "note",
-					"text": "Store up to 20 points of damage prevented by Hushmetal. Stored energy fades after 1 minute. Once per turn on a melee hit, you can release it as extra Thunder damage. If you release 10 or more, one spell of 3rd level or lower affecting the target also ends.",
+					"text": "Hushmetal makes no sound when struck."
+				},
+				{
+					"type": "energyStore",
+					"max": 20,
+					"releaseDamageTypes": [
+						"thunder"
+					],
+					"durationMinutes": 1,
 					"appliesTo": [
 						"armor",
 						"shield"
-					]
-				},
-				{
-					"type": "note",
-					"text": "Hushmetal makes no sound when struck."
+					],
+					"rider": {
+						"minAmount": 10,
+						"text": "You released 10 or more: one spell of 3rd level or lower affecting the target also ends."
+					},
+					"note": "Store up to 20 points of damage prevented by Hushmetal. Stored energy fades after 1 minute. Once per turn on a melee hit, you can release it as extra Thunder damage. If you release 10 or more, one spell of 3rd level or lower affecting the target also ends."
 				}
 			],
 			"entries": [
@@ -99025,11 +99069,13 @@
 			"effects": [
 				{
 					"type": "note",
-					"text": "When forged, choose two weapon or tool configurations that use roughly the same amount of material. As a Bonus Action, the user can shift the item between those forms."
+					"text": "The metal closes minor dents and cracks during a Long Rest. Antimagic locks it in its current form, and a critical hit against an unattended Mercurial Steel object ruptures it, exposing nearby creatures to Quicksilver."
 				},
 				{
-					"type": "note",
-					"text": "The metal closes minor dents and cracks during a Long Rest. Antimagic locks it in its current form, and a critical hit against an unattended Mercurial Steel object ruptures it, exposing nearby creatures to Quicksilver."
+					"type": "grantsAction",
+					"name": "Mercurial Shift",
+					"actionType": "bonus",
+					"note": "When forged, choose two weapon or tool configurations that use roughly the same amount of material. As a Bonus Action, the user can shift the item between those forms."
 				}
 			],
 			"entries": [
@@ -99081,7 +99127,9 @@
 				{
 					"type": "grantsAction",
 					"name": "Mineralite Mending",
-					"note": "Once per day, touch Mineralite to a damaged nonmagical object for 1 minute to repair a break or tear no larger than 1 foot in any dimension."
+					"note": "Once per day, touch Mineralite to a damaged nonmagical object for 1 minute to repair a break or tear no larger than 1 foot in any dimension.",
+					"uses": 1,
+					"recharge": "day"
 				},
 				{
 					"type": "condensateInstability",
@@ -99488,11 +99536,13 @@
 				},
 				{
 					"type": "note",
-					"text": "Affinity. On command, Nightgalvorn produces no sound and grants Advantage on Dexterity (Stealth) checks that depend on moving quietly."
+					"text": "Instability. While this property is active, its wearer cannot speak or provide Verbal spell components."
 				},
 				{
-					"type": "note",
-					"text": "Instability. While this property is active, its wearer cannot speak or provide Verbal spell components."
+					"type": "checkAdvantage",
+					"skill": "stealth",
+					"conditional": "on checks that depend on moving quietly, while its silence is active",
+					"note": "Affinity. On command, Nightgalvorn produces no sound and grants Advantage on Dexterity (Stealth) checks that depend on moving quietly."
 				}
 			],
 			"entries": [
@@ -99814,11 +99864,15 @@
 			"effects": [
 				{
 					"type": "note",
-					"text": "A mask, hood, or stopper lined with 1 lb. of palladium gives its wearer Advantage on saving throws against inhaled poisons and gases. The lining is saturated after the first such saving throw and works again only after it is heated in a fire for 1 minute, which releases what it absorbed into a 5-foot cube."
+					"text": "Alloyed with gold, palladium bleaches it to a pale white gold."
 				},
 				{
-					"type": "note",
-					"text": "Alloyed with gold, palladium bleaches it to a pale white gold."
+					"type": "saveAdvantage",
+					"appliesTo": [
+						"other"
+					],
+					"conditional": "Against inhaled poisons and gases (the lining then needs 1 minute in a fire before it works again)",
+					"note": "A mask, hood, or stopper lined with 1 lb. of palladium gives its wearer Advantage on saving throws against inhaled poisons and gases. The lining is saturated after the first such saving throw and works again only after it is heated in a fire for 1 minute, which releases what it absorbed into a 5-foot cube."
 				}
 			],
 			"entries": [
@@ -99868,12 +99922,25 @@
 			],
 			"effects": [
 				{
-					"type": "note",
-					"text": "A mask, hood, or shield of Palladline gives its wearer Advantage on saving throws against inhaled poisons and gases."
+					"type": "saveAdvantage",
+					"appliesTo": [
+						"shield",
+						"other"
+					],
+					"conditional": "Against inhaled poisons and gases",
+					"note": "A mask, hood, or shield of Palladline gives its wearer Advantage on saving throws against inhaled poisons and gases."
 				},
 				{
-					"type": "note",
-					"text": "Once per Long Rest, when the wearer is caught in a breath weapon or a spell that creates a cloud of gas, they can take a Reaction to absorb it: they take no damage and suffer no effect from it. As an action before their next Long Rest, they can breathe it out again, with the same area, damage, and save DC."
+					"type": "grantsAction",
+					"name": "Palladline Absorption",
+					"actionType": "reaction",
+					"uses": 1,
+					"recharge": "long",
+					"appliesTo": [
+						"shield",
+						"other"
+					],
+					"note": "Once per Long Rest, when the wearer is caught in a breath weapon or a spell that creates a cloud of gas, they can take a Reaction to absorb it: they take no damage and suffer no effect from it. As an action before their next Long Rest, they can breathe it out again, with the same area, damage, and save DC."
 				}
 			],
 			"entries": [
@@ -100201,15 +100268,20 @@
 				},
 				{
 					"type": "note",
-					"text": "Armor or a shield made of quiverium reduces the Bludgeoning and Thunder damage its wearer takes by 3. It stores the damage it prevents, up to 20 points. Stored energy fades after 1 minute."
-				},
-				{
-					"type": "note",
-					"text": "Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy through the armor, shield, or a quiverium weapon, dealing extra Thunder damage equal to the energy stored."
-				},
-				{
-					"type": "note",
 					"text": "Quiverium makes no sound when struck. Quiverium armor never imposes Disadvantage on Dexterity (Stealth) checks."
+				},
+				{
+					"type": "energyStore",
+					"max": 20,
+					"releaseDamageTypes": [
+						"thunder"
+					],
+					"durationMinutes": 1,
+					"appliesTo": [
+						"armor",
+						"shield"
+					],
+					"note": "Armor or a shield made of quiverium reduces the Bludgeoning and Thunder damage its wearer takes by 3. It stores the damage it prevents, up to 20 points. Stored energy fades after 1 minute. Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy through the armor, shield, or a quiverium weapon, dealing extra Thunder damage equal to the energy stored."
 				}
 			],
 			"entries": [
@@ -100280,15 +100352,20 @@
 				},
 				{
 					"type": "note",
-					"text": "Armor or a shield made of Quiverline reduces the Bludgeoning, Thunder, and Force damage its wearer takes by 5. It stores the damage it prevents, up to 30 points. Stored energy fades after 1 minute."
-				},
-				{
-					"type": "note",
-					"text": "Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy as extra Thunder damage equal to the energy stored."
-				},
-				{
-					"type": "note",
 					"text": "Quiverline makes no sound when struck, and its armor never imposes Disadvantage on Dexterity (Stealth) checks."
+				},
+				{
+					"type": "energyStore",
+					"max": 30,
+					"releaseDamageTypes": [
+						"thunder"
+					],
+					"durationMinutes": 1,
+					"appliesTo": [
+						"armor",
+						"shield"
+					],
+					"note": "Armor or a shield made of Quiverline reduces the Bludgeoning, Thunder, and Force damage its wearer takes by 5. It stores the damage it prevents, up to 30 points. Stored energy fades after 1 minute. Once per turn, when the wearer hits a creature with a melee attack, they can release the stored energy as extra Thunder damage equal to the energy stored."
 				}
 			],
 			"entries": [
@@ -100965,7 +101042,20 @@
 				}
 			],
 			"objectAc": 19,
-			"weightMultiplier": 0.1
+			"weightMultiplier": 0.1,
+			"instability": {
+				"trigger": {
+					"on": "damageTaken",
+					"damageType": "thunder"
+				},
+				"effect": {
+					"type": "save",
+					"ability": "str",
+					"dc": 13,
+					"onFail": "pushed 10 feet"
+				},
+				"note": "When it takes Thunder damage, a creature holding or wearing it must succeed on a {@dc 13} Strength saving throw or be pushed 10 feet."
+			}
 		},
 		{
 			"name": "Skyshard",
@@ -101132,11 +101222,19 @@
 			"effects": [
 				{
 					"type": "note",
-					"text": "Once per Long Rest, when a creature the bearer can see uses a gaze against them, such as a petrifying gaze, a bearer holding a polished Speculum shield or mirror can take a Reaction to turn the gaze back. The gazer must make the saving throw against its own gaze instead."
+					"text": "A Speculum weapon or shield cracks on a natural 1 attack roll made with it, and loses its polish until repaired during a Short Rest with tinker's tools."
 				},
 				{
-					"type": "note",
-					"text": "A Speculum weapon or shield cracks on a natural 1 attack roll made with it, and loses its polish until repaired during a Short Rest with tinker's tools."
+					"type": "grantsAction",
+					"name": "Speculum Reflection",
+					"actionType": "reaction",
+					"uses": 1,
+					"recharge": "long",
+					"appliesTo": [
+						"shield",
+						"other"
+					],
+					"note": "Once per Long Rest, when a creature the bearer can see uses a gaze against them, such as a petrifying gaze, a bearer holding a polished Speculum shield or mirror can take a Reaction to turn the gaze back. The gazer must make the saving throw against its own gaze instead."
 				}
 			],
 			"entries": [
@@ -101701,15 +101799,22 @@
 					"appliesTo": [
 						"armor",
 						"weapon"
-					]
-				},
-				{
-					"type": "note",
-					"text": "A creature wearing Stormbronze armor or wielding a Stormbronze weapon gains a +1 bonus to Initiative and can take a Reaction immediately after being hit to move up to 10 feet without provoking Opportunity Attacks."
+					],
+					"note": "A creature wearing Stormbronze armor or wielding a Stormbronze weapon gains a +1 bonus to Initiative."
 				},
 				{
 					"type": "note",
 					"text": "Instability. On a natural 1 involving the item, its user takes 1d6 Lightning damage."
+				},
+				{
+					"type": "grantsAction",
+					"name": "Stormbronze Surge",
+					"actionType": "reaction",
+					"appliesTo": [
+						"armor",
+						"weapon"
+					],
+					"note": "Immediately after being hit, move up to 10 feet without provoking Opportunity Attacks."
 				}
 			],
 			"entries": [
@@ -101723,7 +101828,21 @@
 					]
 				}
 			],
-			"objectAc": 19
+			"objectAc": 19,
+			"instability": {
+				"trigger": {
+					"on": "attackRoll",
+					"natural": [
+						1
+					]
+				},
+				"effect": {
+					"type": "selfDamage",
+					"damage": "1d6",
+					"damageType": "lightning"
+				},
+				"note": "On a natural 1 involving the item, its user takes {@damage 1d6} lightning damage."
+			}
 		},
 		{
 			"name": "Stormprism",
@@ -101858,20 +101977,39 @@
 					"value": 1,
 					"appliesTo": [
 						"armor",
+						"shield",
 						"weapon"
-					]
-				},
-				{
-					"type": "note",
-					"text": "It keeps quiverium's rules: armor or a shield reduces the Bludgeoning and Thunder damage its wearer takes by 3 and stores the damage it prevents, up to 20 points. When the wearer releases the stored energy on a hit, they choose Lightning or Thunder damage."
-				},
-				{
-					"type": "note",
-					"text": "Affinity. Its wearer gains a +1 bonus to Initiative and can take a Reaction immediately after being hit to move up to 10 feet without provoking Opportunity Attacks."
+					],
+					"note": "Its wearer gains a +1 bonus to Initiative."
 				},
 				{
 					"type": "note",
 					"text": "Instability. On a natural 1 involving the item, its wearer takes 1d6 Lightning damage."
+				},
+				{
+					"type": "energyStore",
+					"max": 20,
+					"releaseDamageTypes": [
+						"lightning",
+						"thunder"
+					],
+					"durationMinutes": 1,
+					"appliesTo": [
+						"armor",
+						"shield"
+					],
+					"note": "It keeps quiverium's rules: armor or a shield reduces the Bludgeoning and Thunder damage its wearer takes by 3 and stores the damage it prevents, up to 20 points. Stored energy fades after 1 minute. Once per turn, when the wearer hits a creature with a melee attack, they can release all of it as extra damage equal to the energy released, choosing Lightning or Thunder damage."
+				},
+				{
+					"type": "grantsAction",
+					"name": "Stormquiver Surge",
+					"actionType": "reaction",
+					"appliesTo": [
+						"armor",
+						"shield",
+						"weapon"
+					],
+					"note": "Immediately after being hit, move up to 10 feet without provoking Opportunity Attacks."
 				}
 			],
 			"entries": [
@@ -101880,14 +102018,28 @@
 				{
 					"type": "list",
 					"items": [
-						"It keeps quiverium's rules: armor or a shield reduces the Bludgeoning and Thunder damage its wearer takes by 3 and stores the damage it prevents, up to 20 points. When the wearer releases the stored energy on a hit, they choose Lightning or Thunder damage.",
+						"It keeps quiverium's rules: armor or a shield reduces the Bludgeoning and Thunder damage its wearer takes by 3 and stores the damage it prevents, up to 20 points. Stored energy fades after 1 minute. Once per turn, when the wearer hits a creature with a melee attack, they can release all of it as extra damage equal to the energy released, choosing Lightning or Thunder damage.",
 						"Affinity. Its wearer gains a +1 bonus to Initiative and can take a Reaction immediately after being hit to move up to 10 feet without provoking Opportunity Attacks.",
 						"Instability. On a natural 1 involving the item, its wearer takes 1d6 Lightning damage."
 					]
 				}
 			],
 			"objectAc": 23,
-			"objectAcInferred": true
+			"objectAcInferred": true,
+			"instability": {
+				"trigger": {
+					"on": "attackRoll",
+					"natural": [
+						1
+					]
+				},
+				"effect": {
+					"type": "selfDamage",
+					"damage": "1d6",
+					"damageType": "lightning"
+				},
+				"note": "On a natural 1 involving the item, its wearer takes {@damage 1d6} lightning damage."
+			}
 		},
 		{
 			"name": "Stout Blackwood",
@@ -101998,6 +102150,12 @@
 				{
 					"type": "note",
 					"text": "Instability. Magical Darkness of spell level 3 or higher suppresses it while their areas overlap."
+				},
+				{
+					"type": "grantsAction",
+					"name": "Sunbronze Outline",
+					"actionType": "action",
+					"note": "Outline {@condition invisible} creatures and objects in the item's bright light until the start of your next turn."
 				}
 			],
 			"entries": [
@@ -102133,11 +102291,18 @@
 				},
 				{
 					"type": "note",
-					"text": "Drink. Once per Long Rest, when the wielder hits a creature with a Thirstmetal weapon, they can end one spell of 3rd level or lower that is affecting that creature. The wielder gains Temporary Hit Points equal to five times the spell's level."
+					"text": "Thirst. Whenever its wielder or wearer casts a spell, they roll a d20. On a 1, the metal drinks the spell instead: it has no effect, and the spell slot is wasted."
 				},
 				{
-					"type": "note",
-					"text": "Thirst. Whenever its wielder or wearer casts a spell, they roll a d20. On a 1, the metal drinks the spell instead: it has no effect, and the spell slot is wasted."
+					"type": "grantsAction",
+					"name": "Thirstmetal Drink",
+					"actionType": "onHit",
+					"uses": 1,
+					"recharge": "long",
+					"appliesTo": [
+						"weapon"
+					],
+					"note": "Once per Long Rest, when the wielder hits a creature with a Thirstmetal weapon, they can end one spell of 3rd level or lower that is affecting that creature. The wielder gains Temporary Hit Points equal to five times the spell's level."
 				}
 			],
 			"entries": [
@@ -102454,7 +102619,21 @@
 					]
 				}
 			],
-			"objectAc": 17
+			"objectAc": 17,
+			"instability": {
+				"trigger": {
+					"on": "attackRoll",
+					"natural": [
+						1
+					]
+				},
+				"effect": {
+					"type": "selfDamage",
+					"damage": "1d4",
+					"damageType": "acid"
+				},
+				"note": "On a natural 1 attack roll, its user takes {@damage 1d4} acid damage."
+			}
 		},
 		{
 			"name": "Vitriol Crystal",

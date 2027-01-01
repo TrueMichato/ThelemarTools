@@ -167,6 +167,7 @@ class CharacterSheetMaterials {
 		armorDexCapDelta: {consumer: "projection", note: "Adjusts or removes the Dex cap."},
 		rangeMultiplier: {consumer: "projection", note: "Multiplies weapon range."},
 		thrownRangeDelta: {consumer: "projection", note: "Adjusts thrown range."},
+		armorNoProficiencyRequired: {consumer: "projection", note: "Projects `grantsProficiency` onto the armour, which hasArmorProficiency() already honours, so no non-proficiency penalty applies."},
 		doubleNumericProperties: {consumer: "modifier", note: "Ioun Sand doubles every structured numeric bonus granted by an intact Ioun Stone set in the matrix; prose-only quantities remain a table call."},
 		penetrationIgnoresMagicalAc: {consumer: "projection", note: "Penetration applies against magical AC."},
 
@@ -210,6 +211,7 @@ class CharacterSheetMaterials {
 		grantsAction: {consumer: "power", note: "Becomes an item power in the Actions hub; activatable when the author declared an `actionType`, reference-only otherwise. A `requiresProperty` gate removes it entirely."},
 		condensateAffinity: {consumer: "power", note: "Becomes an item power; reference-only when it is a table call."},
 		condensateInstability: {consumer: "power", note: "Offered on its trigger, never auto-applied."},
+		energyStore: {consumer: "power", note: "Damage this item's own damage reduction prevents fills a per-item store (takeDamage → _storeMaterialEnergy). It fades after 10 combat rounds or 1 minute of game time, and is released once per turn through the Actions hub power or the post-hit offer on a melee attack."},
 
 		// --- reference: deliberately a table call ---
 		indestructible: {consumer: "reference", note: "Whether an effect could damage the item is a DM call."},
@@ -474,7 +476,9 @@ class CharacterSheetMaterials {
 			armorDexCapDelta: 0,
 			armorDexCapUnlimited: false,
 			armorWearableUnderClothing: false,
+			armorNoProficiencyRequired: false,
 			damageReduction: [],
+			energyStore: null,
 			countsAsMagical: false,
 			countsAsSilvered: false,
 			indestructible: false,
@@ -562,8 +566,17 @@ class CharacterSheetMaterials {
 					else out.armorDexCapDelta += fx.value || 0;
 					break;
 				case "armorWearableUnderClothing": out.armorWearableUnderClothing = true; break;
+				case "armorNoProficiencyRequired": out.armorNoProficiencyRequired = true; break;
 
 				case "damageReduction": out.damageReduction.push({value: fx.value || 0, armorType: fx.armorType || null, damageTypes: fx.damageTypes || []}); break;
+				case "energyStore":
+					out.energyStore = {
+						max: Math.max(1, Number(fx.max) || 20),
+						releaseDamageTypes: fx.releaseDamageTypes?.length ? [...fx.releaseDamageTypes] : ["thunder"],
+						durationMinutes: Math.max(1, Number(fx.durationMinutes) || 1),
+						rider: fx.rider ? {minAmount: Number(fx.rider.minAmount) || 0, text: fx.rider.text || ""} : null,
+					};
+					break;
 
 				case "countsAsMagical": out.countsAsMagical = true; break;
 				case "countsAsSilvered": out.countsAsSilvered = true; break;
@@ -613,6 +626,10 @@ class CharacterSheetMaterials {
 						// doing (an extra attack, a contest on a hit) and is reference-only.
 						actionType: fx.actionType || null,
 						requiresProperty: fx.requiresProperty || null,
+						// "Once per Long Rest" (Aureline, Palladline) is a real limit, so it is
+						// tracked as uses rather than left to memory. `recharge` is "long" or "day".
+						usesMax: Number(fx.uses) > 0 ? Number(fx.uses) : null,
+						recharge: Number(fx.uses) > 0 ? (fx.recharge || "long") : null,
 						note: fx.note || null,
 					});
 					break;
@@ -809,6 +826,16 @@ class CharacterSheetMaterials {
 			}
 
 			if (fx.armorForceHeavy) out.armorType = "heavy";
+			// Galvorline: "A creature can wear Galvorline armor without proficiency in its armor
+			// type." `grantsProficiency` is the flag hasArmorProficiency() already reads for
+			// Dwarven Plate, so every non-proficiency penalty lifts through one existing gate.
+			if (fx.armorNoProficiencyRequired) {
+				out.grantsProficiency = true;
+				// hasArmorProficiency() matches the granting item by `armorType`; most sheet
+				// armour carries only its type code, so name the tier explicitly.
+				const tier = CharacterSheetMaterials.getArmorCategory(out);
+				if (["light", "medium", "heavy"].includes(tier)) out.armorType = tier;
+			}
 
 			if (fx.armorDexCapUnlimited) out.dexterityMax = null;
 			else if (fx.armorDexCapDelta && out.dexterityMax != null) {
@@ -1583,6 +1610,16 @@ class CharacterSheetMaterials {
 		for (const dr of drApplicable) {
 			push("damageReduction", `Reduce incoming ${dr.damageTypes.join(", ")} damage by ${dr.value}`, "passive", `${mat.name} (${dr.armorType || "armor"})`);
 		}
+		if (fx.energyStore) {
+			const types = fx.energyStore.releaseDamageTypes.map(t => t.toTitleCase?.() || t).join(" or ");
+			push(
+				"energyStore",
+				`Stores the damage its reduction prevents, up to ${fx.energyStore.max}. Stored energy fades after ${fx.energyStore.durationMinutes} minute${fx.energyStore.durationMinutes === 1 ? "" : "s"}. Once per turn, when you hit a creature with a melee attack, you can release all of it as extra ${types} damage.${fx.energyStore.rider?.text ? ` ${fx.energyStore.rider.text}` : ""}`,
+				"reactive",
+				`${mat.name} \u2014 Stored Energy`,
+			);
+		}
+		if (fx.armorNoProficiencyRequired) push("armorNoProficiencyRequired", "Can be worn without proficiency in its armor type", "passive");
 		for (const ex of fx.extraDamageDiceVsType) {
 			push("extraDamageDiceVsType", `+${ex.dice} weapon damage die against ${ex.creatureType} creatures`, "passive");
 		}
@@ -1613,7 +1650,10 @@ class CharacterSheetMaterials {
 			}
 		}
 		// `grantsAction` carries its note inside the action itself, so it is never in `effectNotes`.
-		for (const act of fx.grantedActions) notes.push({label: act.name, description: Renderer.stripTags(act.note || ""), type: "active"});
+		for (const act of fx.grantedActions) {
+			const limit = act.usesMax ? ` (${act.usesMax}/${act.recharge === "day" ? "day" : "Long Rest"})` : "";
+			notes.push({label: `${act.name}${limit}`, description: Renderer.stripTags(act.note || ""), type: "active"});
+		}
 		if (fx.condensate?.affinity) {
 			const dormant = fx.condensate.isActive === false;
 			const roleLabel = String(CharacterSheetMaterials.ROLE_LABELS[fx.condensate.role] || fx.condensate.role).toLowerCase();
@@ -1850,6 +1890,45 @@ class CharacterSheetMaterials {
 		return `<span class="charsheet__material-rule-help ve-help-subtle" ${hoverAttrs}>${esc(label)}</span>`;
 	}
 
+	/**
+	 * The material's colour swatch, or "" when it has none. The same renderer the Crafting page
+	 * uses, so a material looks identical on the site, in a hover and on the sheet.
+	 */
+	static getMaterialSwatchHtml (material) {
+		if (!material || typeof Renderer === "undefined" || !Renderer.crafting?.getItemMaterialSwatchHtml) return "";
+		return Renderer.crafting.getItemMaterialSwatchHtml(material, {className: "charsheet__material-swatch"});
+	}
+
+	/**
+	 * A material's name as a hover onto its full Crafting entry: colour, six axes and rules.
+	 * Players meet a material's name in a dozen places and could previously learn what it is
+	 * in none of them.
+	 *
+	 * @param {object} material resolved `itemMaterial`
+	 * @param {object} [opts]
+	 * @param {?string} [opts.label] text to show instead of the material name
+	 * @param {boolean} [opts.isSwatch=true] lead with the colour swatch
+	 */
+	static getMaterialHoverHtml (material, {label = null, isSwatch = true} = {}) {
+		const esc = CharacterSheetMaterials._esc;
+		if (!material?.name) return esc(label || "");
+		const text = esc(label || material.name);
+		const swatch = isSwatch ? CharacterSheetMaterials.getMaterialSwatchHtml(material) : "";
+		const lead = swatch ? `${swatch} ` : "";
+		const hashBuilder = typeof UrlUtil !== "undefined" ? UrlUtil.URL_TO_HASH_BUILDER?.itemMaterial : null;
+		if (!hashBuilder || !Renderer.hover?.getHoverElementAttributes) return `${lead}${text}`;
+		const source = material.source || "TGTT";
+		const hash = hashBuilder({name: material.name, source});
+		const hoverAttrs = Renderer.hover.getHoverElementAttributes({page: UrlUtil.PG_CRAFTING, source, hash});
+		return `${lead}<span class="charsheet__material-link ve-help-subtle" ${hoverAttrs}>${text}</span>`;
+	}
+
+	/** The material's own description, first paragraph, as plain text for inline display. */
+	static getMaterialDescription (material) {
+		const first = (material?.entries || []).find(it => typeof it === "string" && !/^Composition:/i.test(it));
+		return first ? Renderer.stripTags(first) : "";
+	}
+
 	static _getMaterialSummaryHtml (material, item) {
 		return CharacterSheetMaterials.getSummaryParts(material, item)
 			.map(part => CharacterSheetMaterials._getMaterialRuleHelpHtml(part.key, part.text))
@@ -1948,7 +2027,7 @@ class CharacterSheetMaterials {
 			currentSection.append(e_({outer: `
 				<div class="ve-flex-v-center p-2 stripe-even">
 					<div class="ve-flex-1">
-						<strong>${esc(mat.name)}</strong>
+						<strong>${CharacterSheetMaterials.getMaterialHoverHtml(mat)}</strong>
 						<span class="ve-muted ve-small ml-1 charsheet__material-option-summary">${CharacterSheetMaterials._getMaterialSummaryHtml(mat, item)}</span>
 						<button type="button" class="ve-btn ve-btn-xxs ve-btn-default ml-2 charsheet__material-clear" aria-label="Remove ${esc(mat.name)} and revert ${esc(item.name)} to its default material">Remove</button>
 					</div>
@@ -2070,6 +2149,7 @@ class CharacterSheetMaterials {
 					mat.name,
 					CharacterSheetMaterials.CATEGORY_LABELS[mat.materialCategory] || mat.materialCategory || "",
 					CharacterSheetMaterials.getSummary(mat, item),
+					CharacterSheetMaterials.getMaterialDescription(mat),
 					...notes.map(n => `${n.label} ${n.description}`),
 				].join(" ").toLowerCase();
 			});
@@ -2141,8 +2221,17 @@ class CharacterSheetMaterials {
 				const quantityHtml = !isApplied
 					? CharacterSheetMaterials.getMaterialQuantityControlHtml({material: mat, quantity: 1})
 					: "";
+				// What the material IS comes before what it does: its look and the book's own
+				// description, with the full stat block one hover away.
+				const description = CharacterSheetMaterials.getMaterialDescription(mat);
+				const aboutHtml = `<p class="charsheet__material-about ve-small mb-1">
+						${CharacterSheetMaterials.getMaterialSwatchHtml(mat)}
+						${description ? esc(description) : ""}
+						${CharacterSheetMaterials.getMaterialHoverHtml(mat, {label: "Full entry", isSwatch: false})}
+					</p>`;
 				return e_({outer: `
 					<div class="charsheet__material-detail">
+						${aboutHtml}
 						${riskHtml}
 						${rows.length
 		? `<table class="w-100 ve-small charsheet__material-preview-table"><tbody>${rows.map(r => `<tr><td class="ve-muted">${esc(r.label)}</td><td class="ve-text-right">${esc(r.from)}</td><td class="ve-text-center ve-muted px-1">&rarr;</td><td class="ve-text-right"><strong>${esc(r.to)}</strong></td></tr>`).join("")}</tbody></table>`
@@ -2190,15 +2279,21 @@ class CharacterSheetMaterials {
 				const mat = eligible[i];
 				const isCurrent = keyOf(mat) === currentKey;
 				const risk = CharacterSheetMaterials.getRiskFlag(mat);
+				// Plain text inside the button so every player, keyboard and screen reader
+				// included, learns what the material is. The ⓘ hover sits beside the button
+				// so the name stays the row's tap target: the list ignores clicks on hovers.
+				const description = CharacterSheetMaterials.getMaterialDescription(mat);
 				parent.append(e_({outer: `
 					<div class="charsheet__material-option${isCurrent ? " charsheet__material-option--current" : ""}" data-material-idx="${i}">
 						<button type="button" class="charsheet__material-option-btn" aria-expanded="false">
 							<span class="charsheet__material-option-chevron" aria-hidden="true"></span>
-							<span class="charsheet__material-option-name">${esc(mat.name)}</span>
+							<span class="charsheet__material-option-name">${CharacterSheetMaterials.getMaterialSwatchHtml(mat)} ${esc(mat.name)}</span>
 							<span class="charsheet__material-option-summary ve-muted ve-small">${CharacterSheetMaterials._getMaterialSummaryHtml(mat, item)}</span>
 							${risk ? `<span class="charsheet__material-option-risk charsheet__material-option-risk--${risk.tier} ve-small"><span aria-hidden="true">\u26A0</span> ${esc(risk.label)}</span>` : ""}
 							${isCurrent ? `<span class="charsheet__material-option-applied ve-small">Applied</span>` : ""}
+							${description ? `<span class="charsheet__material-option-desc ve-muted ve-small">${esc(description)}</span>` : ""}
 						</button>
+						<span class="charsheet__material-option-info" aria-hidden="true">${CharacterSheetMaterials.getMaterialHoverHtml(mat, {label: "\u24D8", isSwatch: false})}</span>
 					</div>
 				`}));
 			};
