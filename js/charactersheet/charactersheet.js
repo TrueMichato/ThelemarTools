@@ -16957,9 +16957,10 @@ class CharacterSheetPage {
 			const totalAttackBonus = attackBreakdown?.total ?? 0;
 			const totalDamageBonus = (attackBreakdown?.effectiveAbility ?? this._state.getWeaponAbilityMod(attack))
 				+ (this._state.getWeaponDisplayDamageBonus?.(attack) ?? (Number(attack.damageBonus) || 0));
+			const damage = this._state.getAttackDamageExpression?.(attack) ?? attack.damage;
 			const damageStr = totalDamageBonus >= 0
-				? `${attack.damage}+${totalDamageBonus}`
-				: `${attack.damage}${totalDamageBonus}`;
+				? `${damage}+${totalDamageBonus}`
+				: `${damage}${totalDamageBonus}`;
 			const damageTypes = this._state.getWeaponDamageTypeChoices?.(weaponId, attack.damageType) || [attack.damageType];
 			const damageTypeStr = damageTypes.filter(Boolean).join("/");
 
@@ -22102,7 +22103,8 @@ class CharacterSheetPage {
 		const standingDamage = this._state.getWeaponDisplayDamageBreakdown?.(attack);
 		const abilityDamage = attackBreakdown?.effectiveAbility ?? this._state.getWeaponAbilityMod(attack);
 		const totalBonusDamage = abilityDamage + (standingDamage?.total ?? (Number(attack.damageBonus) || 0));
-		const damageResult = Renderer.dice.parseRandomise2(attack.damage);
+		const damage = this._state.getAttackDamageExpression?.(attack) ?? attack.damage;
+		const damageResult = Renderer.dice.parseRandomise2(damage);
 		const totalDamage = damageResult + totalBonusDamage;
 
 		const exhaustionStr = exhaustionPenalty > 0 ? ` - ${exhaustionPenalty} (exhaustion)` : "";
@@ -22123,7 +22125,7 @@ class CharacterSheetPage {
 			`${attack.name}${this._getModeLabel(rollResult.mode)}${stateEffectStr}`,
 			attackTotalWithDice,
 			`Attack: ${this._formatD20Breakdown(rollResult, standingAttackBonus + conditionalAttackBonus, exhaustionStr)}${diceBonusStr}
-			 Damage: ${attack.damage} ${weaponDamageType || ""} = ${damageResult}${abilityDamageStr}${baseDamageStr}${featureDamageStr}${itemDamageStr}${stateDamageStr}${rageDamageStr}${hybridDamageStr}${totalBonusDamage ? ` → ${totalDamage}` : ""}`,
+			 Damage: ${damage} ${weaponDamageType || ""} = ${damageResult}${abilityDamageStr}${baseDamageStr}${featureDamageStr}${itemDamageStr}${stateDamageStr}${rageDamageStr}${hybridDamageStr}${totalBonusDamage ? ` → ${totalDamage}` : ""}`,
 			resultClass,
 			resultNote,
 			receipt,

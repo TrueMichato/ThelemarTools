@@ -2215,7 +2215,8 @@ export class CharacterSheetPlayMode {
 			const totalBonus = attackBreakdown?.total ?? 0;
 			const totalDmgBonus = (attackBreakdown?.effectiveAbility ?? this._state.getWeaponAbilityMod(attack))
 				+ (this._state.getWeaponDisplayDamageBonus?.(attack) ?? (Number(attack.damageBonus) || 0));
-			const dmgStr = totalDmgBonus >= 0 ? `${attack.damage}+${totalDmgBonus}` : `${attack.damage}${totalDmgBonus}`;
+			const damage = this._state.getAttackDamageExpression?.(attack) ?? attack.damage;
+			const dmgStr = totalDmgBonus >= 0 ? `${damage}+${totalDmgBonus}` : `${damage}${totalDmgBonus}`;
 			const damageTypes = this._state.getWeaponDamageTypeChoices?.(weaponId, attack.damageType) || [attack.damageType];
 			const critRange = this._state.getCriticalRange?.({attack}) || 20;
 			const chainedDamage = this._state.getChainedFuryDamageExplanation?.(attack.sourceItem?.id, {attack});

@@ -112,7 +112,7 @@ describe("#5 Lies weapon picker merges equipped melee weapons", () => {
 		expect(body).toContain("this._state.getAttacks?.()");
 		// …and merges equipped weapons (not getAttacks-only).
 		expect(body).toContain("this._state.getItems?.()");
-		expect(body).toMatch(/i\.weapon && i\.equipped/);
+		expect(body).toContain("i.equipped && this._state.getLiesAttackWeaponType({sourceItem: i})");
 	});
 
 	it("Lies CHA bonus still resolves for the chosen weapon (behaviour preserved)", () => {

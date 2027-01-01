@@ -2280,6 +2280,14 @@ grants a named action's benefit for free; read via
 
 ## Combat System
 
+`getAttackDamageExpression(attack)` is the read-time damage expression for
+player-generated inventory weapons. It uses the live inventory row, preserving
+explicit expression overrides, and folds the material-adjusted grip die,
+Martial Arts substitution, and the upgrade step once. `buildAutoAttackFromWeapon`
+still supplies the pre-upgrade expression for readers that already project
+upgrades themselves. Use `getWeaponGrip` rather than reading stored `handsUsed`
+to decide which versatile grip is effective when a shield is equipped.
+
 ### Attack Bonus Calculation
 ```
 attack = buildAutoAttackFromWeapon(weapon)

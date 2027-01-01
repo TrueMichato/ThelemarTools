@@ -2448,14 +2448,12 @@ describeReal("v20 — companion items travel with the monster", () => {
 		const weaponPairs = (name) => {
 			const state = loadStateFrom(`${name}.json`);
 			const monster = CharacterSheetNpcExporter.convertStateToMonster(state, {presentationMode: "compact" });
-			const combat = Object.create(globalThis.CharacterSheetCombat.prototype);
-			combat._state = state;
 			const out = [];
 			(state.getInventory?.() || []).forEach(row => {
 				const item = row?.item;
 				if (!item?.weapon) return;
 				const projected = state.getItems().find(item => item.id === row.id);
-				const sheetDie = DIE_RE.exec(String(combat._getEffectiveWeaponDamageDie(projected)))?.[0];
+				const sheetDie = DIE_RE.exec(String(state.getAttackDamageExpression(state.buildAutoAttackFromWeapon(projected))))?.[0];
 				if (!sheetDie) return;
 				const action = (monster.action || []).find(a => a.name === item.name || a.name.startsWith(item.name));
 				if (!action) return;

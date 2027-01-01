@@ -43,6 +43,11 @@ when an older export lacks the enriched weapon category. Native catalog
 expansion and the normalized inventory path are covered separately from
 hand-authored fixtures. A correctly saved, equipped, attuned +2 True Name
 longsword already uses the existing seal mechanics; no re-add is required.
+Legacy `Custom` rows can also qualify if their exact saved variant marker,
+native enchantment bonus, and Illrigger-only attunement requirement agree.
+The display name alone never qualifies. True Name adds dice to burned seals,
+not to the weapon's ordinary attack or damage; its natural 18–20 trigger is
+separate from the weapon's critical range.
 
 ### Warning weapons and Eyes of the Eagle
 
@@ -140,6 +145,19 @@ class CharacterSheetCombat {
 ## Attacks
 
 ### Attack Data Structure
+
+Generated weapon attacks show and roll the same damage expression across
+Combat, Overview, and Play Mode. The expression uses the active grip, material
+projection, any Martial Arts die substitution, then damage-die upgrades.
+An explicit damage override still wins. An equipped shield forces 1H for
+versatile attacks: the 2H control is unavailable until you unequip the shield.
+Equipping a shield temporarily masks a saved 2H preference rather than erasing it.
+
+The Illrigger's **Lies** mastery uses the chosen melee weapon's base type.
+For example, choosing a named longsword also covers other longswords, but
+never a shortsword with a similar name or a ranged attack. Charisma replaces
+the ordinary weapon ability when better; it is not added on top of Strength
+or Dexterity.
 
 ```javascript
 {
