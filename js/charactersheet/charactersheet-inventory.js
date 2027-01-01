@@ -6218,12 +6218,22 @@ class CharacterSheetInventory {
 			} else if (outcome.effects) {
 				const applied = this._applyFoodEffects(item, outcome.effects);
 				message = `Ate ${item.name}${applied ? ` — ${applied}` : ""}`;
+			} else if (outcome.resistance) {
+				const {damageType, minutes} = outcome.resistance;
+				this._state._applyItemActivationEffect({
+					name: item.name,
+					sourceKey: `potion:${item.source}|${item.name}`,
+					effect: {type: "resistance", target: `damage:${damageType}`},
+					minutes,
+				});
+				message = `Drank ${item.name} — ${damageType} resistance for ${minutes} minutes`;
 			}
 			const remaining = this._state.getItemRaw(itemId)?.quantity ?? 0;
 			this._renderItemList();
 			this._updateEncumbrance();
 			this._page._renderHp?.();
 			this._page._combat?.renderCombatConsumables?.();
+			if (outcome.resistance) this._page.renderCharacter?.();
 			await this._pSaveItemResult(`${message} · Quantity ${item.quantity} → ${remaining}`, outcome.type);
 			return true;
 		});
@@ -6272,15 +6282,17 @@ class CharacterSheetInventory {
 			}
 		}
 
-		// Non-healing potion - just confirm usage
+		const resistance = CharacterSheetState.getConsumedPotionResistance(item);
 		const confirmed = await InputUiUtil.pGetUserBoolean(/** @type {*} */ ({
 			title: `Use ${item.name}?`,
-			htmlDescription: `<p>Use this potion? It will be consumed.</p>`,
+			htmlDescription: resistance
+				? `<p>Drink this potion to gain ${resistance.damageType} resistance for ${resistance.minutes} minutes on the sheet's game clock. One dose will be consumed.</p>`
+				: `<p>Use this potion? It will be consumed.</p>`,
 			textYes: "Use",
 			textNo: "Cancel",
 		}));
 
-		return confirmed ? {message: `Used ${item.name}`} : null;
+		return confirmed ? {message: `Used ${item.name}`, ...(resistance ? {resistance} : {})} : null;
 	}
 
 	/**
@@ -7169,6 +7181,23 @@ class CharacterSheetInventory {
 		};
 		if (!canCommit()) return false;
 		let forcedMovement = null;
+		let damageType = null;
+		if (power.reactionResistance) {
+			const priorTurn = this._state._data.actionEconomyUsage;
+			damageType = await InputUiUtil.pGetUserEnum({
+				title: "Prismatic Resistance — Triggering Damage",
+				fnGetShowModal: opts => CharacterSheetModal.pGetShow(opts),
+				htmlDescription: "Choose the damage that triggered your Reaction before applying it. This spends one charge.",
+				values: power.reactionResistance,
+				fnDisplay: type => type.toTitleCase(),
+				isResolveItem: true,
+			});
+			if (damageType == null || !canCommit()) return false;
+			if (priorTurn !== this._state._data.actionEconomyUsage) {
+				JqueryUtil.doToast({type: "warning", content: "The turn changed. Choose the Reaction again."});
+				return false;
+			}
+		}
 		if (power.forcedMovementReduction) {
 			const distanceFeet = await InputUiUtil.pGetUserNumber({
 				title: "Forced movement distance (feet)",
@@ -7251,6 +7280,7 @@ class CharacterSheetInventory {
 				...(efaArmorer ? {efaArmorer} : {}),
 				...(slotRecovery ? {slotRecovery} : {}),
 				...(forcedMovement ? {forcedMovement} : {}),
+				...(damageType ? {damageType} : {}),
 			});
 			if (result?.ok && action && !result.actionConsumed) combatTurn.consume(action);
 			return result;
@@ -7361,7 +7391,8 @@ class CharacterSheetInventory {
 			this._updateArmorClass();
 			this._updateEncumbrance();
 			this._page?.renderCharacter?.();
-		} else if (["modifySpeed", "slotRecovery"].includes(result.power?.effectType)) {
+		} else if (["modifySpeed", "slotRecovery"].includes(result.power?.effectType)
+			|| result.power?.reactionResistance || result.power?.timedAbilityBoost) {
 			this._page?.renderCharacter?.();
 		}
 		this._page?._combat?.renderCombatItemPowers?.();
@@ -7450,7 +7481,8 @@ class CharacterSheetInventory {
 			? `${stateLabel} · ${item.chargesCurrent ?? item.charges}/${item.charges} charges${item.recharge ? ` · recharges ${item.recharge}` : ""}`
 			: stateLabel;
 		root.append(status);
-		if (powers.some(power => power.timeBank || power.durationMinutes || power.usageType === "dawn")) {
+		const usesGameTime = powers.some(power => power.timeBank || power.durationMinutes || power.timedAbilityBoost);
+		if (usesGameTime || powers.some(power => power.usageType === "dawn")) {
 			const maintenance = e_({tag: "div", clazz: "charsheet__item-power-group"});
 			maintenance.append(e_({
 				tag: "div",
@@ -7459,7 +7491,7 @@ class CharacterSheetInventory {
 			}));
 			const controls = e_({tag: "div", clazz: "ve-flex ve-flex-wrap gap-2"});
 			for (const [event, label] of [["time", "Declare elapsed time"], ["dawn", "Declare dawn"]]) {
-				if (event === "time" && !powers.some(power => power.timeBank || power.durationMinutes)) continue;
+				if (event === "time" && !usesGameTime) continue;
 				const button = e_({tag: "button", clazz: "ve-btn ve-btn-default ve-btn-sm", txt: label});
 				button.addEventListener("click", () => this._pDeclareItemPowerEvent(itemId, event, () => doClose(true)));
 				controls.append(button);
@@ -7987,6 +8019,7 @@ class CharacterSheetInventory {
 		for (const item of items) {
 			if (!item.equipped) continue;
 			if (item.requiresAttunement && !item.attuned) continue;
+			if (CharacterSheetState.isPotionItem(item)) continue;
 
 			const source = item.name || "Magic Item";
 
@@ -8858,6 +8891,9 @@ class CharacterSheetInventory {
 			: (item.attuned ? "End attunement" : "Attune");
 		const hasCharges = item.charges && item.charges > 0;
 		const allItemPowers = powers.filter(power => power.itemId === item.id);
+		const hasOperationalChargeUse = allItemPowers.some(power => power.chargesCost && (
+			power.reactionResistance || power.timedAbilityBoost || power.durationMinutes
+		));
 		const inlinePrimaryPower = allItemPowers.find(power => power.isInlinePrimary) || null;
 		const itemPowers = allItemPowers.filter(power => !power.isInlinePrimary);
 		const hasPowers = itemPowers.length > 0;
@@ -9095,9 +9131,10 @@ class CharacterSheetInventory {
 							</button>
 						` : ""}
 						${hasCharges ? `
+							${hasOperationalChargeUse ? "" : `
 							<button type="button" class="ve-btn ve-btn-xs ve-btn-default charsheet__item-use-charge" title="${chargeUseTitle.replace(/"/g, "&quot;")}" ${(item.chargesCurrent ?? item.charges) <= 0 ? "disabled" : ""}>
 								<span class="glyphicon glyphicon-flash"></span> ${chargeUseLabel}
-							</button>
+							</button>`}
 							<button type="button" class="ve-btn ve-btn-xs ve-btn-default charsheet__item-restore-charge" title="Restore 1 charge" ${(item.chargesCurrent ?? item.charges) >= item.charges ? "disabled" : ""}>
 								<span class="glyphicon glyphicon-plus"></span>
 							</button>
