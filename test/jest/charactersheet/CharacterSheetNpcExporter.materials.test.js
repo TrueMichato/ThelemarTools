@@ -373,6 +373,9 @@ maybeDescribe("NPC export v22 — materials reach the statblock", () => {
 				grantsAction: "_getMaterialPowerEntries",
 				condensateAffinity: "_getMaterialPowerEntries",
 				condensateInstability: "_getInstabilityBackfireClause",
+				// The stored-energy card is an ordinary material power, so the release reaches
+				// the statblock through the same entry builder as any granted action.
+				energyStore: "_getMaterialPowerEntries",
 			};
 
 			const powerTypes = Object.entries(handling)
@@ -849,7 +852,9 @@ maybeDescribe("NPC export v23 — the rider says what it does", () => {
 maybeDescribe("NPC export v24 — the material power lands in the right section", () => {
 	const authoredEconomies = MATERIALS
 		.flatMap(mat => (mat.effects || [])
-			.filter(fx => fx.type === "grantsAction" && fx.actionType)
+			// `onHit` is not an economy: it marks a rider on the wielder's own attack (Thirstmetal
+			// Drink), which v28 below routes onto the attack line instead of any section.
+			.filter(fx => fx.type === "grantsAction" && fx.actionType && fx.actionType !== "onHit")
 			.map(fx => ({material: mat.name, name: fx.name, actionType: fx.actionType, note: fx.note || ""})));
 
 	it("has authored economies to route, or this whole block is vacuous", () => {
@@ -888,7 +893,12 @@ maybeDescribe("NPC export v24 — the material power lands in the right section"
 			.filter(power => ["action", "bonus", "reaction"].includes(CharacterSheetNpcExporter._getActivationSectionFromText(power.note)))
 			.map(power => power.name)
 			.sort();
-		expect(selfDescribing).toEqual(["Yellowwood Flurry"]);
+		// The materials structured from the wiki's prose joined it: each note states its own
+		// cost ("As a reaction…", "As a bonus action…"), so the agreement check below pins them.
+		expect(selfDescribing).toEqual([
+			"Cupreline Grounding", "Dusk Electrum Shift", "Hard Mercury Flow",
+			"Palladline Absorption", "Speculum Reflection", "Yellowwood Flurry",
+		]);
 		authoredEconomies
 			.filter(power => selfDescribing.includes(power.name))
 			.forEach(power => {
@@ -1595,12 +1605,13 @@ maybeDescribe("NPC export v28 -- a material attack rider rides the attack", () =
 		expect(byName("Deathglass Charge")).toBeTruthy();
 	});
 
-	it("claims exactly the two riders and leaves the other seven alone", () => {
+	it("claims exactly the three riders and leaves the rest alone", () => {
 		// Pinned as an exact set rather than a count: a loosened predicate that swept up an
-		// extra power would still satisfy "at least two".
+		// extra power would still satisfy "at least two". Thirstmetal Drink ("when the wielder
+		// hits a creature with a Thirstmetal weapon…") is authored `onHit` for the same reason.
 		const claimed = grantedActions.filter(isClaimed).map(it => it.name).sort();
 
-		expect(claimed).toEqual(["Deathglass Charge", "Stout Blackwood Shove"]);
+		expect(claimed).toEqual(["Deathglass Charge", "Stout Blackwood Shove", "Thirstmetal Drink"]);
 	});
 
 	it("never claims a power whose economy already resolves", () => {

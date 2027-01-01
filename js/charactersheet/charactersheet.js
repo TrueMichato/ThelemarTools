@@ -7369,6 +7369,8 @@ class CharacterSheetPage {
 		this._lastHpChange = null;
 		this._lastHpOutcome = null;
 		this._state.setHp(snapshot.before.currentHp, undefined, snapshot.before.tempHp, {tempHpOwner: snapshot.before.tempHpOwner});
+		// A blow Quiverium absorbed also charged it; undoing the blow un-charges it.
+		if (snapshot.before.materialEnergy) this._state.restoreMaterialEnergySnapshot?.(snapshot.before.materialEnergy);
 		this._saveCurrentCharacter();
 		this._refreshHpDisplays();
 		this._flashHpBar("↩ restored", snapshot.kind);
@@ -17259,7 +17261,7 @@ class CharacterSheetPage {
 		if (this._editing && !this._editing.token()) return;
 		const context = this._getConcentrationContext();
 		const {owner} = context;
-		const hp = () => ({currentHp: this._state.getCurrentHp(), tempHp: this._state.getTempHp(), tempHpOwner: this._state.getTempHpOwner()});
+		const hp = () => ({currentHp: this._state.getCurrentHp(), tempHp: this._state.getTempHp(), tempHpOwner: this._state.getTempHpOwner(), materialEnergy: this._state.getMaterialEnergySnapshot?.()});
 		const before = hp();
 		const maxHp = this._state.getMaxHp();
 		const preview = this._state.applyDamageDefenses(amount, damageType, {isMagicalDamage});
@@ -17283,6 +17285,11 @@ class CharacterSheetPage {
 		this._saveCurrentCharacter({expectedCharacterId: owner.characterId, expectedLoadGeneration: owner.loadGeneration});
 		this._refreshHpDisplays();
 		this._combat?.renderCombatEffects?.();
+		// Absorbed damage may have charged a Quiverium store shown on an item power card.
+		if (preview.prevented?.length) {
+			this._combat?.renderCombatItemPowers?.();
+			this._playMode?._renderActionsHub?.();
+		}
 		const remaining = this._state.getActiveStates();
 		if (effects.some(it => !it.active || !remaining.includes(it))) this._refreshConcentrationDisplays(context.entries);
 

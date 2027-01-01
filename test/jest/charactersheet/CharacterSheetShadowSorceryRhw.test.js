@@ -679,9 +679,10 @@ describe("takeDamage applies defenses (CS-BUG-100, generic)", () => {
 		// `reduction` reports the flat damage-reduction step, which runs BEFORE the halving.
 		// It is 0 for this character; the assertions stay exact rather than switching to
 		// `objectContaining` so that a reduction leaking in from anywhere would fail here.
-		expect(state.applyDamageDefenses(9, "cold")).toEqual({damage: 4, raw: 9, reduction: 0, applied: "resistance"});
-		expect(state.applyDamageDefenses(9, "fire")).toEqual({damage: 9, raw: 9, reduction: 0, applied: null});
-		expect(state.applyDamageDefenses(9, null)).toEqual({damage: 9, raw: 9, reduction: 0, applied: null});
+		// `prevented` lists per-item reductions that feed material energy stores; none here.
+		expect(state.applyDamageDefenses(9, "cold")).toEqual({damage: 4, raw: 9, reduction: 0, applied: "resistance", prevented: []});
+		expect(state.applyDamageDefenses(9, "fire")).toEqual({damage: 9, raw: 9, reduction: 0, applied: null, prevented: []});
+		expect(state.applyDamageDefenses(9, null)).toEqual({damage: 9, raw: 9, reduction: 0, applied: null, prevented: []});
 	});
 
 	it("halved damage still arms the zero-HP intervention at the REDUCED amount", () => {

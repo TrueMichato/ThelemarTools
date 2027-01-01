@@ -81,8 +81,12 @@ describe("Instability vocabulary", () => {
 	});
 
 	it("only authors an instability for a material whose prose describes one", () => {
+		// A condensate states it as a `condensateInstability` effect; an alloy that inherits
+		// one (Stormquiver from Stormprism, Vitriol Copper from Vitriol Crystal) states it in an
+		// "Instability." note. Either is the prose the structured block must agree with.
 		for (const m of MATERIALS.filter(m => m.instability)) {
-			const prose = (m.effects || []).find(fx => fx.type === "condensateInstability");
+			const prose = (m.effects || []).find(fx => fx.type === "condensateInstability"
+				|| (fx.type === "note" && /^Instability\./.test(fx.text || "")));
 			expect(prose).toBeTruthy();
 		}
 	});

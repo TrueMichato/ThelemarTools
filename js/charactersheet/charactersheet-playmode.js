@@ -1759,11 +1759,13 @@ export class CharacterSheetPlayMode {
 				const name = this._ce("span", "pm-item-power__name", row);
 				name.textContent = power.isToggle ? `${power.isActive ? "Deactivate" : "Activate"} ${power.name}` : power.name;
 				const meta = this._ce("span", "pm-item-power__meta", row);
-				meta.textContent = power.chargesCost
-					? `${power.itemName} · ${power.chargesCost} charge${power.chargesCost === 1 ? "" : "s"} · ${power.chargesCurrent}/${power.chargesMax}`
-					: power.usesMax
-						? `${power.itemName} · ${power.usesCurrent}/${power.usesMax} uses${power.spellSaveDc ? ` · DC ${power.spellSaveDc}` : ""}${power.spellAttackBonus != null ? ` · ${power.spellAttackBonus >= 0 ? "+" : ""}${power.spellAttackBonus} attack` : ""}`
-						: `${power.itemName}${power.isReferenceOnly ? " · rules reference" : ""}`;
+				meta.textContent = power.materialEnergyStore
+					? `${power.itemName} · ${power.resourceCurrent}/${power.resourceMax} stored`
+					: power.chargesCost
+						? `${power.itemName} · ${power.chargesCost} charge${power.chargesCost === 1 ? "" : "s"} · ${power.chargesCurrent}/${power.chargesMax}`
+						: power.usesMax
+							? `${power.itemName} · ${power.usesCurrent}/${power.usesMax} uses${power.spellSaveDc ? ` · DC ${power.spellSaveDc}` : ""}${power.spellAttackBonus != null ? ` · ${power.spellAttackBonus >= 0 ? "+" : ""}${power.spellAttackBonus} attack` : ""}`
+							: `${power.itemName}${power.isReferenceOnly ? " · rules reference" : ""}`;
 				if (power.isReferenceOnly) {
 					CharacterSheetClassUtils.applyItemPowerPreview?.(row, power);
 					continue;

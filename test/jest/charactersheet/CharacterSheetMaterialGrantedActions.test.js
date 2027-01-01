@@ -218,7 +218,9 @@ describe("a granted action whose prose names a cost must declare that cost", () 
 			.filter(([pattern]) => grantedActions.some(fx => pattern.test(fx.note || "")))
 			.map(([, expected]) => expected);
 
-		expect(live).toEqual(["bonus"]);
+		// "action" is Palladline Absorption: its cost is a Reaction (declared), and its prose
+		// says the absorbed breath comes back out "As an action" — a follow-up, not the cost.
+		expect(live).toEqual(["bonus", "action"]);
 	});
 
 	it("a declared cost does not have to be repeated in the prose", () => {

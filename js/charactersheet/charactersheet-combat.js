@@ -2316,7 +2316,44 @@ class CharacterSheetCombat {
 					&& this._getInstabilityCandidates(ctx).length > 0,
 				handler: (ctx) => this._pOfferMaterialInstability(ctx),
 			},
+			{
+				// Quiverium-family stored energy: "once per turn, when the wearer hits a
+				// creature with a melee attack, they can release the stored energy". Offered,
+				// never auto-spent — a full store is worth saving for the right blow.
+				id: "materialEnergyRelease",
+				label: "Release stored energy",
+				deferred: true,
+				predicate: (ctx) => ctx.isMelee
+					&& !ctx.attack?.isSpell
+					&& !ctx.isFumble
+					&& (this._state.getMaterialEnergyStores?.() || []).some(store => store.canRelease),
+				handler: (ctx) => this._pOfferMaterialEnergyRelease(ctx),
+			},
 		];
+	}
+
+	async _pOfferMaterialEnergyRelease (ctx) {
+		const stores = (this._state.getMaterialEnergyStores?.() || []).filter(store => store.canRelease);
+		if (!stores.length) return false;
+		const didHit = await CharacterSheetModal.pGetUserBoolean({
+			title: `${ctx.attack?.name || "Melee attack"} — Release stored energy`,
+			htmlDescription: `Stored energy releases only when the attack hits a creature. ${stores.map(store => `${store.materialName} holds ${store.amount}.`).join(" ")}`,
+			textYes: "Hit",
+			textNo: "Miss",
+			rollFollowup: ctx.rollFollowup,
+		});
+		if (!didHit) return false;
+		const store = stores.length === 1
+			? stores[0]
+			: await InputUiUtil.pGetUserEnum({
+				title: "Release which store?",
+				fnGetShowModal: opts => CharacterSheetModal.pGetShow(opts),
+				values: stores,
+				fnDisplay: it => `${it.materialName} (${it.itemName}) — ${it.amount} stored`,
+				isResolveItem: true,
+			});
+		if (!store) return false;
+		return this._page?._inventory?._pInvokeItemPower?.(store.itemId, "mat:energy", {returnResult: true});
 	}
 
 	async _pOfferEfaArcaneJolt (ctx) {
@@ -10585,11 +10622,13 @@ class CharacterSheetCombat {
 				CharacterSheetClassUtils.applyItemPowerPreview?.(row, power);
 				const body = e_({tag: "div", clazz: "cs-combat-item-power__body"});
 				body.append(e_({tag: "div", clazz: "cs-combat-item-power__name", txt: power.name}));
-				const meta = power.chargesCost
-					? `${power.itemName} · ${power.chargesCost} charge${power.chargesCost === 1 ? "" : "s"} · ${power.chargesCurrent}/${power.chargesMax}`
-					: power.usesMax
-						? `${power.itemName} · ${power.usesCurrent}/${power.usesMax} uses${power.spellSaveDc ? ` · DC ${power.spellSaveDc}` : ""}${power.spellAttackBonus != null ? ` · ${power.spellAttackBonus >= 0 ? "+" : ""}${power.spellAttackBonus} attack` : ""}`
-						: `${power.itemName}${power.isReferenceOnly ? " · rules reference" : ""}`;
+				const meta = power.materialEnergyStore
+					? `${power.itemName} · ${power.resourceCurrent}/${power.resourceMax} stored`
+					: power.chargesCost
+						? `${power.itemName} · ${power.chargesCost} charge${power.chargesCost === 1 ? "" : "s"} · ${power.chargesCurrent}/${power.chargesMax}`
+						: power.usesMax
+							? `${power.itemName} · ${power.usesCurrent}/${power.usesMax} uses${power.spellSaveDc ? ` · DC ${power.spellSaveDc}` : ""}${power.spellAttackBonus != null ? ` · ${power.spellAttackBonus >= 0 ? "+" : ""}${power.spellAttackBonus} attack` : ""}`
+							: `${power.itemName}${power.isReferenceOnly ? " · rules reference" : ""}`;
 				body.append(e_({tag: "div", clazz: "cs-combat-item-power__meta", txt: meta}));
 				if (power.isReferenceOnly) {
 					row.append(body);

@@ -15896,10 +15896,62 @@ Renderer.homecraft = class {
 
 Renderer.crafting = class {
 	/**
+	 * A material's authored colour as safe CSS, or null. Colours are data, and they land in a
+	 * `style` attribute, so only a hex value or a plain gradient made of colour stops, angles
+	 * and lengths is accepted: no quotes, semicolons, nested functions or `url()`.
+	 */
+	static getItemMaterialColorCss (ent) {
+		const css = `${ent?.color?.css ?? ""}`.trim();
+		if (/^#[0-9a-f]{3,8}$/i.test(css)) return css;
+		if (/^(?:repeating-)?(?:linear|radial)-gradient\([a-z0-9#%,. ]+\)$/i.test(css)) return css;
+		return null;
+	}
+
+	/**
+	 * A visible swatch of what the material looks like. Styled inline so it renders in any
+	 * hover, including on pages that never load the Crafting stylesheet.
+	 */
+	static getItemMaterialSwatchHtml (ent, {className = "", isInline = true} = {}) {
+		const css = Renderer.crafting.getItemMaterialColorCss(ent);
+		if (!css) return "";
+		const isGradient = css.includes("gradient");
+		const label = `${ent.name || "Material"} colour`.qq();
+		return `<span class="${className}" role="img" aria-label="${label}" title="${label}" style="display:${isInline ? "inline-block" : "block"};width:${isGradient ? "3.2em" : "1.1em"};height:1.1em;border:1px solid currentColor;border-radius:${isGradient ? "3px" : "50%"};vertical-align:-0.2em;background:${css}"></span>`;
+	}
+
+	static _isItemMaterial (ent) {
+		return ent?.__prop === "itemMaterial" || (ent?.protection !== undefined && ent?.magicCapacity !== undefined && !ent?.harvest);
+	}
+
+	/** What the sheet's material picker and item rows need from a hover: look, axes, rules. */
+	static _getCompactRenderedString_itemMaterial (ent) {
+		const renderer = Renderer.get();
+		const ptSubtitle = [
+			Parser.craftingCategoryToFull(ent.materialCategory),
+			ent.rarity && !["none", "unknown"].includes(ent.rarity) ? `${ent.rarity}`.toTitleCase() : null,
+			ent.price?.display || null,
+		].filter(Boolean).join(" \u2022 ");
+		const swatch = Renderer.crafting.getItemMaterialSwatchHtml(ent);
+		const density = ent.densityVaries || ent.density == null ? "Varies" : `${ent.density} g/cm\u00B3`;
+		const axes = Parser.ITEM_MATERIAL_AXES
+			.filter(Boolean)
+			.map(axis => `<b>${axis.full}</b> ${Parser.itemMaterialAxisToFull(ent[axis.key], {isSigned: axis.isSigned})}`)
+			.join(" &bull; ");
+		const appliesTo = (ent.appliesTo || []).map(Parser.itemMaterialAppliesToFull).join(", ");
+		return `${Renderer.utils.getExcludedTr({entity: ent, dataProp: "itemMaterial", page: UrlUtil.PG_CRAFTING})}
+		${Renderer.utils.getNameTr(ent, {page: UrlUtil.PG_CRAFTING})}
+		${ptSubtitle ? `<tr><td colspan="6" class="ve-pt-0"><i>${ptSubtitle}</i></td></tr>` : ""}
+		<tr><td colspan="6" class="ve-pt-1">${swatch ? `${swatch} ` : ""}<b>Density</b> ${density}${appliesTo ? ` &bull; <b>Applies to</b> ${appliesTo}` : ""}</td></tr>
+		<tr><td colspan="6" class="ve-pt-1">${axes}</td></tr>
+		<tr><td colspan="6" class="ve-pt-2">${renderer.render({entries: ent.entries || []}, 1)}</td></tr>`;
+	}
+
+	/**
 	 * Compact stat block for hovers and search previews. The full stat block lives in
 	 * `js/render-crafting.js`; this is a deliberately leaner summary.
 	 */
 	static getCompactRenderedString (ent) {
+		if (Renderer.crafting._isItemMaterial(ent)) return Renderer.crafting._getCompactRenderedString_itemMaterial(ent);
 		const renderer = Renderer.get();
 
 		const ptSubtitle = [

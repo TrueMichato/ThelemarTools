@@ -142,3 +142,40 @@ describe("TGTT item-material property rule references", () => {
 		}
 	});
 });
+
+describe("item material swatch and hover", () => {
+	const stormquiver = CRAFTING_DATA.itemMaterial.find(it => it.name === "Stormquiver");
+
+	it("draws gradients and hex colours, and refuses anything that could escape the style", () => {
+		expect(Renderer.crafting.getItemMaterialColorCss({color: {css: "#aabbcc"}})).toBe("#aabbcc");
+		expect(Renderer.crafting.getItemMaterialColorCss({color: {css: "linear-gradient(90deg, #111 0%, #eee 100%)"}})).toMatch(/^linear-gradient/);
+		[
+			"url(https://evil.example/x.png)",
+			"linear-gradient(90deg, red, blue); background-image: url(x)",
+			"#fff\" onmouseover=\"alert(1)",
+			"expression(alert(1))",
+		].forEach(css => expect(Renderer.crafting.getItemMaterialColorCss({color: {css}})).toBeNull());
+		expect(Renderer.crafting.getItemMaterialSwatchHtml({name: "Bad", color: {css: "url(x)"}})).toBe("");
+	});
+
+	it("shows every catalog material's colour that it authored", () => {
+		const unrendered = CRAFTING_DATA.itemMaterial
+			.filter(it => it.color?.css && !Renderer.crafting.getItemMaterialColorCss(it))
+			.map(it => it.name);
+		expect(unrendered).toEqual([]);
+	});
+
+	it("renders a compact hover with the look, the axes, and the rules", () => {
+		const html = Renderer.crafting.getCompactRenderedString({...stormquiver, __prop: "itemMaterial"});
+		expect(html).toContain("background:linear-gradient");
+		expect(html).toMatch(/Protection/);
+		expect(html).toMatch(/Lightning or Thunder/);
+	});
+
+	it("links the sheet's material name to that hover", () => {
+		const html = CharacterSheetMaterials.getMaterialHoverHtml(stormquiver);
+		expect(html).toContain(`data-vet-page="${UrlUtil.PG_CRAFTING}"`);
+		expect(html).toContain(UrlUtil.URL_TO_HASH_BUILDER.itemMaterial(stormquiver));
+		expect(html).toContain("Stormquiver");
+	});
+});

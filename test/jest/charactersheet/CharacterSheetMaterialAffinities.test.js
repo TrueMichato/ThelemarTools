@@ -190,17 +190,33 @@ describe("Affinities whose prose named an action cost now have one", () => {
 });
 
 describe("Affinities with a cost that is not an action stay reference-only", () => {
-	it.each([
-		["Mineralite", "Mineralite Mending"],
-		["Deathglass", "Deathglass Charge"],
-	])("%s surfaces %s without pretending it is an action", (materialName, powerName) => {
+	it("Deathglass surfaces Deathglass Charge without pretending it is an action", () => {
 		const st = makeState();
-		const type = materialName === "Deathglass" ? "M" : "SCF";
-		addMaterialItem(st, {name: `${materialName} Piece`, materialName, type});
-		const power = materialPowers(st).find(p => p.name === powerName);
+		addMaterialItem(st, {name: "Deathglass Piece", materialName: "Deathglass", type: "M"});
+		const power = materialPowers(st).find(p => p.name === "Deathglass Charge");
 		expect(power).toBeTruthy();
 		expect(power.isReferenceOnly).toBe(true);
 		expect(power.unavailableReason).toBe("Rules reference only; resolve this effect manually.");
+	});
+
+	// "Once per day" is a limit the sheet CAN hold, so Mineralite is no longer prose: the use
+	// is spent from the Actions hub and comes back with the day, with no action economy.
+	it("tracks Mineralite Mending's once-per-day use and restores it on a Long Rest", () => {
+		const st = makeState();
+		addMaterialItem(st, {name: "Mineralite Piece", materialName: "Mineralite", type: "SCF"});
+		const power = materialPowers(st).find(p => p.name === "Mineralite Mending");
+		expect(power.isReferenceOnly).toBe(false);
+		expect(power.actionType).toBe("other");
+		expect([power.usesCurrent, power.usesMax]).toEqual([1, 1]);
+
+		expect(st.invokeItemPower(power.itemId, power.id).ok).toBe(true);
+		const spent = materialPowers(st).find(p => p.name === "Mineralite Mending");
+		expect(spent.usesCurrent).toBe(0);
+		expect(spent.isAvailable).toBe(false);
+		expect(st.invokeItemPower(power.itemId, power.id).ok).toBe(false);
+
+		st.restoreItemPowerUses("long");
+		expect(materialPowers(st).find(p => p.name === "Mineralite Mending").usesCurrent).toBe(1);
 	});
 
 	it("still carries Deathglass's full charge rule, dice included", () => {

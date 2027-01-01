@@ -7227,6 +7227,17 @@ class CharacterSheetInventory {
 				return false;
 			}
 		}
+		if (power.materialEnergyStore?.releaseDamageTypes?.length > 1) {
+			damageType = await InputUiUtil.pGetUserEnum({
+				title: `${power.name} — Damage Type`,
+				fnGetShowModal: opts => CharacterSheetModal.pGetShow(opts),
+				htmlDescription: `Release ${power.materialEnergyStore.amount} stored energy into this melee hit as which damage type?`,
+				values: power.materialEnergyStore.releaseDamageTypes,
+				fnDisplay: type => type.toTitleCase(),
+				isResolveItem: true,
+			});
+			if (damageType == null || !canCommit()) return false;
+		}
 		if (power.forcedMovementReduction) {
 			const distanceFeet = await InputUiUtil.pGetUserNumber({
 				title: "Forced movement distance (feet)",
@@ -7709,7 +7720,9 @@ class CharacterSheetInventory {
 		const notes = CharacterSheetMaterials.getMaterialNotes(item, material);
 		const summary = CharacterSheetMaterials.getSummary(material, item);
 
-		let html = `<p><strong>Material:</strong> ${esc(material.name)}${summary ? ` <span class="ve-muted ve-small">(${esc(summary)})</span>` : ""}</p>`;
+		let html = `<p><strong>Material:</strong> ${CharacterSheetMaterials.getMaterialHoverHtml(material)}${summary ? ` <span class="ve-muted ve-small">(${esc(summary)})</span>` : ""}</p>`;
+		const description = CharacterSheetMaterials.getMaterialDescription(material);
+		if (description) html += `<p class="ve-small ve-muted">${esc(description)}</p>`;
 
 		const mc = this._state.getMagicCapacityStatus?.(item.id);
 		if (mc) {
@@ -9132,7 +9145,7 @@ class CharacterSheetInventory {
 								<span>${modelWeaponStatus.label}</span>
 							</span>
 						` : ""}
-						${materialEntity ? `<span class="ve-small charsheet__item-material-badge" title="${(`${materialEntity.name} — ${CharacterSheetMaterials.getSummary(materialEntity, item)}`).replace(/"/g, "&quot;")}"><span aria-hidden="true">⚙</span> <span class="sr-only">Material:</span>${materialEntity.name}<span class="sr-only"> — ${CharacterSheetMaterials.getSummary(materialEntity, item)}</span></span>` : ""}
+						${materialEntity ? `<span class="ve-small charsheet__item-material-badge"><span class="sr-only">Material:</span>${CharacterSheetMaterials.getMaterialHoverHtml(materialEntity)}<span class="sr-only"> — ${CharacterSheetMaterials.getSummary(materialEntity, item)}</span></span>` : ""}
 						${iounHost ? `<span class="ve-small charsheet__item-material-badge" title="${iounSetStatusTitle.qq()}"><span aria-hidden="true">◉</span> Set in ${iounHostName.qq()}${isIounMatrixDoubled ? " · Numeric effects ×2" : (isIounMatrixExcluded ? " · Fragment not doubled" : "")}</span>` : ""}
 						${mcStatus ? `<button type="button" class="ve-small charsheet__item-mc-badge charsheet__item-mc-badge--${mcStatus.isSuppressing ? "suppress" : mcStatus.isOverloaded ? "over" : "ok"} charsheet__item-mc-config" title="${this._getMagicCapacityTooltip(materialEntity, mcStatus).replace(/"/g, "&quot;")}" aria-label="${CharacterSheetMaterials.getMagicCapacityAriaLabel(materialEntity, mcStatus).replace(/"/g, "&quot;")}"><span aria-hidden="true">✦ ${mcStatus.count}/${mcStatus.capacityDisplay}</span></button>` : ""}
 						${this._page.getMaterialsModule?.()?.getDegradationBadgeHtml(item.id) || ""}

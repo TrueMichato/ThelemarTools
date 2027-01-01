@@ -15593,7 +15593,7 @@ class CharacterSheetState {
 			let value = Number(mod.value) || 0;
 			if (mod.proficiencyBonus) value += this.getProficiencyBonus();
 			if (value <= 0) continue;
-			sources.push({name: mod.name, value});
+			sources.push({name: mod.name, value, itemId: mod.sourceItemId || null});
 		}
 
 		return {total: sources.reduce((sum, src) => sum + src.value, 0), sources, suppressed};
@@ -15653,23 +15653,33 @@ class CharacterSheetState {
 	 * @param {string|null} damageType lowercase damage type
 	 * @param {object} [opts]
 	 * @param {boolean} [opts.isMagicalDamage=false] Suppresses DR that is limited to nonmagical damage.
-	 * @returns {{damage: number, raw: number, reduction: number, applied: "immunity"|"resistance"|"vulnerability"|null}}
+	 * @returns {{damage: number, raw: number, reduction: number, applied: "immunity"|"resistance"|"vulnerability"|null, prevented: Array<{name: string, itemId: ?string, amount: number}>}}
 	 */
 	applyDamageDefenses (damage, damageType, {isMagicalDamage = false} = {}) {
 		const raw = Math.max(0, Math.floor(Number(damage) || 0));
 		const type = damageType ? String(damageType).toLowerCase() : null;
-		if (type && this.hasImmunity(type)) return {damage: 0, raw, reduction: 0, applied: "immunity"};
+		if (type && this.hasImmunity(type)) return {damage: 0, raw, reduction: 0, applied: "immunity", prevented: []};
 
 		// Deliberately computed even when `type` is null: an unscoped reduction ("reduce all
 		// damage by 3") is not conditional on the attacker having named a damage type. The
 		// previous early return on `!type` sat above this point, so placing DR after it would
 		// have made every untyped hit bypass the reduction entirely.
-		const reduction = this.getDamageReduction(type, {isMagicalDamage}).total;
+		const {total: reduction, sources} = this.getDamageReduction(type, {isMagicalDamage});
 		const reduced = Math.max(0, raw - reduction);
 
-		if (type && this.hasResistance(type)) return {damage: Math.floor(reduced / 2), raw, reduction, applied: "resistance"};
-		if (type && this.hasVulnerability(type)) return {damage: reduced * 2, raw, reduction, applied: "vulnerability"};
-		return {damage: reduced, raw, reduction, applied: null};
+		// What each source ACTUALLY prevented: a 3-point reduction against a 2-damage hit
+		// prevents 2, and stacked reductions are charged in order. Quiverium stores exactly
+		// this number, so it must not be the nominal reduction.
+		let remaining = raw;
+		const prevented = sources.map(src => {
+			const amount = Math.min(src.value, remaining);
+			remaining -= amount;
+			return {name: src.name, itemId: src.itemId || null, amount};
+		}).filter(it => it.amount > 0);
+
+		if (type && this.hasResistance(type)) return {damage: Math.floor(reduced / 2), raw, reduction, applied: "resistance", prevented};
+		if (type && this.hasVulnerability(type)) return {damage: reduced * 2, raw, reduction, applied: "vulnerability", prevented};
+		return {damage: reduced, raw, reduction, applied: null, prevented};
 	}
 
 	/**
@@ -15706,6 +15716,9 @@ class CharacterSheetState {
 		const defenses = !unpreventable && !skipDefenses
 			? this.applyDamageDefenses(damage, damageType, {isMagicalDamage})
 			: {damage, applied: null};
+		// Stored before the early returns: a hit Quiverium absorbs completely is the one that
+		// charges it most, and it lands on the `damage <= 0` exit.
+		if (defenses.prevented?.length) this._storeMaterialEnergy(defenses.prevented);
 		damage = defenses.damage;
 		if (damage <= 0 && defenses.applied === "immunity") {
 			this._updateBloodiedCondition();
@@ -20223,6 +20236,176 @@ class CharacterSheetState {
 		return out;
 	}
 
+	// #region Material stored energy (Quiverium family)
+	// "Armor or a shield made of quiverium reduces the Bludgeoning and Thunder damage its
+	// wearer takes by 3. It stores the damage it prevents, up to 20 points. Stored energy fades
+	// after 1 minute. Once per turn, when the wearer hits a creature with a melee attack, they
+	// can release the stored energy … dealing extra Thunder damage equal to the energy stored."
+	//
+	// State lives in `_data.materialEnergy[inventoryRowId] = {amount, roundsRemaining,
+	// expiresMinute, releasedRound}`. One minute is ten rounds in combat; outside combat it is
+	// one minute of the sheet's game clock, which rests and declared time advance — so a rest
+	// empties the store without a rest-specific hook.
+
+	static MATERIAL_ENERGY_ROUNDS_PER_MINUTE = 10;
+
+	/** @returns {Array<{itemId: string, itemName: string, materialName: string, spec: object}>} */
+	_getMaterialEnergyHosts () {
+		return this.getEquippedMaterialEffects()
+			.filter(it => it.fx.energyStore)
+			.map(({invItem, item, material, fx}) => ({
+				itemId: invItem.id || item.id,
+				itemName: item.name || "",
+				materialName: material.name,
+				spec: fx.energyStore,
+			}));
+	}
+
+	_getMaterialEnergyRecord (itemId) {
+		const record = this._data.materialEnergy?.[itemId];
+		if (!record || !(Number(record.amount) > 0)) return null;
+		const isExpiredByRounds = record.roundsRemaining != null && record.roundsRemaining <= 0;
+		const isExpiredByClock = Number.isSafeInteger(record.expiresMinute) && this.getGameTimeMinutes() >= record.expiresMinute;
+		if (isExpiredByRounds || isExpiredByClock) return null;
+		return record;
+	}
+
+	/**
+	 * Every equipped energy-storing item, with its current store. Expired stores read as empty.
+	 * @returns {Array<{itemId: string, itemName: string, materialName: string, amount: number, max: number, releaseDamageTypes: string[], durationMinutes: number, roundsRemaining: ?number, canRelease: boolean, rider: ?object}>}
+	 */
+	getMaterialEnergyStores () {
+		return this._getMaterialEnergyHosts().map(host => {
+			const record = this._getMaterialEnergyRecord(host.itemId);
+			const amount = Math.min(host.spec.max, Number(record?.amount) || 0);
+			const releasedThisTurn = this.isInCombat() && record?.releasedRound === this.getCombatRound();
+			return {
+				itemId: host.itemId,
+				itemName: host.itemName,
+				materialName: host.materialName,
+				amount,
+				max: host.spec.max,
+				releaseDamageTypes: host.spec.releaseDamageTypes,
+				durationMinutes: host.spec.durationMinutes,
+				roundsRemaining: record?.roundsRemaining ?? null,
+				canRelease: amount > 0 && !releasedThisTurn,
+				releasedThisTurn,
+				rider: host.spec.rider,
+			};
+		});
+	}
+
+	getMaterialEnergyStore (itemId) {
+		const row = this._findInventoryRow(itemId);
+		const key = row?.id || itemId;
+		return this.getMaterialEnergyStores().find(it => it.itemId === key) || null;
+	}
+
+	/**
+	 * Bank damage a material's own reduction prevented. Only prevention from the SAME item's
+	 * reduction counts: a Quiverium shield does not drink a blow its wearer's Adamantine
+	 * plate already stopped.
+	 * @param {Array<{itemId: ?string, amount: number}>} prevented from applyDamageDefenses()
+	 * @returns {Array<{itemId: string, stored: number, amount: number}>}
+	 */
+	_storeMaterialEnergy (prevented) {
+		const hosts = this._getMaterialEnergyHosts();
+		if (!hosts.length) return [];
+		const out = [];
+		for (const src of prevented || []) {
+			const host = src.itemId && hosts.find(it => it.itemId === src.itemId);
+			if (!host || !(src.amount > 0)) continue;
+			const before = Number(this._getMaterialEnergyRecord(host.itemId)?.amount) || 0;
+			const amount = Math.min(host.spec.max, before + src.amount);
+			this._data.materialEnergy ||= {};
+			const prior = this._data.materialEnergy[host.itemId] || {};
+			// Each new absorption restarts the minute: the wording ties fading to the energy,
+			// and a store that emptied mid-fight because an earlier blow started its clock
+			// would punish the wearer for being hit more.
+			this._data.materialEnergy[host.itemId] = {
+				amount,
+				roundsRemaining: this.isInCombat() ? host.spec.durationMinutes * CharacterSheetState.MATERIAL_ENERGY_ROUNDS_PER_MINUTE : null,
+				expiresMinute: this.getGameTimeMinutes() + host.spec.durationMinutes,
+				releasedRound: prior.releasedRound ?? null,
+			};
+			out.push({itemId: host.itemId, stored: amount - before, amount});
+		}
+		return out;
+	}
+
+	/**
+	 * Release an item's whole store as extra damage on a melee hit. Once per turn in combat.
+	 * @param {string} itemId
+	 * @param {object} [opts]
+	 * @param {?string} [opts.damageType] Required when the material offers a choice (Stormquiver).
+	 * @returns {{ok: boolean, reason?: string, amount?: number, damageType?: string, rider?: ?string}}
+	 */
+	releaseMaterialEnergy (itemId, {damageType = null} = {}) {
+		const store = this.getMaterialEnergyStore(itemId);
+		if (!store) return {ok: false, reason: "That item does not store energy."};
+		if (!store.amount) return {ok: false, reason: `${store.materialName} holds no stored energy.`};
+		if (store.releasedThisTurn) return {ok: false, reason: `${store.materialName} energy was already released this turn.`};
+		const type = damageType ? String(damageType).toLowerCase() : null;
+		if (store.releaseDamageTypes.length > 1 && !type) return {ok: false, reason: `Choose ${store.releaseDamageTypes.join(" or ")} damage.`};
+		if (type && !store.releaseDamageTypes.includes(type)) return {ok: false, reason: `${store.materialName} releases ${store.releaseDamageTypes.join(" or ")} damage.`};
+		this._data.materialEnergy[store.itemId] = {
+			amount: 0,
+			roundsRemaining: null,
+			expiresMinute: null,
+			releasedRound: this.isInCombat() ? this.getCombatRound() : null,
+		};
+		const rider = store.rider && store.amount >= store.rider.minAmount ? store.rider.text : null;
+		return {ok: true, amount: store.amount, damageType: type || store.releaseDamageTypes[0], materialName: store.materialName, rider};
+	}
+
+	/** Let a store dissipate (the DM rules a minute has passed). */
+	clearMaterialEnergy (itemId = null) {
+		if (!this._data.materialEnergy) return;
+		if (itemId == null) { this._data.materialEnergy = {}; return; }
+		const row = this._findInventoryRow(itemId);
+		delete this._data.materialEnergy[row?.id || itemId];
+	}
+
+	getMaterialEnergySnapshot () {
+		return JSON.parse(JSON.stringify(this._data.materialEnergy || {}));
+	}
+
+	restoreMaterialEnergySnapshot (snapshot) {
+		if (snapshot && typeof snapshot === "object") this._data.materialEnergy = JSON.parse(JSON.stringify(snapshot));
+	}
+
+	_advanceMaterialEnergyRound () {
+		for (const [id, record] of Object.entries(this._data.materialEnergy || {})) {
+			if (record?.roundsRemaining == null) continue;
+			record.roundsRemaining--;
+			if (record.roundsRemaining <= 0) delete this._data.materialEnergy[id];
+		}
+	}
+	// #endregion
+
+	/**
+	 * Material-granted powers with a per-rest limit (Aureline, Palladline, Speculum).
+	 * Their spent uses live in the row's `itemPowerUses`, keyed by the power id, like any
+	 * other item power — so the shared invoke path debits them with no special case.
+	 */
+	_restoreMaterialPowerUses (restType) {
+		if (typeof CharacterSheetMaterials === "undefined") return 0;
+		let restored = 0;
+		for (const row of this._data.inventory || []) {
+			if (!row.item?.material?.name || !row.item.itemPowerUses) continue;
+			const material = CharacterSheetMaterials.resolveMaterial(row.item, this._itemMaterialCatalog || []);
+			if (!material) continue;
+			for (const act of CharacterSheetMaterials.getMaterialEffects(row.item, material).grantedActions) {
+				if (!act.usesMax || !(act.id in row.item.itemPowerUses)) continue;
+				const isDue = restType === "long" ? ["long", "day"].includes(act.recharge) : restType === "dawn" && act.recharge === "day";
+				if (!isDue) continue;
+				if (row.item.itemPowerUses[act.id] < act.usesMax) restored++;
+				delete row.item.itemPowerUses[act.id];
+			}
+		}
+		return restored;
+	}
+
 	_recalculateMaterialModifiers ({isDeferAggregate = false} = {}) {
 		if (!Array.isArray(this._data.namedModifiers)) this._data.namedModifiers = [];
 
@@ -20230,7 +20413,7 @@ class CharacterSheetState {
 		this._data.namedModifiers = this._data.namedModifiers.filter(m => m.sourceType !== "itemMaterial");
 
 		let added = false;
-		for (const {item, material, fx} of this.getEquippedMaterialEffects()) {
+		for (const {invItem, item, material, fx} of this.getEquippedMaterialEffects()) {
 			for (const mod of fx.conditionalModifiers) {
 				this._data.namedModifiers.push({
 					id: CryptUtil.uid(),
@@ -20268,6 +20451,9 @@ class CharacterSheetState {
 					damageTypes: dr.damageTypes?.length ? [...dr.damageTypes] : ["bludgeoning", "piercing", "slashing"],
 					sourceType: "itemMaterial",
 					sourceLabel: item.name || "",
+					// Quiverium stores "the damage it prevents" — which needs to know WHICH
+					// reduction prevented it when armour and a shield both reduce.
+					sourceItemId: invItem.id || item.id || null,
 					enabled: true,
 				});
 				added = true;
@@ -46144,19 +46330,25 @@ class CharacterSheetState {
 				// No authored action cost means the effect rides on something the player is
 				// already doing — an extra attack, a contest on a hit. The sheet cannot resolve
 				// that from a button, so it is surfaced as an explicitly reference-only power
-				// rather than as a button that only pretends to do something.
-				const isReferenceOnly = !act.actionType;
+				// rather than as a button that only pretends to do something. A per-rest limit
+				// is the exception: spending the use IS the thing the sheet can track.
+				const isReferenceOnly = !act.actionType && !act.usesMax;
+				const usesCurrent = act.usesMax
+					? Math.max(0, Math.min(act.usesMax, Number(item.itemPowerUses?.[act.id] ?? act.usesMax)))
+					: null;
 				const unavailableReason = !item.equipped
 					? "Equip this item to use its powers."
 					: item.requiresAttunement && !item.attuned
 						? "Attune to this item to use its powers."
 						: isReferenceOnly
 							? "Rules reference only; resolve this effect manually."
-							: null;
+							: act.usesMax && !usesCurrent
+								? `No uses left until your next ${act.recharge === "day" ? "dawn or Long Rest" : "Long Rest"}.`
+								: null;
 				out.push({
 					id: act.id,
 					name: act.name,
-					actionType: act.actionType || "special",
+					actionType: act.actionType || (act.usesMax ? "other" : "special"),
 					kind: "ability",
 					description: act.note || "",
 					isReferenceOnly,
@@ -46169,8 +46361,49 @@ class CharacterSheetState {
 					requiresEquipped: true,
 					chargesCurrent: item.chargesCurrent ?? item.charges ?? 0,
 					chargesMax: item.charges || 0,
-					usesCurrent: null,
+					usesCurrent,
+					...(act.usesMax ? {usesMax: act.usesMax, usesKey: act.id, usageType: act.recharge === "day" ? "daily" : "long"} : {}),
 					isActive: !!item.itemPowerStates?.[act.id]?.active,
+					isAvailable: !unavailableReason,
+					unavailableReason,
+				});
+			}
+
+			// --- Material stored energy (Quiverium, Stormquiver, Hushmetal, …) ---
+			// The store is a resource the player watches fill, so it is a live power card with
+			// its count rather than prose: Release spends it on a melee hit, once per turn.
+			const energy = item._materialEffects?.energyStore && item.equipped
+				? this.getMaterialEnergyStore(item.id)
+				: null;
+			if (energy) {
+				const types = energy.releaseDamageTypes.join(" or ");
+				const unavailableReason = !energy.amount
+					? `Nothing stored yet. It fills with the damage this ${item.name} prevents.`
+					: energy.releasedThisTurn
+						? "Already released this turn."
+						: null;
+				out.push({
+					id: "mat:energy",
+					name: `${energy.materialName} Stored Energy`,
+					actionType: "onHit",
+					kind: "ability",
+					description: `When you hit a creature with a melee attack, you can release all the stored energy as extra ${types} damage equal to the energy released. Once per turn. The store holds up to ${energy.max} points of damage this item prevents, and fades ${energy.durationMinutes} minute${energy.durationMinutes === 1 ? "" : "s"} after it last absorbed any.${energy.rider?.text ? ` ${energy.rider.text}` : ""}`,
+					isReferenceOnly: false,
+					invokeLabel: "Release",
+					materialPower: true,
+					materialEnergyStore: energy,
+					materialName: energy.materialName,
+					itemId: item.id,
+					itemName: item.name,
+					itemSource: item.source,
+					itemHoverData: item,
+					requiresEquipped: true,
+					chargesCurrent: item.chargesCurrent ?? item.charges ?? 0,
+					chargesMax: item.charges || 0,
+					usesCurrent: null,
+					resourceCurrent: energy.amount,
+					resourceMax: energy.max,
+					isActive: false,
 					isAvailable: !unavailableReason,
 					unavailableReason,
 				});
@@ -46398,6 +46631,21 @@ class CharacterSheetState {
 		if (power.efaArcaneArmorAction) return this._invokeEfaArcaneArmorItemPower(power);
 		if (power.efaArcaneArmorModelAction) return this._invokeEfaArcaneArmorModelItemPower(power, efaArmorer);
 		if (power.kind === "storedSpell") return {ok: false, reason: "Resolve the stored spell effect before committing its use.", requiresEffectCommit: true, power};
+		if (power.materialEnergyStore) {
+			const released = this.releaseMaterialEnergy(itemId, {damageType});
+			if (!released.ok) return released;
+			return {
+				ok: true,
+				power,
+				chargesCurrent: power.chargesCurrent,
+				chargesMax: power.chargesMax,
+				usesCurrent: null,
+				resourceCurrent: null,
+				isActive: false,
+				released,
+				message: `${released.materialName}: released ${released.amount} ${released.damageType} damage. Add it to this hit's damage.${released.rider ? ` ${released.rider}` : ""}`,
+			};
+		}
 		if (power.gemstonePower) {
 			const found = this._findGemstoneByInstanceId(power.gemInstanceId);
 			if (!found) return {ok: false, reason: "Gemstone not found."};
@@ -46561,7 +46809,7 @@ class CharacterSheetState {
 				item.itemPowerUses[power.usesKey] = power.usesMax;
 			}
 		}
-		return restored;
+		return restored + this._restoreMaterialPowerUses(restType);
 	}
 
 	/**
@@ -82800,6 +83048,7 @@ class CharacterSheetState {
 		this._data.sanguineMasteryLastRerollRound = null;
 		this.applyHybridRegenerationAtTurnStart();
 		this.applyTurnStartEffects();
+		this._advanceMaterialEnergyRound();
 		const expired = [];
 
 		for (const modifier of this._data.namedModifiers || []) {
