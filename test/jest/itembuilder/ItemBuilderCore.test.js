@@ -1,4 +1,7 @@
 import "../charactersheet/setup.js";
+import "../../../js/parser.js";
+import "../../../js/utils.js";
+import "../../../js/render.js";
 import {ItemBuilderCore} from "../../../js/itembuilder/itembuilder-core.js";
 import {
 	getEligibleUpgrades,
@@ -267,6 +270,45 @@ describe("ItemBuilderCore", () => {
 			catalogs,
 		);
 		expect(secondCanonical).toEqual(canonical);
+	});
+
+	test.each([["Darkmetal", 19, 1, 1], ["Staradamant", 23, 0, 2]])(
+		"preserves authored shield AC when reopening historical and current %s previews",
+		(name, protection, historicalBonus, currentBonus) => {
+			const material = {name, source: "TGTT", protection, appliesTo: ["shield"]};
+			const raw = {name: "Custom Shield", source: "HB", type: "S|XPHB", acBonus: 3, bonusAc: "+1", material: {name, source: "TGTT"}};
+			const historical = {
+				...raw,
+				acBonus: raw.acBonus + historicalBonus,
+				entries: [{type: "entries", name: `Item Builder: Material - ${name}`, entries: ["Legacy material rules."]}],
+			};
+			const catalogs = {materials: [material]};
+			const canonical = ItemBuilderCore.serialize(ItemBuilderCore.fromItem(historical), catalogs);
+			expect(canonical).toMatchObject({acBonus: 3, bonusAc: "+1"});
+			const preview = ItemBuilderCore.projectForPreview(ItemBuilderCore.fromItem(canonical), catalogs);
+			expect(preview.acBonus).toBe(3 + currentBonus);
+			expect(ItemBuilderCore.serialize(ItemBuilderCore.fromItem(preview), catalogs)).toEqual(canonical);
+			const projected = ItemBuilderCore.projectItem(canonical, catalogs);
+			expect(Renderer.item.getRenderedDamageAndProperties(projected)[0]).toContain(`AC +${3 + currentBonus}`);
+		},
+	);
+
+	test.each([{}, {acBonus: 0}])("preserves an ac-backed shield's separate AC field (%j)", separateAc => {
+		const material = {name: "Staradamant", source: "TGTT", protection: 23, critical: 1, appliesTo: ["shield"]};
+		const raw = {
+			name: "Custom Shield",
+			source: "HB",
+			type: "S|XPHB",
+			rarity: "none",
+			ac: 2,
+			critThreshold: 18,
+			...separateAc,
+			material: {name: material.name, source: material.source},
+		};
+		const catalogs = {materials: [material]};
+		const preview = ItemBuilderCore.projectForPreview(ItemBuilderCore.fromItem(raw), catalogs);
+		expect(preview).toMatchObject({ac: 2, acBonus: 2, critThreshold: 18});
+		expect(ItemBuilderCore.serialize(ItemBuilderCore.fromItem(preview), catalogs)).toEqual(raw);
 	});
 
 	test("deprojects material and upgrade damage-die overrides without repeated drift", () => {

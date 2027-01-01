@@ -3279,8 +3279,10 @@ project the matched inventory entry only, not the full list per weapon.
 
 - **Use `state.getItemRaw(id)`** whenever you need the *unprojected* item. Previewing a
   candidate material against an already-projected item is a bug (it double-applies).
-- Material effects are **structured data** (33 `type` values), never hardcoded per name.
-  Many carry an `appliesTo` gate — Darkmetal's `+1 AC` is `["shield"]` only.
+- Material effects are **structured data** (33 `type` values). Many carry an `appliesTo` gate.
+  Shield Protection is an axis, not an independent `bonusAc` effect: rigid shields add
+  +1 at Protection 18–20 or +2 at 21+, while `shieldFlexible` allows Bonus Action
+  donning/doffing instead. Project AC without rewriting the ordinary shield bonus.
 - Axes are **tri-state**: `number` / `"na"` (cannot apply) / `null` (Varies).
   `magicCapacity` also accepts `"infinity"` / `"-infinity"`.
 - `CharacterSheetMaterials.stepDamageDie` uses the **11-step ladder** (`1d4 … 3d10`) with

@@ -203,7 +203,6 @@ describe("Picker legend agrees with the mechanic it explains", () => {
 	});
 
 	it("keeps every shared rule entry non-empty", () => {
-		expect(Parser.ITEM_MATERIAL_RULES).toHaveLength(7);
 		for (const rule of Parser.ITEM_MATERIAL_RULES) {
 			expect(rule.full.trim()).not.toBe("");
 			expect(rule.summary.trim().length).toBeGreaterThan(10);

@@ -86,3 +86,10 @@ test("the file fallback follows the Sheet ladder and applies material before upg
 		{key: "bonusWeaponDamage", before: "+1", after: builder.bonusWeaponDamage},
 	]);
 });
+
+test("previews the shield AC contribution rather than replacing its base with Protection", () => {
+	const shield = {type: "S|XPHB", ac: 2, bonusAc: 1};
+	const alloy = {name: "Alloy", source: "Demo", protection: 21, damage: 1, critical: 2, appliesTo: ["shield"]};
+	expect(projectComposition({item: shield, material: alloy})).toEqual([{key: "shieldAc", before: 2, after: 4}]);
+	expect(projectComposition({item: shield, material: {...alloy, shieldFlexible: true}})).toEqual([]);
+});

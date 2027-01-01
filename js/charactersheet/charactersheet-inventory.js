@@ -5475,7 +5475,7 @@ class CharacterSheetInventory {
 		return selected;
 	}
 
-	_toggleEquipped (itemId) {
+	async _toggleEquipped (itemId) {
 		const items = this._state.getItems();
 		const item = items.find(i => i.id === itemId);
 		if (!item) return;
@@ -5499,6 +5499,35 @@ class CharacterSheetInventory {
 		const newEquipped = !item.equipped;
 		if (newEquipped && item._summonedSpell?.status === "released") {
 			JqueryUtil.doToast({type: "warning", content: `${item.name} was released and cannot be picked back up. Re-summon it from Attacks after it dissipates at the end of the turn.`});
+			return;
+		}
+
+		if (this._state.getShieldMaterialProfile?.(item)?.flexible) {
+			const options = ["bonus", "action"].filter(type => this._state.isActionTypeAvailable(type, {trackOnlyInCombat: true}));
+			let action = options[0];
+			if (this._state.isInCombat() && options.length > 1) {
+				action = await InputUiUtil.pGetUserEnum({
+					title: `${newEquipped ? "Don" : "Doff"} Shield`,
+					values: options,
+					fnDisplay: type => type === "bonus" ? "Bonus Action" : "Action",
+				});
+				if (action == null) return;
+			}
+			if (!action) {
+				JqueryUtil.doToast({type: "warning", content: "You need an available Action or Bonus Action to don or doff this shield."});
+				return;
+			}
+			const receipt = this._state.donOrDoffFlexibleShield(itemId, newEquipped, action);
+			if (!receipt.ok) {
+				JqueryUtil.doToast({
+					type: "warning",
+					content: receipt.reason === "action-unavailable"
+						? "That action is no longer available."
+						: "The shield changed. Try equipping or unequipping it again.",
+				});
+				return;
+			}
+			this._finishEquipmentChange(itemId, ".charsheet__item-equip");
 			return;
 		}
 

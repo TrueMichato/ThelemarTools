@@ -6,6 +6,7 @@ import "../../js/utils-config.js";
 import "../../js/utils-ui.js";
 import "../../js/filter.js";
 import "../../js/filter-crafting.js";
+import {RenderCrafting} from "../../js/render-crafting.js";
 
 /**
  * `itemMaterial` is the fourth entity type on `crafting.html`, and registering a prop there means
@@ -44,9 +45,9 @@ describe("itemMaterial crafting-page registration", () => {
 			expect(byKey.protection.isSigned).toBe(false);
 		});
 
-		it("shares all seven property explanations and the complete damage progression", () => {
+		it("shares the property and shield explanations and the complete damage progression", () => {
 			expect(Parser.ITEM_MATERIAL_RULES.map(it => it.key)).toEqual([
-				"density", "damage", "protection", "critical", "penetration", "magicCapacity", "color",
+				"density", "damage", "protection", "critical", "penetration", "magicCapacity", "color", "shield",
 			]);
 			expect(Parser.ITEM_MATERIAL_RULES.every(it => it.full && it.summary)).toBe(true);
 			expect(Parser.ITEM_MATERIAL_DAMAGE_DIE_PROGRESSION.map(it => it.die)).toEqual([
@@ -211,7 +212,29 @@ describe("itemMaterial crafting-page registration", () => {
 			]);
 		});
 
+		it("generates the shield reference from the material catalog", () => {
+			const rule = data.craftingRule.find(it => it.name === "Shield Materials" && it.source === "TGTT");
+			const {rows} = rule.entries.find(it => it.type === "table");
+			expect(rows).toHaveLength(29);
+			const namesAt = (column, value) => rows.filter(row => row[column] === value)
+				.map(([tag]) => tag.slice("{@itemMaterial ".length).split("|")[0]).sort();
+			expect(namesAt(2, "Flexible")).toEqual(["Dragonhide", "Galvorline", "Galvorn", "Ghostplate", "Mithraline", "Mithril", "Nightgalvorn", "Ravenmail"]);
+			expect(namesAt(3, "+1")).toEqual(["Darkeline", "Darkmetal", "Dragon Bone", "Dragon Scales", "Mineralite", "Paradox Metal", "Quiverium", "Rootstone", "Stormquiver", "Thirstmetal"]);
+			expect(namesAt(3, "+2")).toEqual(["Adamant", "Adamantine", "Heart Stone", "Hushmetal", "Quiverline", "Staradamant", "Stillmetal"]);
+			expect(namesAt(4, "15")).toEqual(["Crown Gold", "Darkmetal", "Gold", "Platinline", "Platinum", "Stillmetal"]);
+			expect(namesAt(4, "17")).toEqual(["Adamant", "Staradamant"]);
+		});
+
 		describe("item-material reference rendering", () => {
+			it("links the shield rules and renders each material's effects, not its raw Protection", () => {
+				const impl = RenderCrafting._RENDER_BY_PROP.itemMaterial;
+				const render = name => impl._getShieldHtml(data.itemMaterial.find(it => it.name === name), Renderer.get());
+				const rigid = render("Staradamant");
+				expect(rigid).toContain("crafting.html#shield%20materials_tgtt");
+				expect(rigid).toContain("Rigid (+2 AC); Strength 17");
+				expect(render("Mithraline")).toContain("Flexible (Bonus Action to don or doff; Somatic components allowed)");
+				expect(render("Collapsium")).toBeNull();
+			});
 			it("renders shared rule help, Damage Dice terminology, color, and the progression", () => {
 				const src = fs.readFileSync("js/render-crafting.js", "utf-8");
 				expect(src).toContain("Parser.ITEM_MATERIAL_RULES");

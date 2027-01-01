@@ -151,6 +151,7 @@ function showChanges (container, selection) {
 		dmg1: "Damage die",
 		dmg2: "Second damage die",
 		ac: "Base AC",
+		shieldAc: "Shield AC contribution",
 		critThreshold: "Critical threshold",
 		bonusWeaponAttack: "Weapon attack bonus",
 		bonusWeaponDamage: "Weapon damage bonus",

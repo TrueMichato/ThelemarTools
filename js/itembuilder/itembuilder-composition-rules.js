@@ -22,7 +22,12 @@ export const KIND_ROLES = {
 
 export const isWeapon = item => !!(item?.weapon || item?.type === "M" || item?.type === "R");
 export const isArmor = item => !!(item?.armor || item?.type === "LA" || item?.type === "MA" || item?.type === "HA" || (item?.ac != null && item?.acBonus == null));
-export const isShield = item => !!(item?.shield || item?.type === "S" || item?.acBonus != null);
+export const isShield = item => {
+	const type = String(item?.typeCode || item?.type || "").split("|")[0].trim().toUpperCase();
+	if (item?.shield || type === "S") return true;
+	return item?.acBonus != null && item.ac == null && !item.armor
+		&& !["LA", "MA", "HA", "ARMOR", "RG", "RING", "W", "WONDROUS"].includes(type);
+};
 
 export function getItemKind (item) {
 	if (isShield(item)) return "shield";
@@ -40,7 +45,46 @@ export function getAvailableRoles (item, material) {
 	return kindRoles.filter(role => !material?.roles?.length || material.roles.includes(role));
 }
 
-export function projectMaterialAxes (item, {damage, protection, critical}, stepDie = stepDamageDie) {
+export function getShieldMaterialProfile (material, {role, protection = material?.protection} = {}) {
+	if (!material || (role && role !== "protectiveLayer")) return null;
+	if (Array.isArray(material.appliesTo) && !material.appliesTo.includes("shield")) return null;
+	if (material.roles?.length && !material.roles.includes("protectiveLayer")) return null;
+	const flexible = material.shieldFlexible === true;
+	const density = !material.densityVaries && Number.isFinite(material.density) ? material.density : 0;
+	return {
+		flexible,
+		acBonus: flexible || !Number.isFinite(protection) ? 0 : protection >= 21 ? 2 : protection >= 18 ? 1 : 0,
+		strength: density >= 30 ? 17 : density >= 15 ? 15 : 0,
+	};
+}
+
+export function getShieldAcParts (item, projected, parseBonus = value => Number(value) || 0) {
+	const legacyAc = parseBonus(item.acBonus);
+	return {
+		ac: item.ac != null ? parseBonus(item.ac) : item.acBonus != null ? legacyAc : 2,
+		materialBonus: parseBonus(projected.acBonus) - legacyAc,
+	};
+}
+
+// Earlier TGTT exports encoded Protection as a separate shield-only effect.
+export function isLegacyShieldProtectionEffect (material, effect) {
+	if (material.source?.toLowerCase() !== "tgtt" || effect.type !== "bonusAc"
+		|| effect.appliesTo?.length !== 1 || effect.appliesTo[0] !== "shield") return false;
+	const bonus = getLegacyShieldProtectionBonus(material);
+	return bonus !== 0 && effect.value === bonus;
+}
+
+export function getLegacyShieldProtectionBonus (material) {
+	if (material?.source?.toLowerCase() !== "tgtt") return 0;
+	switch (material.name?.toLowerCase()) {
+		case "darkmetal":
+		case "dragon scales": return 1;
+		case "adamantine": return 2;
+		default: return 0;
+	}
+}
+
+export function projectMaterialAxes (item, {damage, protection, critical, shieldAcBonus}, stepDie = stepDamageDie) {
 	const kind = getItemKind(item);
 	const out = {...item};
 	if (damage && kind === "weapon") {
@@ -48,6 +92,7 @@ export function projectMaterialAxes (item, {damage, protection, critical}, stepD
 		if (out.dmg2) out.dmg2 = stepDie(out.dmg2, damage);
 	}
 	if (protection && kind === "armor") out.ac = protection;
+	if (shieldAcBonus && kind === "shield") out.acBonus = (Number(out.acBonus) || 0) + shieldAcBonus;
 	if (critical && kind === "weapon") out.critThreshold = Math.max(2, Math.min(20, (Number(out.critThreshold) || 20) - critical));
 	return out;
 }

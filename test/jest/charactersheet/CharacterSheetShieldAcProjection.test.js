@@ -7,9 +7,11 @@ import "./setup.js";
 import "../../../js/charactersheet/charactersheet-materials.js";
 import "../../../js/charactersheet/charactersheet-state.js";
 import "../../../js/charactersheet/charactersheet-inventory.js";
+import "../../../js/charactersheet/charactersheet-combat.js";
 
 const CharacterSheetState = globalThis.CharacterSheetState;
 const CharacterSheetInventory = globalThis.CharacterSheetInventory;
+const CharacterSheetCombat = globalThis.CharacterSheetCombat;
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const TGTT_DATA = JSON.parse(readFileSync(join(__dirname, "../../../homebrew/TravelersGuidetoThelemar.json"), "utf8"));
 const DRAGON_SCALES = TGTT_DATA.itemMaterial.find(it => it.name === "Dragon Scales" && it.source === "TGTT");
@@ -101,6 +103,114 @@ function getShieldContribution (state) {
 		.filter(it => it.type === "shield" || (it.type === "magic" && /shield/i.test(it.name)))
 		.reduce((total, it) => total + it.value, 0);
 }
+
+describe("shield material rules", () => {
+	const getMaterial = name => TGTT_DATA.itemMaterial.find(it => it.name === name);
+	const makeShield = (state, material, opts = {}) => addItem(state, {
+		name: `${material.name} Shield`,
+		source: "HB",
+		type: "S|XPHB",
+		ac: 2,
+		material: {name: material.name, source: material.source},
+		...opts.item,
+	}, {equipped: opts.equipped});
+
+	it.each([
+		[17, false, 0], [18, false, 1], [20, false, 1], [21, false, 2], [24, true, 0],
+	])("adds Protection %i (flexible=%s) to normal and magical shield AC", (protection, shieldFlexible, extra) => {
+		const state = new CharacterSheetState();
+		const material = {name: "Test Alloy", source: "HB", protection, shieldFlexible};
+		state.setItemMaterialCatalog([material]);
+		const itemId = makeShield(state, material, {item: {ac: 3, bonusAc: "+1"}, equipped: true});
+		expect(getShieldContribution(state)).toBe(4 + extra);
+		expect(state.getItemRaw(itemId)).toMatchObject({ac: 3, bonusAc: 1});
+		expect(state.getItemRaw(itemId)).not.toHaveProperty("acBonus");
+	});
+
+	it.each([
+		[14.99, false, 0], [15, false, 15], [29.99, false, 15], [30, false, 17], [35, true, 0],
+	])("applies the carried shield speed penalty at density %s (variable=%s)", (density, densityVaries, required) => {
+		const state = new CharacterSheetState();
+		state.setSpeed("walk", 30);
+		state.setAbilityBase("str", required ? required - 1 : 10);
+		const material = {name: "Heavy Alloy", source: "HB", density, densityVaries};
+		state.setItemMaterialCatalog([material]);
+		makeShield(state, material);
+		expect(state.getSpeedBreakdown("walk").total).toBe(required ? 20 : 30);
+		if (!required) return;
+		expect(state.getSpeedBreakdown("walk").components).toContainEqual(expect.objectContaining({name: "Shield STR Penalty", value: -10}));
+		makeShield(state, material, {item: {name: "Spare shield"}});
+		expect(state.getSpeedBreakdown("walk").total).toBe(20);
+		state.setAbilityBase("str", required);
+		expect(state.getSpeedBreakdown("walk").total).toBe(30);
+	});
+
+	it("tracks flexible shield donning and doffing without releasing its occupied hand", async () => {
+		const state = new CharacterSheetState();
+		const mithraline = getMaterial("Mithraline");
+		state.setItemMaterialCatalog([mithraline]);
+		const id = makeShield(state, mithraline);
+		const {inventory, page} = makeInventory(state);
+		state.startCombat();
+		const picker = jest.spyOn(globalThis.InputUiUtil, "pGetUserEnum").mockResolvedValueOnce("bonus");
+		try {
+			await inventory._toggleEquipped(id);
+			expect(picker).toHaveBeenCalledWith(expect.objectContaining({values: ["bonus", "action"]}));
+			expect(getShieldContribution(state)).toBe(2);
+			expect(state.getActionEconomyState()).toMatchObject({bonus: false, action: true});
+			expect(state.getWeaponGrip({type: "M", property: ["2H"]}).shieldBlocksTwoHands).toBe(true);
+			expect(state.donOrDoffFlexibleShield(id, false, "bonus")).toMatchObject({ok: false, reason: "action-unavailable"});
+			expect(state.getItemRaw(id).equipped).toBe(true);
+
+			await inventory._toggleEquipped(id);
+			expect(getShieldContribution(state)).toBe(0);
+			expect(state.getActionEconomyState()).toMatchObject({bonus: false, action: false});
+			expect(page.saveCharacter).toHaveBeenCalledTimes(2);
+		} finally {
+			picker.mockRestore();
+		}
+	});
+
+	it("builds a live improvised bash with independent material axes and proficiency", () => {
+		const state = new CharacterSheetState();
+		state.setAbilityBase("str", 16);
+		const material = {name: "Test Alloy", source: "HB", protection: 20, damage: 1, critical: 2, penetration: 3};
+		state.setItemMaterialCatalog([material]);
+		const id = makeShield(state, material, {equipped: true});
+		const combat = Object.assign(Object.create(CharacterSheetCombat.prototype), {_state: state});
+		const attack = state.getShieldBashAttack();
+		combat._cachedAttacks = [attack];
+		expect(attack).toMatchObject({sourceItem: {id}, damage: "1d6", damageType: "bludgeoning", isMelee: true});
+		expect(state.getAttackDamageExpression(attack)).toBe("1d6");
+		expect(state.getCriticalRange({attack})).toBe(18);
+		expect(combat._getAttackPenetration(attack)).toBe(3);
+		expect(state.getAttackBonusBreakdown(attack)).toMatchObject({proficiency: 0, total: 3});
+		state.addWeaponProficiency("Improvised Weapons");
+		expect(state.getAttackBonusBreakdown(attack).proficiency).toBe(state.getProficiencyBonus());
+		expect(state.getItems().find(it => it.id === id)).not.toHaveProperty("penetration");
+		expect(getShieldContribution(state)).toBe(3);
+		state.setSetting("materials_penetration", false);
+		expect(combat._getAttackPenetration(combat._findAttackById(attack.id))).toBe(0);
+		state.setItemEquipped(id, false);
+		expect(combat._findAttackById(attack.id)).toBeUndefined();
+	});
+
+	it.each([
+		["Quiverium", 3, 3, 0], ["Quiverline", 4, 5, 5], ["Stormquiver", 3, 3, 0],
+		["Hushmetal", 4, 3, 0], ["Ghostplate", 2, 3, 0],
+	])("applies the independent absorption of an equipped %s shield", (name, ac, reduction, force) => {
+		const state = new CharacterSheetState();
+		const material = getMaterial(name);
+		state.setItemMaterialCatalog([material]);
+		const id = makeShield(state, material, {equipped: true});
+		expect(getShieldContribution(state)).toBe(ac);
+		expect(state.getDamageReduction("bludgeoning").total).toBe(reduction);
+		expect(state.getDamageReduction("thunder").total).toBe(reduction);
+		expect(state.getDamageReduction("force").total).toBe(force);
+		state.setItemEquipped(id, false);
+		expect(state.getDamageReduction("thunder").total).toBe(0);
+	});
+});
 
 describe("shield AC projection through the Inventory equip flow", () => {
 	it("escapes source names in both Sheet breakdowns and refuses to invent a missing subtotal or clock", async () => {

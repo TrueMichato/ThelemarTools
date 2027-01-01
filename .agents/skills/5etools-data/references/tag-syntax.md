@@ -97,6 +97,7 @@ Format: `{@tag name|source}` or `{@tag name|source|display text}`
 |-----|---------|
 | `@spell` | `{@spell fireball\|phb}` |
 | `@item` | `{@item longsword\|phb}` |
+| `@itemMaterial` | `{@itemMaterial Staradamant\|TGTT}` (Crafting material entry, not a finished item or ingredient) |
 | `@creature` | `{@creature goblin\|mm}` |
 | `@condition` | `{@condition stunned}` |
 | `@disease` | `{@disease sewer plague}` |

@@ -14848,7 +14848,9 @@ class CharacterSheetState {
 
 		const classification = this.getAttackClassification(attack);
 		const ability = this.getAttackAbilityBreakdown(attack, {includeActiveStates, includePassiveFeatures});
-		const proficiency = Number(this.getProficiencyBonus?.()) || 0;
+		const isProficient = !attack.isShieldBash
+			|| this._data.weaponProficiencies.some(it => /^improvised\s*weapons?$/.test(this._normalizeWeaponProfToken(it)));
+		const proficiency = isProficient ? Number(this.getProficiencyBonus?.()) || 0 : 0;
 		const intrinsicRaw = Number(attack.attackBonus);
 		const intrinsicLocal = Number.isFinite(intrinsicRaw) ? intrinsicRaw : 0;
 		const passiveFeatureContributions = includePassiveFeatures
@@ -19200,19 +19202,19 @@ class CharacterSheetState {
 	}
 
 	/**
-	 * Build the `_data.ac.shield` snapshot. Material AC bonuses (Darkmetal +1,
-	 * Adamantine +2, Dragon Scales +1) land on the projected `acBonus`.
+	 * Build the `_data.ac.shield` snapshot. Material Protection and independent
+	 * material AC bonuses land on the projected `acBonus`.
 	 *
 	 * @param {object} item Raw (unprojected) inventory item data.
 	 * @returns {object}
 	 */
 	_getShieldAcSlotSnapshot (item) {
 		const projected = this.projectItemMaterial(item.shield === true ? item : {...item, shield: true});
-		const storedLegacyAc = CharacterSheetItemUtils.parseBonus(item.acBonus);
-		const projectedLegacyAc = CharacterSheetItemUtils.parseBonus(projected.acBonus);
-		const materialBonus = projectedLegacyAc - storedLegacyAc;
+		const {ac, materialBonus} = typeof CharacterSheetMaterials !== "undefined"
+			? CharacterSheetMaterials.getShieldAcParts(item, projected, CharacterSheetItemUtils.parseBonus)
+			: {ac: CharacterSheetItemUtils.parseBonus(item.ac ?? item.acBonus ?? 2), materialBonus: 0};
 		return {
-			ac: item.ac != null ? CharacterSheetItemUtils.parseBonus(item.ac) : (item.acBonus != null ? storedLegacyAc : 2),
+			ac,
 			bonus: CharacterSheetItemUtils.parseBonus(item.bonusAc) + materialBonus,
 			name: item.name,
 			source: item.source,
@@ -20690,6 +20692,7 @@ class CharacterSheetState {
 			if (!inherited) {
 				add(list, "feature", "Adept Speed", this.getAdeptSpeedBonus(), "💨");
 				add(list, "penalty", "Armor STR Penalty", ignoresSpeedReductions ? 0 : this.getArmorStrengthPenalty(), "⚠️");
+				add(list, "penalty", "Shield STR Penalty", ignoresSpeedReductions ? 0 : this.getShieldStrengthPenalty(), "⚠️");
 			}
 		};
 		const finish = list => {
@@ -43748,6 +43751,28 @@ class CharacterSheetState {
 		return projected;
 	}
 
+	_getShieldMaterial (item) {
+		if (!item?.material?.name || this._data.settings?.enableMaterials === false
+			|| typeof CharacterSheetMaterials === "undefined" || !this.isShieldItem(item)) return null;
+		return CharacterSheetMaterials.resolveMaterial(item, this._itemMaterialCatalog || []);
+	}
+
+	getShieldMaterialProfile (item) {
+		const material = this._getShieldMaterial(item);
+		if (!material) return null;
+		return CharacterSheetMaterials.getShieldProfile({...item, shield: true}, material);
+	}
+
+	getShieldStrengthPenalty () {
+		let strength;
+		for (const {item, quantity} of this._data.inventory) {
+			if (quantity <= 0) continue;
+			const required = this.getShieldMaterialProfile(item)?.strength;
+			if (required && required > (strength ??= this.getAbilityScore("str"))) return -10;
+		}
+		return 0;
+	}
+
 	/**
 	 * Set (or replace) the material an inventory item is made of.
 	 *
@@ -47338,9 +47363,9 @@ class CharacterSheetState {
 
 			if (equipped) this.syncEquippedAcState();
 
-			// An equipped armor/shield added with upgrades already applied must register its
-			// conditional roll modifiers immediately (covers one-shot add-equipped flows).
-			if (_addedWrapper.equipped && (_addedWrapper.item?.armor || _addedWrapper.item?.shield) && _addedWrapper.item?.appliedUpgrades?.length) {
+			// An item added already equipped must register its material and armor upgrade modifiers.
+			if (_addedWrapper.equipped && (_addedWrapper.item?.material?.name
+				|| ((_addedWrapper.item?.armor || _addedWrapper.item?.shield) && _addedWrapper.item?.appliedUpgrades?.length))) {
 				this._recalculateEquipmentModifiers();
 			}
 		}
@@ -48089,6 +48114,20 @@ class CharacterSheetState {
 			this._data.hp.current = Math.min(this._data.hp.current, this.getMaxHp());
 			this.reconcileEfaArmorerState({cause: equipped ? "equip-item" : "unequip-item", itemId});
 		}
+	}
+
+	donOrDoffFlexibleShield (itemId, equipped, actionType) {
+		const row = this._findInventoryRow(itemId);
+		if (!row || row.equipped === equipped || !this.getShieldMaterialProfile(row.item)?.flexible) return {ok: false, reason: "shield-changed"};
+		if (!["action", "bonus"].includes(actionType)) return {ok: false, reason: "invalid-action"};
+		const receipt = this.commitActionEconomy(actionType, {trackOnlyInCombat: true});
+		if (!receipt.ok) return receipt;
+		this.setItemEquipped(itemId, equipped);
+		if (row.equipped !== equipped) {
+			this.rollbackActionEconomy(receipt);
+			return {ok: false, reason: "shield-changed"};
+		}
+		return receipt;
 	}
 
 	/**
@@ -52040,6 +52079,31 @@ class CharacterSheetState {
 			isAutoGenerated: true,
 			isMonkWeapon,
 			sourceItem: weapon,
+		};
+	}
+
+	getShieldBashAttack () {
+		const row = this._data.inventory.find(it => it.equipped && this.isShieldItem(it.item));
+		if (!row) return null;
+		const item = this.getItemRaw(row.id);
+		const material = this._getShieldMaterial(item);
+		if (!material || !CharacterSheetMaterials.getShieldProfile({...item, shield: true}, material)) return null;
+		const bash = CharacterSheetMaterials.projectShieldBash({...item, shield: true}, material, {
+			isSkipDegradation: this._data.settings?.materials_degradation === false,
+		});
+		if (this._data.settings?.materials_penetration === false) delete bash.penetration;
+		return {
+			...bash,
+			id: `shield-bash:${row.id}`,
+			name: `${item.name} Bash`,
+			isShieldBash: true,
+			isMelee: true,
+			abilityMod: "str",
+			range: "5 ft.",
+			reach: 5,
+			damageType: "bludgeoning",
+			actionType: "action",
+			sourceItem: item,
 		};
 	}
 
@@ -67635,7 +67699,7 @@ class CharacterSheetState {
 		if (includeItemThreshold && kind === "weapon") {
 			let itemCrit = Number(attack?.critThreshold) || 0;
 			const sourceItemId = attack?.sourceItem?.id;
-			if (sourceItemId != null) itemCrit = Number(this.getEffectiveItemBonuses(sourceItemId)?.critThreshold) || itemCrit;
+			if (sourceItemId != null && !attack.isShieldBash) itemCrit = Number(this.getEffectiveItemBonuses(sourceItemId)?.critThreshold) || itemCrit;
 			else if (isLegacyNoArg || isLegacyString) itemCrit = Number(this._data.itemBonuses?.critThreshold) || itemCrit;
 			if (itemCrit > 0 && itemCrit < critRange) critRange = itemCrit;
 		}

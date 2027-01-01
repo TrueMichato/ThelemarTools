@@ -89,7 +89,7 @@ describe("v20.2 — the sanitized companion item validates against the real inst
 		expect(sanitize({name: "Formula Control", bonusWeapon: "+2"}).bonusWeapon).toBe("+2");
 	});
 
-	it("F55: normalizes unsupported material tags in flat and nested item entries", () => {
+	it("F55: exports portable links for material tags in flat and nested item entries", () => {
 		const raw = {name: "Material Control",
 			rarity: "rare",
 			entries: [
@@ -109,14 +109,15 @@ describe("v20.2 — the sanitized companion item validates against the real inst
 		expect(out.entries[1].entries[1].items[0]).toContain("{@5etools Heart Stone|crafting.html#heart%20stone_tgtt}");
 		expect(JSON.stringify(raw)).toBe(before);
 		expect(errorsFor([out])).toEqual([]);
-		expect(() => Renderer.get().render({type: "entries", entries: raw.entries})).toThrow("Unhandled tag \"@itemMaterial\"");
+		const rawHtml = Renderer.get().render({type: "entries", entries: raw.entries});
+		expect(rawHtml.match(/href="crafting\.html#heart%20stone_tgtt"/g)).toHaveLength(3);
 		const html = Renderer.get().render({type: "entries", entries: out.entries});
 		expect(html.match(/href="crafting\.html#heart%20stone_tgtt"/g)).toHaveLength(3);
 		expect(Renderer.item.getCompactRenderedString(out)).toContain("href=\"crafting.html#heart%20stone_tgtt\"");
 		expect(UrlUtil.URL_TO_HASH_BUILDER.itemMaterial({name: "Heart Stone", source: "TGTT"})).toBe("heart%20stone_tgtt");
 	});
 
-	it("F55: discloses missing material identity instead of inventing a source or leaving an unsupported tag", () => {
+	it("F55: discloses missing material identity instead of inventing a source or exporting a broken link", () => {
 		const out = sanitize({name: "Unresolved Material Control",
 			additionalEntries: [
 				"Made from {@itemMaterial Heart Stone}.",
