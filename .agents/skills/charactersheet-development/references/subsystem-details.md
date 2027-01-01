@@ -2023,6 +2023,12 @@ unchanged shared formatter/animation/result methods for history and attribution.
 
 ### Damage intake and delayed decisions
 
+`getDefenseBreakdown()` derives fixed string `resist`, `immune`, and `vulnerable`
+grants from the saved species and subrace. Don't migrate those grants into flat
+lists or apply object-shaped choices or conditions unconditionally. Combat,
+Overview, and typed damage consume this breakdown; persistent NPC export omits
+active states, not species defenses.
+
 Overview and Combat consume the shared amount once. `_pApplyDamage` takes
 the DC input from `applyDamageDefenses().damage`, not the HP delta. Keep the
 editable, uncapped default (70 damage suggests 35). Save the hit and freeze

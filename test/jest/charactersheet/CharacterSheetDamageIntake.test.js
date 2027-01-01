@@ -3,6 +3,7 @@ import {jest} from "@jest/globals";
 import "./setup.js";
 import "../../../js/charactersheet/charactersheet-class-utils.js";
 import "../../../js/charactersheet/charactersheet-state.js";
+import "../../../js/charactersheet/charactersheet-combat.js";
 import {CharacterSheetModal} from "../../../js/charactersheet/charactersheet-modal.js";
 
 const ROOT = new URL("../../../", import.meta.url);
@@ -87,6 +88,87 @@ function makeCartographer () {
 	state.setHp(30, 30, 0);
 	return state;
 }
+
+describe("Fixed species damage defenses in a loaded sheet", () => {
+	function loadSpecies () {
+		const state = new CharacterSheetState();
+		state.loadFromJson({
+			race: {name: "Test Species", source: "TEST", resist: ["poison", "necrotic"], vulnerable: ["radiant"]},
+			subrace: {name: "Test Lineage", source: "TEST", immune: ["cold"]},
+			resistances: ["poison"],
+			vulnerabilities: [],
+		});
+		return state;
+	}
+
+	it("renders Radiant on the Combat and Overview cards and intake strip", () => {
+		const state = loadSpecies();
+		const page = makePage(state);
+		const combat = Object.create(globalThis.CharacterSheetCombat.prototype);
+		combat._state = state;
+		const elements = new Map([
+			"charsheet-vulnerabilities",
+			"charsheet-overview-defenses-section",
+			"charsheet-overview-vulnerabilities-row",
+			"charsheet-overview-vulnerabilities",
+		].map(id => [id, globalThis.e_({})]));
+		jest.spyOn(document, "getElementById").mockImplementation(id => elements.get(id) || null);
+
+		combat.renderCombatDefenses();
+		page._renderOverviewDefenses();
+
+		expect(elements.get("charsheet-vulnerabilities").innerHTML).toMatch(/badge-danger[^>]*title="Test Species">Radiant</);
+		expect(elements.get("charsheet-overview-vulnerabilities-row").style.display).toBe("");
+		expect(elements.get("charsheet-overview-vulnerabilities").children.map(el => el.textContent)).toEqual(["Radiant"]);
+		expect(page._getDamageIntakeDefensesHtml()).toMatch(/dmg-def-chip--vuln[^>]*>.* Radiant<\/span>/);
+	});
+
+	it("previews and doubles typed damage once, and supports fixed resistance and immunity", () => {
+		const state = loadSpecies();
+		state.setHp(40, 40, 0);
+
+		expect(state.applyDamageDefenses(10, "radiant")).toMatchObject({damage: 20, applied: "vulnerability"});
+		expect(state.getCurrentHp()).toBe(40);
+		expect(state.takeDamage(10, {damageType: "radiant"})).toBe(true);
+		expect(state.getCurrentHp()).toBe(20);
+		expect(state.applyDamageDefenses(11, "necrotic")).toMatchObject({damage: 5, applied: "resistance"});
+		expect(state.applyDamageDefenses(10, "cold")).toMatchObject({damage: 0, applied: "immunity"});
+	});
+
+	it("keeps distinct owners without promoting choice or conditional entries or caching derived grants", () => {
+		const state = loadSpecies();
+		state.addManualDefense("vulnerabilities", "radiant");
+		state.setItemDefenses({resist: [{type: "poison", source: "Test Item"}]});
+
+		expect(state.getDefenseBreakdown({includeActiveStates: false})).toEqual({
+			resistances: expect.arrayContaining([
+				{type: "poison", source: "Test Species", ownership: "automatic", removable: false},
+				{type: "necrotic", source: "Test Species", ownership: "automatic", removable: false},
+				{type: "poison", source: "Test Item", ownership: "automatic", removable: false},
+			]),
+			immunities: [{type: "cold", source: "Test Lineage", ownership: "automatic", removable: false}],
+			vulnerabilities: [
+				{type: "radiant", source: "Manual", ownership: "manual", removable: true},
+				{type: "radiant", source: "Test Species", ownership: "automatic", removable: false},
+			],
+		});
+		expect(state.getDefenseBreakdown().resistances).toHaveLength(3);
+		expect(state.getResistances()).toEqual(expect.arrayContaining(["poison", "necrotic"]));
+		expect(state.getResistances()).toHaveLength(2);
+		state.removeManualDefense("vulnerabilities", "radiant");
+		expect(state.getVulnerabilities()).toEqual(["radiant"]);
+
+		state.setRace({
+			name: "Other Species",
+			source: "TEST",
+			resist: [{choose: {from: ["fire"], count: 1}}],
+			vulnerable: [{vulnerable: ["radiant"], note: "while in sunlight"}],
+		});
+		expect(state.getResistances()).toEqual(["poison"]);
+		expect(state.getImmunities()).toEqual([]);
+		expect(state.getVulnerabilities()).toEqual([]);
+	});
+});
 
 describe("Canonical damage/heal intake structure", () => {
 	it("removes the legacy buttons and keeps exactly one shared host per desktop tab", () => {
