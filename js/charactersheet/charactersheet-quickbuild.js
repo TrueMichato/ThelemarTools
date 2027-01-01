@@ -2836,6 +2836,7 @@ class CharacterSheetQuickBuild {
 			this._page.filterByAllowedSources(editionFiltered),
 			gain.featureTypes,
 			progressionSource,
+			{subclass: activeSubclass},
 		);
 
 		const existingCountMap = new Map();

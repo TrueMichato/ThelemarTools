@@ -6705,6 +6705,7 @@ class CharacterSheetCombat {
 		// live OUTSIDE getInterdictBoons() (which feeds the known-boon budget). Surface them
 		// in the panel alongside selected boons, deduped, flagged via `_molochGranted`.
 		const molochBoons = this._state.getMolochInterdictionBoons?.() || [];
+		const redundantBoonNames = new Set((this._state.getRedundantInterdictBoonPicks?.() || []).map(b => (b.name || "").toLowerCase()));
 		const seenBoonNames = new Set(selectedBoons.map(b => (b.name || "").toLowerCase()));
 		const boons = [...selectedBoons, ...molochBoons.filter(b => !seenBoonNames.has((b.name || "").toLowerCase()))];
 
@@ -6713,6 +6714,7 @@ class CharacterSheetCombat {
 				<div class="charsheet__interdict-seal-row ve-flex ve-flex-v-center ve-flex-wrap gap-1 mb-1" data-placement-id="${p.id}">
 					<span class="bold mr-1">${p.target}</span>
 					<span class="badge badge-danger" title="Seals on this creature">${p.count} seal${p.count === 1 ? "" : "s"}</span>
+					${p.soulsDoom ? `<span class="badge badge-warning charsheet__interdict-souls-doom-badge" title="Soul's Doom: +${calcs.soulsDoomDamage} damage whenever this creature takes damage while sealed (added to seal burns automatically)">Soul's Doom</span>` : ""}
 					<input type="number" class="form-control input-sm charsheet__interdict-burn-count" min="1" max="${p.count}" value="${p.count}" style="width: 4rem;" title="Seals to burn">
 					<select class="form-control input-sm charsheet__interdict-burn-type" style="width: 7rem;" title="Damage type">
 						<option value="fire">fire</option>
@@ -6737,7 +6739,9 @@ class CharacterSheetCombat {
 				// apart from selected boons.
 				const grantedHtml = b._molochGranted
 					? `<span class="badge badge-info charsheet__interdict-boon-granted" title="Free boon granted by Moloch's Interdiction — always known, doesn't count against the boons you know">Moloch's Interdiction</span>`
-					: "";
+					: redundantBoonNames.has((b.name || "").toLowerCase())
+						? `<span class="badge badge-warning charsheet__interdict-boon-redundant" title="Moloch's Interdiction already grants this boon for free, but this pick still counts against the boons you know — replace it with another boon on your next Illrigger level-up">Duplicate pick — replace on level-up</span>`
+						: "";
 				const summary = this._state.getFeatureEffectSummary?.(b, calcs) || "";
 				const summaryHtml = summary
 					? `<span class="badge badge-success charsheet__interdict-boon-effect" title="Computed effect">${summary}</span>`
@@ -6936,7 +6940,7 @@ class CharacterSheetCombat {
 						resultNote: `${result.damageType} damage on ${result.target}`,
 					});
 				}
-				JqueryUtil.doToast({type: "info", content: `Burned ${result.count} seal${result.count === 1 ? "" : "s"} on ${result.target}: ${result.dice} ${result.damageType}${rolled && typeof rolled.total === "number" ? ` → ${rolled.total}` : ""} damage.`});
+				JqueryUtil.doToast({type: "info", content: `Burned ${result.count} seal${result.count === 1 ? "" : "s"} on ${result.target}: ${result.dice} ${result.damageType}${rolled && typeof rolled.total === "number" ? ` → ${rolled.total}` : ""} damage${result.soulsDoomBonus ? ` (includes Soul's Doom +${result.soulsDoomBonus})` : ""}${result.ignoresResistance ? " — ignores resistance (Superior Interdict)" : ""}.`});
 				this.renderCombatInterdiction();
 				this._page.saveCharacter?.();
 			});
@@ -7039,8 +7043,9 @@ class CharacterSheetCombat {
 	 * Interdiction-panel "Place seal" flow. Replaces the old bare name-prompt with a
 	 * clear modal that explains the action, lists already-interdicted creatures as
 	 * one-click "add another seal" options, and offers a free-text field for a new
-	 * creature. Placement here is out-of-combat housekeeping, so it bypasses the
-	 * once-per-turn gate (force: true), matching the previous panel behaviour.
+	 * creature. Out of combat the once-per-turn gate is inert; in combat a second placement
+	 * in the same round needs an explicit DM-ruling confirmation before it is forced.
+	 * Soul's Doom (bonus-action placement) can mark the placement so burns add +PB.
 	 * @returns {Promise<void>}
 	 */
 	async _pPlaceSealFromPanel () {
@@ -7049,15 +7054,32 @@ class CharacterSheetCombat {
 			return;
 		}
 
+		let force = false;
+		if (this._state.canPlaceSealThisTurn && !this._state.canPlaceSealThisTurn()) {
+			const override = await CharacterSheetModal.pGetUserBoolean({
+				title: "Seal already placed this turn",
+				htmlDescription: "Baleful Interdict places a seal once on each of your turns. Place another anyway (for example a reaction or a DM ruling)?",
+				textYes: "Place anyway",
+				textNo: "Cancel",
+			});
+			if (override !== true) return;
+			force = true;
+		}
+
 		const calcs = this._state.getFeatureCalculations?.() || {};
 		const dc = calcs.interdictDc;
 		const avail = this._state.getSealsAvailable?.() || 0;
 		const existing = this._getSealPlaceTargets();
+		let soulsDoomCb = null;
 
 		const place = (target) => {
-			const placed = this._state.placeSeal?.((target || "").trim() || "Target", {force: true});
+			const soulsDoom = !!soulsDoomCb?.checked;
+			const placed = this._state.placeSeal?.((target || "").trim() || "Target", {force, soulsDoom});
 			if (placed) {
-				JqueryUtil.doToast({type: "success", content: `Seal placed on ${placed.target}. Seals left: ${this._state.getSealsAvailable?.()}`});
+				const notes = [];
+				if (placed.soulsDoom && soulsDoom) notes.push(`Soul's Doom: +${calcs.soulsDoomDamage} damage whenever it takes damage while sealed`);
+				if (calcs.hasDissOnslaught) notes.push("Dis's Onslaught: if you used your action to attack, make one weapon attack as part of this bonus action");
+				JqueryUtil.doToast({type: "success", content: `Seal placed on ${placed.target}. Seals left: ${this._state.getSealsAvailable?.()}${notes.length ? `. ${notes.join(". ")}.` : ""}`, autoHideTime: notes.length ? 10000 : undefined});
 				this.renderCombatInterdiction();
 				this._page.saveCharacter?.();
 			} else {
@@ -7089,7 +7111,12 @@ class CharacterSheetCombat {
 					</div>
 				</label>
 				<div class="charsheet__interdict-modal-meta">Seals available: <strong>${avail}</strong>${dc != null ? ` &middot; Interdict save DC <strong>${dc}</strong>` : ""}</div>
+				${calcs.hasSoulsDoom ? `<label class="charsheet__interdict-modal-field ve-flex ve-flex-v-center mt-2" title="Soul's Doom: when you place seals with a bonus action, the creature takes extra damage equal to your proficiency bonus whenever it takes damage until the seals are removed. Burns from this sheet add it automatically.">
+					<input type="checkbox" class="charsheet__interdict-souls-doom mr-1">
+					<span>Soul's Doom (bonus-action placement): +${calcs.soulsDoomDamage} damage while sealed</span>
+				</label>` : ""}
 			</div>`;
+		soulsDoomCb = /** @type {HTMLInputElement} */ (modalInner.querySelector(".charsheet__interdict-souls-doom"));
 
 		modalInner.querySelectorAll(".charsheet__interdict-place-existing").forEach((btn) => {
 			btn.addEventListener("click", () => { place(btn.dataset.target); doClose(true); });

@@ -10904,12 +10904,30 @@ class CharacterSheetClassUtils {
 		return out;
 	}
 
-	static filterOptionalFeaturesForProgressionSource (options, featureTypes, progressionSource) {
+	/**
+	 * Interdict boons the sheet always grants a subclass for free (Hellspeaker: Moloch's
+	 * Interdiction). They must not also be offered as counted boon picks. Mirrors
+	 * `CharacterSheetState.MOLOCH_INTERDICTION_BOONS`.
+	 */
+	static SUBCLASS_FREE_INTERDICT_BOONS = {
+		hellspeaker: ["red cant", "slippery ploy", "incontrovertible"],
+	};
+
+	static _normalizeInterdictBoonKey (name) {
+		return String(name || "").replace(/\(.*?\)/g, "").trim().toLowerCase();
+	}
+
+	static filterOptionalFeaturesForProgressionSource (options, featureTypes, progressionSource, {subclass = null} = {}) {
 		if (featureTypes?.includes("MV:B") && progressionSource !== Parser.SRC_PHB) {
 			return (options || []).filter(opt => opt.source === Parser.SRC_XPHB);
 		}
 		if (featureTypes?.includes("MV:B") && progressionSource === Parser.SRC_PHB) {
 			return (options || []).filter(opt => opt.source !== Parser.SRC_XPHB);
+		}
+		const freeBoons = featureTypes?.includes("ItdBoon")
+			&& CharacterSheetClassUtils.SUBCLASS_FREE_INTERDICT_BOONS[String(subclass?.shortName || subclass?.name || "").toLowerCase()];
+		if (freeBoons) {
+			return (options || []).filter(opt => !freeBoons.includes(CharacterSheetClassUtils._normalizeInterdictBoonKey(opt.name)));
 		}
 		return options || [];
 	}

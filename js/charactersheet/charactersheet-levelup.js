@@ -3637,6 +3637,7 @@ class CharacterSheetLevelUp {
 			allOptFeatures,
 			gain.featureTypes,
 			progressionSource,
+			{subclass: activeSubclass},
 		);
 		const availableOptions = CharacterSheetClassUtils.getEligibleOptionalFeatures(progressionOptions, {
 			featureTypes: gain.featureTypes,

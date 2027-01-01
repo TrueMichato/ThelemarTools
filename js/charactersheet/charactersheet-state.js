@@ -7204,6 +7204,7 @@ class CharacterSheetState {
 		// truesight) baked in under old code that wrote base senses on invoke and never
 		// removed them on end. The sense is now owned by the toggle's active state.
 		this._migrateInterdictBoonStaleSenses();
+		this._migrateIllriggerSaveArtifacts();
 
 		// Migrate legacy Lore Mastery–granted custom skills to the new lore-skill subtype
 		this._migrateLoreSkills();
@@ -9492,6 +9493,26 @@ class CharacterSheetState {
 			if (activeStateIds.has(t.state)) continue; // legitimately active — keep the sense
 			if ((senses[t.sense] || 0) === t.value) senses[t.sense] = 0;
 		}
+	}
+
+	/**
+	 * Repair Illrigger save artefacts from older builds. Idempotent.
+	 * - Hellish Avenger: older feature-text parsing stored "once per turn" damage rows (1d8 or
+	 *   no die). The calculated weapon rider owns this damage and scales to 2d8 at 11th level,
+	 *   so opting into a saved row added a stale 1d8 on top of the rider.
+	 * - TGTT Invoke Hell: older pools lacked `shortRestRecovery`, so a short rest refilled every use.
+	 */
+	_migrateIllriggerSaveArtifacts () {
+		if (Array.isArray(this._data.namedModifiers)) {
+			this._data.namedModifiers = this._data.namedModifiers.filter(m => !(
+				m?.type === "damage"
+				&& /^hellish avenger\b/i.test(m.name || "")
+				&& (m.conditional || m.bonusDie)
+			));
+		}
+		const isTgtt = (this._data.classes || []).some(c => c.name === "Illrigger" && c.source === "TGTT-IllR");
+		const invokeHell = (this._data.resources || []).find(r => r.name === "Invoke Hell");
+		if (isTgtt && invokeHell) invokeHell.shortRestRecovery = 1;
 	}
 
 	/**
@@ -21250,6 +21271,15 @@ class CharacterSheetState {
 		if (!calc.hasForkedTongue) return 0;
 		const base = calc.hasForkedTongueImprovement ? 3 : 2;
 		return base + (calc.hasMolochBlessing ? 1 : 0);
+	}
+
+	/**
+	 * Swappable Forked Tongue languages the character is entitled to but has not chosen
+	 * (e.g. the Moloch's Blessing or 9th-level extra language on a Quick Build).
+	 * @returns {number}
+	 */
+	getForkedTongueMissingCount () {
+		return Math.max(0, this.getForkedTongueMaxSwappable() - this.getForkedTongueSwappableLanguages().length);
 	}
 
 	/**
@@ -61083,6 +61113,8 @@ class CharacterSheetState {
 		let placement = store.placements.find(p => p.target.toLowerCase() === tgt.toLowerCase());
 		if (placement) placement.count += count;
 		else { placement = {id: CryptUtil.uid(), target: tgt, count}; store.placements.push(placement); }
+		// Soul's Doom: a bonus-action placement may scorch the seals into the target's soul.
+		if (opts.soulsDoom && (this.getFeatureCalculations?.() || {}).hasSoulsDoom) placement.soulsDoom = true;
 
 		this._setSealsAvailable(avail - count);
 		store.lastPlacedRound = round;
@@ -61127,12 +61159,18 @@ class CharacterSheetState {
 		const perSeal = calcs.sealDamageDieCount || 1;
 		const die = calcs.sealDamageDie || 6;
 		// Axiomatic Seals boon: add CHA modifier (min 1) to EACH burned seal's damage roll.
-		const flatBonus = (calcs.hasAxiomaticSeals ? (calcs.sealDamageBonus || 0) : 0) * n;
+		const axiomaticBonus = (calcs.hasAxiomaticSeals ? (calcs.sealDamageBonus || 0) : 0) * n;
+		// Soul's Doom: the scorched creature takes +PB each time it takes damage (one burn = one instance).
+		const soulsDoomBonus = placement.soulsDoom && calcs.hasSoulsDoom ? (calcs.soulsDoomDamage || 0) : 0;
+		const flatBonus = axiomaticBonus + soulsDoomBonus;
 		const result = {
 			count: n,
 			damageType: damageType === "necrotic" ? "necrotic" : "fire",
 			dice: flatBonus > 0 ? `${perSeal * n}d${die} + ${flatBonus}` : `${perSeal * n}d${die}`,
 			bonus: flatBonus,
+			soulsDoomBonus,
+			// Superior Interdict: seal damage ignores the target's resistances.
+			ignoresResistance: !!calcs.hasSuperiorInterdict,
 			target: placement.target,
 		};
 		if (placement.count <= 0) store.placements = store.placements.filter(p => p.id !== placement.id);
@@ -61144,18 +61182,21 @@ class CharacterSheetState {
 	 * interdicted creature's death). Merges into an existing placement on the new target.
 	 * @param {string} placementId
 	 * @param {string} newTarget
+	 * @param {{soulsDoom?: boolean}} [opts] `soulsDoom` scorches the moved seals (Soul's Doom).
 	 * @returns {{id:string, target:string, count:number}|null} the resulting placement.
 	 */
-	moveSeals (placementId, newTarget) {
+	moveSeals (placementId, newTarget, opts = {}) {
 		const store = this._ensureSealStore();
 		const placement = store.placements.find(p => p.id === placementId);
 		if (!placement) return null;
 		const tgt = (newTarget || "").trim();
 		if (!tgt) return null;
+		if (opts.soulsDoom && (this.getFeatureCalculations?.() || {}).hasSoulsDoom) placement.soulsDoom = true;
 
 		const existing = store.placements.find(p => p.id !== placement.id && p.target.toLowerCase() === tgt.toLowerCase());
 		if (existing) {
 			existing.count += placement.count;
+			if (placement.soulsDoom) existing.soulsDoom = true;
 			store.placements = store.placements.filter(p => p.id !== placement.id);
 			return {...existing};
 		}
@@ -61260,6 +61301,18 @@ class CharacterSheetState {
 				entries: Array.isArray(b.entries) ? [...b.entries] : [],
 				_molochGranted: true,
 			}));
+	}
+
+	/**
+	 * Selected (counted) interdict boons that Moloch's Interdiction already grants for free,
+	 * e.g. a Slippery Ploy picked at 13th level. The pick still counts against the boons
+	 * known, so the player can replace it on their next Illrigger level-up.
+	 * @returns {Array<object>}
+	 */
+	getRedundantInterdictBoonPicks () {
+		const free = new Set(this.getMolochInterdictionBoons().map(b => CharacterSheetState._normalizeInterdictBoonName(b.name)));
+		if (!free.size) return [];
+		return this.getInterdictBoons().filter(b => free.has(CharacterSheetState._normalizeInterdictBoonName(b.name)));
 	}
 	// #endregion
 
@@ -61885,6 +61938,14 @@ class CharacterSheetState {
 	 * @type {Object<string, function(object, object=): (string|null)>}
 	 */
 	static ILLRIGGER_FEATURE_SUMMARIES = {
+		"forked tongue": (c, self) => {
+			const max = self?.getForkedTongueMaxSwappable?.() || 0;
+			if (!max) return null;
+			const chosen = self.getForkedTongueSwappableLanguages().length;
+			return chosen < max
+				? `${chosen} of ${max} spoken languages chosen — choose ${max - chosen} more`
+				: `${max} swappable spoken languages`;
+		},
 		"moloch's interdiction": (c) => {
 			const names = c.molochInterdictionBoonNames || [];
 			return names.length ? `Free boons: ${names.join(", ")}` : null;
@@ -64972,6 +65033,9 @@ class CharacterSheetState {
 
 		modifiers.forEach(mod => {
 			if (this._isLiveInitiativeCopy(feature, mod)) return;
+			// Hellish Avenger's fire damage is owned by the calculated weapon rider (1d8 → 2d8 at
+			// 11th level); a parsed "once per turn" damage row would stack a stale 1d8 on top.
+			if (mod.type === "damage" && /^hellish avenger$/i.test(feature.name || "")) return;
 			// ===================
 			// Handle Proficiency Grants
 			// ===================
@@ -68860,7 +68924,10 @@ class CharacterSheetState {
 		const calcs = this.getFeatureCalculations();
 		if (!calcs.hasInvokeHell) return;
 		const max = calcs.invokeHellUses || 1;
-		const resource = this._data.resources.find(r => r.name === "Invoke Hell");
+		// TGTT Invoke Hell regains one use on a short rest (all on a long rest); the
+		// IllriggerRevised single use refills on either rest.
+		const isTgtt = (this._data.classes || []).some(c => c.name === "Illrigger" && c.source === "TGTT-IllR");
+		let resource = this._data.resources.find(r => r.name === "Invoke Hell");
 		if (resource) {
 			const wasFull = (resource.current ?? 0) >= (resource.max ?? 0);
 			resource.max = max;
@@ -68868,7 +68935,11 @@ class CharacterSheetState {
 			resource.current = wasFull ? max : Math.min(resource.current ?? 0, max);
 		} else {
 			this.addResource({name: "Invoke Hell", max, current: max, recharge: "short"});
+			resource = this._data.resources.find(r => r.name === "Invoke Hell");
 		}
+		if (!resource) return;
+		if (isTgtt) resource.shortRestRecovery = 1;
+		else delete resource.shortRestRecovery;
 	}
 
 	/**
