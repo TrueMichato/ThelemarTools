@@ -69746,8 +69746,7 @@ class CharacterSheetState {
 	}
 
 	_getDefenseBreakdownForKind (kind, {includeActiveStates = true} = {}) {
-		const baseProp = kind;
-		const itemProp = {
+		const damageProp = {
 			resistances: "resist",
 			immunities: "immune",
 			vulnerabilities: "vulnerable",
@@ -69763,14 +69762,27 @@ class CharacterSheetState {
 			const type = CharacterSheetState._normalizeDamageType(rawType);
 			if (type) out.push({type, source: "Manual", ownership: "manual", removable: true});
 		}
-		for (const rawType of this._data[baseProp] || []) {
+		const speciesTypes = new Set();
+		for (const entity of [this.getRace(), this.getSubrace()]) {
+			const grants = entity?.[damageProp];
+			if (!Array.isArray(grants)) continue;
+			for (const grant of grants) {
+				if (typeof grant !== "string") continue;
+				const type = CharacterSheetState._normalizeDamageType(grant);
+				if (!type) continue;
+				speciesTypes.add(type);
+				out.push({type, source: entity.name || "Species", ownership: "automatic", removable: false});
+			}
+		}
+		for (const rawType of this._data[kind] || []) {
 			const type = CharacterSheetState._normalizeDamageType(rawType);
 			if (!type) continue;
 			const labels = this._getTrackedDefenseSourceLabels(kind, type);
-			if (!labels.length) labels.push("Character feature");
+			// Older builds copy fixed species resistances into the unattributed flat list.
+			if (!labels.length && !speciesTypes.has(type)) labels.push("Character feature");
 			labels.forEach(source => out.push({type, source, ownership: "automatic", removable: false}));
 		}
-		for (const entry of this._data.itemDefenses?.[itemProp] || []) {
+		for (const entry of this._data.itemDefenses?.[damageProp] || []) {
 			const type = CharacterSheetState._normalizeDamageType(entry?.type ?? entry);
 			if (type) out.push({type, source: entry?.source || "Magic item", ownership: "automatic", removable: false});
 		}

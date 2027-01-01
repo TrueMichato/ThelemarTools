@@ -943,6 +943,12 @@ resistances, immunities, and vulnerabilities. These values persist under
 `manualDefenses`; class, species, feature, item, upgrade, and active-state
 defenses remain in their existing automatic channels.
 
+Fixed damage resistances, immunities, and vulnerabilities are read directly from
+the saved species and subrace. They appear as named automatic sources and apply to
+typed damage without re-creating the character. A legacy flat copy doesn't add a
+second generic source. Species choice and conditional objects aren't applied as
+fixed defenses.
+
 `getDefenseBreakdown()` keeps every owner visible even when multiple sources
 grant the same damage type. `getEffectiveDefenses()` deduplicates those entries
 for rules calculations and display. Removing a manual entry therefore cannot
