@@ -7,6 +7,7 @@ import "./setup.js";
 import "../../../js/charactersheet/charactersheet-class-utils.js";
 import "../../../js/charactersheet/charactersheet-state.js";
 import "../../../js/charactersheet/charactersheet-combat.js";
+import "../../../js/charactersheet/charactersheet-upgrades.js";
 import {CharacterSheetItemUtils} from "../../../js/charactersheet/charactersheet-item-utils.js";
 import {CharacterSheetPlayMode} from "../../../js/charactersheet/charactersheet-playmode.js";
 
@@ -459,5 +460,27 @@ describe("Battle Ready attribution surfaces", () => {
 				expect(body).toContain("getWeaponAbilityResolution");
 			}
 		}
+	});
+
+	it("uses the upgraded two-handed expression for a generated quick roll", async () => {
+		const state = makeBattleSmithState({str: 10, dex: 10, int: 18});
+		const weapon = {...MAGIC_LONGSWORD, dmg2: "1d10", handsUsed: 2};
+		state.addItem(weapon, 1, true);
+		const item = state.getItems().at(-1);
+		const effective = state.getEffectiveItemBonuses(item.id);
+		jest.spyOn(state, "getEffectiveItemBonuses").mockReturnValue({...effective, damageDieIncrease: 1});
+		const attack = state.buildAutoAttackFromWeapon(item);
+		const page = Object.assign(Object.create(CharacterSheetPage.prototype), {
+			_state: state,
+			_rollD20: () => ({roll: 10, mode: "normal"}),
+			pAnimateD20: async () => {},
+			_showDiceResult: jest.fn(),
+		});
+		pageRenderer.dice.parseRandomise2 = jest.fn(() => 5);
+		await page._rollAttack(attack);
+		expect(pageRenderer.dice.parseRandomise2).toHaveBeenCalledWith("1d12");
+		expect(page._showDiceResult).toHaveBeenCalledWith(
+			weapon.name, 16, expect.stringContaining("1d12"), expect.any(String), expect.any(String), expect.any(Object),
+		);
 	});
 });

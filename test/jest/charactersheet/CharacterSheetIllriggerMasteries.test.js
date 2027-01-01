@@ -112,6 +112,21 @@ describe("Lies mastery — CHA for chosen weapon type", () => {
 		expect(state.getLiesWeaponBonus(dagger)).toBe(0);
 	});
 
+	it("resolves a saved variant name to its melee base type, not an attack-label substring", () => {
+		const state = makeIllrigger(15, {str: 8, cha: 20});
+		state.addFeature(mastery("Lies"));
+		state.addItem({
+			name: "+2 True Name Longsword", baseItem: "longsword|xphb", type: "M|XPHB", weapon: true, dmg1: "1d8",
+		}, 1, true);
+		state.setLiesWeaponType("+2 True Name Longsword");
+		const attack = state.buildAutoAttackFromWeapon(state.getItems().at(-1));
+		const otherLongsword = {...attack, name: "Moonlit Blade", sourceItem: {...attack.sourceItem, name: "Moonlit Blade"}};
+		expect(state.getWeaponAbilityMod(attack)).toBe(5);
+		expect(state.getWeaponAbilityMod(otherLongsword)).toBe(5);
+		expect(state.getWeaponAbilityMod({...otherLongsword, isRanged: true, isMelee: false})).toBe(-1);
+		expect(state.getWeaponAbilityMod({...attack, sourceItem: {...attack.sourceItem, baseItem: "shortsword|xphb"}})).toBe(-1);
+	});
+
 	it("never reduces a weapon whose native mod already beats CHA", () => {
 		// STR 20 (+5), CHA 12 (+1)
 		const state = makeIllrigger(2, {str: 20, cha: 12});

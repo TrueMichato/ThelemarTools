@@ -54,8 +54,30 @@ describe("True Name weapons and Baleful Interdict", () => {
 		expect(state.getFeatureCalculations().sealDamage).toBe("6d6");
 		state.setItemEquipped(stronger, false);
 		expect(state.getFeatureCalculations().sealDamage).toBe("4d6");
-		addWeapon(state, 3, {source: "Custom"});
+		addWeapon(state, 3, {source: "Custom", _variantName: null});
 		expect(state.getFeatureCalculations().sealDamage).toBe("4d6");
+	});
+
+	it("recovers a corroborated custom variant without making seals part of ordinary weapon damage", () => {
+		const state = makeIllrigger();
+		const id = addWeapon(state, 2, {source: "Custom", requiresAttunement: "by a illrigger"});
+		const attack = state.buildAutoAttackFromWeapon(state.getItems().find(it => it.id === id));
+		expect(attack).toMatchObject({attackBonus: 2, damageBonus: 2});
+		expect(state.getFeatureCalculations().sealDamage).toBe("5d6");
+		expect([17, 18, 20].map(naturalRoll => state.canPlaceTrueNameExtraSeal({attack, naturalRoll})))
+			.toEqual([false, true, true]);
+		state.setItemAttuned(id, false);
+		expect(state.getFeatureCalculations().sealDamage).toBe("3d6");
+	});
+
+	it.each([
+		{bonusWeapon: 1},
+		{requiresAttunement: true},
+		{_variantSource: "OtherBrew"},
+	])("does not treat conflicting legacy metadata as True Name (%j)", overrides => {
+		const state = makeIllrigger();
+		addWeapon(state, 2, {source: "Custom", requiresAttunement: "by a illrigger", ...overrides});
+		expect(state.getTrueNameWeapons()).toHaveLength(0);
 	});
 
 	it("allows an extra pool seal only on a natural 18–20 with that exact weapon", () => {

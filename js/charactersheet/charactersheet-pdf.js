@@ -606,7 +606,8 @@ class CharacterSheetPdf {
 				: (atk.bonus != null ? this._fmtMod(atk.bonus) : "\u2014");
 			const damageBonus = (attackBreakdown?.effectiveAbility ?? this._state.getWeaponAbilityMod?.(atk) ?? 0)
 				+ (this._state.getWeaponDisplayDamageBonus?.(atk) ?? (Number(atk.damageBonus) || 0));
-			const damage = this._esc(`${atk.damage || "\u2014"}${damageBonus ? `${damageBonus >= 0 ? "+" : ""}${damageBonus}` : ""}`);
+			const expression = this._state.getAttackDamageExpression?.(atk) ?? atk.damage;
+			const damage = this._esc(`${expression || "\u2014"}${damageBonus ? `${damageBonus >= 0 ? "+" : ""}${damageBonus}` : ""}`);
 			const damageType = this._esc(atk.damageType || "");
 			const range = this._esc(this._state.getAttackRangeProjection?.(atk)?.display || atk.range || "");
 			const props = (atk.properties || []).map(p => this._esc(p)).join(", ");
